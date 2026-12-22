@@ -25,7 +25,7 @@ from pdfminer.pdfpage import PDFPage
 from PIL import Image
 
 from .. import ocr
-from ..errors import Unsupported, VeilkitError
+from ..errors import Unsupported, AnonymizitError
 from ..finders import Block, Finder
 from ..finders.patterns import MONEY_CONTEXT
 from ..pictures import ReviewSheet, picture_id
@@ -535,7 +535,7 @@ def draw_boxes(pdf: pikepdf.Pdf, number: int, boxes: list[tuple[tuple, str, tupl
         lines.append(f"0 g {ax:.2f} {ay:.2f} {bx - ax:.2f} {by - ay:.2f} re f")
         size = min((by - ay) * 0.7, (bx - ax - 2) / (0.7 * max(1, len(label))))
         if label and size >= 3.5:
-            lines.append(f"BT 1 g /VeilkitLabel {size:.2f} Tf {ax + 1:.2f} {ay + (by - ay - size * 0.7) / 2:.2f} Td ({label}) Tj ET")
+            lines.append(f"BT 1 g /AnonymizitLabel {size:.2f} Tf {ax + 1:.2f} {ay + (by - ay - size * 0.7) / 2:.2f} Td ({label}) Tj ET")
         lines.append("Q")
     if "/Resources" not in page:
         page.Resources = pikepdf.Dictionary()
@@ -544,7 +544,7 @@ def draw_boxes(pdf: pikepdf.Pdf, number: int, boxes: list[tuple[tuple, str, tupl
     fonts = page.Resources.get("/Font")
     # The font list can be shared by every page, so this page gets its own copy.
     mine = pikepdf.Dictionary(dict(fonts.items()) if fonts is not None else {})
-    mine["/VeilkitLabel"] = pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name("/Helvetica-Bold"))
+    mine["/AnonymizitLabel"] = pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name("/Helvetica-Bold"))
     resources = pikepdf.Dictionary(dict(page.Resources.items()))
     resources.Font = mine
     page.Resources = resources
@@ -640,7 +640,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
 
     def scan(number: int) -> None:
         if not reader:
-            raise Unsupported(f"page {number + 1} is {reasons.get(number, 'a picture')}, and that needs OCR: pip install 'veilkit[ocr]'")
+            raise Unsupported(f"page {number + 1} is {reasons.get(number, 'a picture')}, and that needs OCR: pip install 'anonymizit[ocr]'")
         picture = render(data, number)
         lines = ocr.read(picture)
         scans[number] = ScanRead(picture, lines, pictures.join_lines(lines))
@@ -784,4 +784,4 @@ def check(data: bytes, finder: Finder) -> None:
             strings(thing)
         stop_on_leaks(finder.leaks("\n".join(words)), "the hidden parts of the PDF")
         if "/Info" in pdf.trailer:
-            raise VeilkitError("file properties are still there")
+            raise AnonymizitError("file properties are still there")

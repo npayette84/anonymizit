@@ -1,4 +1,4 @@
-# Licences of what veilkit uses
+# Licences of what anonymizit uses
 
 Nothing here is copied into this repository. `pip` installs each item from its own project.
 

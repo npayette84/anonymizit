@@ -34,7 +34,7 @@ TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 
 DEAD_LINK = "https://link-removed.invalid/"
-COVER_PART = "media/veilkit-cover.png"
+COVER_PART = "media/anonymizit-cover.png"
 MAX_UNPACKED = 1_000_000_000
 
 # Whole parts that only carry history, identity or copies.

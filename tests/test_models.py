@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from veilkit import Settings, anonymize, ocr
-from veilkit.finders import Block, Finder, names
+from anonymizit import Settings, anonymize, ocr
+from anonymizit.finders import Block, Finder, names
 
 FONT = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
-models = pytest.mark.skipif(not names.available(), reason="needs veilkit[names] and the language models")
+models = pytest.mark.skipif(not names.available(), reason="needs anonymizit[names] and the language models")
 
 
 def clean(text, **settings):
@@ -53,7 +53,7 @@ def test_a_real_contract_text_stays_readable():
     assert touched < 0.03 * len(text.split())
 
 
-@pytest.mark.skipif(not ocr.available() or not Path(FONT).exists(), reason="needs veilkit[ocr]")
+@pytest.mark.skipif(not ocr.available() or not Path(FONT).exists(), reason="needs anonymizit[ocr]")
 def test_scan(tmp_path):
     image = Image.new("RGB", (1240, 500), "white")
     draw = ImageDraw.Draw(image)

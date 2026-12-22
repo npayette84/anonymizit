@@ -1,8 +1,8 @@
-# veilkit
+# Anonymizit
 
 Anonymize Word, PowerPoint, PDF, scanned and text files on your own computer. No account, no key, no cloud: once it is installed, it makes no network call.
 
-This is the documents part of a larger plan. Spreadsheets, videos and voices come later. The name is a working name.
+This is the documents part of a larger plan. Spreadsheets, videos and voices come later.
 
 ## What it does
 
@@ -29,24 +29,24 @@ python -m spacy download en_core_web_md
 python -m spacy download fr_core_news_md
 ```
 
-`names` finds names nobody listed, and `ocr` reads scans and pictures. Without them, veilkit goes by your list and fixed patterns only, and says so in its report.
+`names` finds names nobody listed, and `ocr` reads scans and pictures. Without them, anonymizit goes by your list and fixed patterns only, and says so in its report.
 
 ## Use
 
 ```bash
-veilkit contract.docx -o out/contract-clean.docx --name "Boreal Freight Demo Inc. | Boreal | BFD" --review private/
+anonymizit contract.docx -o out/contract-clean.docx --name "Boreal Freight Demo Inc. | Boreal | BFD" --review private/
 ```
 
 1. **List the names you know.** This is the step that helps most. Use `--name` for one, or `--known names.txt` for a file with one name per line and its other spellings after `|`. Start a line with `person:`, `product:`, `place:` or `address:` when it is not a company.
 2. **Read the report.** `contract-clean.report.md` sits beside the result and says what was replaced and what a person should look at. It never holds an original value.
 3. **Look in the review folder.** `possible-names.txt` lists words that could still be names. Move the real ones to your list and run again. `pictures.html` shows the covered pictures with a code for each, for `--keep-picture CODE`. This folder shows originals, so keep it private and delete it afterwards.
 
-Several files at once go to a folder: `veilkit *.pdf -o out/`. Results are named `document-1-anonymized.pdf`, because a file name can hold a name too.
+Several files at once go to a folder: `anonymizit *.pdf -o out/`. Results are named `document-1-anonymized.pdf`, because a file name can hold a name too.
 
 From Python:
 
 ```python
-from veilkit import anonymize
+from anonymizit import anonymize
 
 result = anonymize("contract.docx", "clean.docx", known_names=["Boreal Freight Demo Inc. | Boreal"], hide_details=True)
 print(result.report.as_text())

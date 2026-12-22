@@ -1,7 +1,7 @@
 import pytest
 
-from veilkit import LeakFound, NotBuiltYet, Settings, Unsupported, VeilkitError, anonymize
-from veilkit.finders import Block, Finder
+from anonymizit import LeakFound, NotBuiltYet, Settings, Unsupported, AnonymizitError, anonymize
+from anonymizit.finders import Block, Finder
 
 NO_MODELS = {"find_names": False, "ocr": False}
 
@@ -99,9 +99,9 @@ def test_refusals(tmp_path):
     source.write_text("x")
     with pytest.raises(NotBuiltYet):
         Settings(hide_industry=True)
-    with pytest.raises(VeilkitError):
+    with pytest.raises(AnonymizitError):
         anonymize(source, source)
-    with pytest.raises(VeilkitError):
+    with pytest.raises(AnonymizitError):
         anonymize(source, hide_everything=True)
     (tmp_path / "a.xlsx").write_text("x")
     with pytest.raises(Unsupported):

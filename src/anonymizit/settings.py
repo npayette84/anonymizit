@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .errors import NotBuiltYet, VeilkitError
+from .errors import NotBuiltYet, AnonymizitError
 
 TEXT_MODES = ("label", "remove", "box")
 
@@ -35,7 +35,7 @@ class Settings:
 
     def __post_init__(self) -> None:
         if self.text not in TEXT_MODES:
-            raise VeilkitError(f"text must be one of {', '.join(TEXT_MODES)}")
+            raise AnonymizitError(f"text must be one of {', '.join(TEXT_MODES)}")
         if self.hide_industry:
             raise NotBuiltYet("hide_industry is planned and has no code yet")
         self.keep_pictures = set(self.keep_pictures)

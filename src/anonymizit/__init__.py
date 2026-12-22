@@ -1,6 +1,6 @@
-"""veilkit: anonymize documents on your own computer."""
+"""anonymizit: anonymize documents on your own computer."""
 
-from .errors import LeakFound, NotBuiltYet, Unsupported, VeilkitError
+from .errors import LeakFound, NotBuiltYet, Unsupported, AnonymizitError
 from .pipeline import Result, anonymize
 from .settings import Settings
 
@@ -11,6 +11,6 @@ __all__ = [
     "Result",
     "Settings",
     "Unsupported",
-    "VeilkitError",
+    "AnonymizitError",
     "anonymize",
 ]

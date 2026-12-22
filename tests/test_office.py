@@ -14,7 +14,7 @@ from PIL import Image
 from pptx.chart.data import CategoryChartData
 from pptx.enum.chart import XL_CHART_TYPE
 
-from veilkit import Unsupported, anonymize
+from anonymizit import Unsupported, anonymize
 
 SECRETS = ("Boreal", "(\"BFD", ">BFD", "Tremblay", "Gagnon", "Zentrix", "187500", "187,500", "MSA-2024", "Financial Officer", "boreal-demo")
 

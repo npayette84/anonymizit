@@ -39,8 +39,8 @@ def _reader():
     from rapidocr import RapidOCR
 
     params = {"Global.log_level": "error"}
-    if os.environ.get("VEILKIT_THREADS"):
-        params["EngineConfig.onnxruntime.intra_op_num_threads"] = int(os.environ["VEILKIT_THREADS"])
+    if os.environ.get("ANONYMIZIT_THREADS"):
+        params["EngineConfig.onnxruntime.intra_op_num_threads"] = int(os.environ["ANONYMIZIT_THREADS"])
     return RapidOCR(params=params)
 
 

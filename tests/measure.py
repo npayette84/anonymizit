@@ -1,6 +1,6 @@
 """How much is missed? Run: python tests/measure.py unseen 20
 
-It reads the results with its own code, so a mistake in veilkit's check does not hide a miss.
+It reads the results with its own code, so a mistake in anonymizit's check does not hide a miss.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent.parent / "src")]
 
-os.environ.setdefault("VEILKIT_THREADS", "1")
+os.environ.setdefault("ANONYMIZIT_THREADS", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import corpus  # noqa: E402
@@ -39,12 +39,12 @@ def read_all(path: Path) -> str:
         text = "\n".join(p.get_textpage().get_text_range() for p in document)
         if "scan" not in path.name:
             return text + str(document.get_metadata_dict())
-        from veilkit import ocr
+        from anonymizit import ocr
 
         return "\n".join(r.text for p in document for r in ocr.read(p.render(scale=200 / 72).to_pil()))
     from PIL import Image
 
-    from veilkit import ocr
+    from anonymizit import ocr
 
     return "\n".join(r.text for r in ocr.read(Image.open(path)))
 
@@ -64,7 +64,7 @@ def one(job) -> tuple[str, Counter, Counter, list, int, int]:
     import warnings
 
     warnings.filterwarnings("ignore")
-    from veilkit import anonymize
+    from anonymizit import anonymize
 
     kind, seed, which, listed = job
     planted, missed, examples = Counter(), Counter(), []

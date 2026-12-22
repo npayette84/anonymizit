@@ -5,14 +5,14 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .errors import VeilkitError
+from .errors import AnonymizitError
 from .finders import Finder
 from .pipeline import anonymize
 from .settings import TEXT_MODES, Settings
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="veilkit", description="Anonymize documents on your own computer.")
+    parser = argparse.ArgumentParser(prog="anonymizit", description="Anonymize documents on your own computer.")
     parser.add_argument("files", nargs="+", type=Path, help="Word, PowerPoint, PDF, picture or text files")
     parser.add_argument("-o", "--output", type=Path, help="where to write the result: a file for one source, a folder for several")
     parser.add_argument("--known", type=Path, metavar="FILE", help="names that must always go, one per line, aliases split by |")
@@ -35,8 +35,8 @@ def main(argv: list[str] | None = None) -> int:
                 review_folder=args.review, find_names=False if args.no_models else "auto",
             )
         )
-    except (VeilkitError, OSError) as error:
-        print(f"veilkit: {error}", file=sys.stderr)
+    except (AnonymizitError, OSError) as error:
+        print(f"anonymizit: {error}", file=sys.stderr)
         return 2
 
     failed = False
@@ -47,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
             output = (args.output or source.parent) / f"document-{number}-anonymized{source.suffix.lower()}"
         try:
             result = anonymize(source, output, finder=finder)
-        except (VeilkitError, OSError) as error:
+        except (AnonymizitError, OSError) as error:
             print(f"{source}: not anonymized. {error}", file=sys.stderr)
             failed = True
             continue

@@ -53,7 +53,7 @@ class ReviewSheet:
             "<style>body{font:16px system-ui;margin:2rem;max-width:70rem}figure{display:inline-block;margin:1rem;vertical-align:top}"
             "img{max-width:300px;border:1px solid #ccc}</style>"
             "<h1>Pictures to review</h1><p>These are the originals, so keep this folder private and delete it afterwards. "
-            "Every picture here is covered in the result. To keep one that shows no logo, face or name, run veilkit again with "
+            "Every picture here is covered in the result. To keep one that shows no logo, face or name, run anonymizit again with "
             "<code>--keep-picture</code> and its code.</p>" + cards,
             encoding="utf-8",
         )

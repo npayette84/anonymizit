@@ -5,7 +5,7 @@ import tempfile
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-from .errors import LeakFound, Unsupported, VeilkitError
+from .errors import LeakFound, Unsupported, AnonymizitError
 from .finders import Finder
 from .report import Report
 from .settings import Settings
@@ -49,12 +49,12 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
     """
     source = Path(source)
     if not source.is_file():
-        raise VeilkitError(f"no such file: {source}")
+        raise AnonymizitError(f"no such file: {source}")
     if settings is not None and options:
-        raise VeilkitError("pass settings or keywords, not both")
+        raise AnonymizitError("pass settings or keywords, not both")
     unknown = set(options) - {f.name for f in fields(Settings)}
     if unknown:
-        raise VeilkitError(f"unknown setting: {', '.join(sorted(unknown))}")
+        raise AnonymizitError(f"unknown setting: {', '.join(sorted(unknown))}")
     settings = settings or (finder.settings if finder else Settings(**options))
     finder = finder or Finder(settings)
     run = _engine(source.suffix.lower())
@@ -64,9 +64,9 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
         output = source.with_name(f"document-anonymized{source.suffix.lower()}")
     output = Path(output)
     if output.resolve() == source.resolve():
-        raise VeilkitError("the output would replace the source")
+        raise AnonymizitError("the output would replace the source")
     if output.suffix.lower() != source.suffix.lower():
-        raise VeilkitError(f"the output must end in {source.suffix.lower()}")
+        raise AnonymizitError(f"the output must end in {source.suffix.lower()}")
 
     report = Report(file_type=source.suffix.lower().lstrip("."))
     if not finder.uses_models:
@@ -87,7 +87,7 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
         lines = "".join(f"{name}\n" for name, _ in finder.candidates.most_common())
         (settings.review_folder / "possible-names.txt").write_text(
             "# Words that stayed in the text and could be names. Move the real ones to your list of known names\n"
-            "# and run veilkit again. This file shows originals: keep it private and delete it afterwards.\n" + lines,
+            "# and run anonymizit again. This file shows originals: keep it private and delete it afterwards.\n" + lines,
             encoding="utf-8",
         )
     return Result(output, report)

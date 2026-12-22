@@ -4,7 +4,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 
-from ..errors import VeilkitError
+from ..errors import AnonymizitError
 from ..labels import DETAIL_KINDS, NAME_KINDS, Labels, company_core, plain, value_pattern
 from ..settings import Settings
 from . import names, patterns, titles
@@ -44,7 +44,7 @@ class Finder:
         if want == "auto":
             return names.available()
         if want and not names.available():
-            raise VeilkitError("find_names needs: pip install 'veilkit[names]' and a language model, see README")
+            raise AnonymizitError("find_names needs: pip install 'anonymizit[names]' and a language model, see README")
         return bool(want)
 
     def _add_known(self) -> None:

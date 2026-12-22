@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 from .. import ocr
-from ..errors import Unsupported, VeilkitError
+from ..errors import Unsupported, AnonymizitError
 from ..finders import Block, Finder
 from ..pipeline import stop_on_leaks
 from ..report import Report
@@ -21,7 +21,7 @@ def ocr_on(settings: Settings) -> bool:
     if settings.ocr == "auto":
         return ocr.available()
     if settings.ocr and not ocr.available():
-        raise VeilkitError("ocr needs: pip install 'veilkit[ocr]'")
+        raise AnonymizitError("ocr needs: pip install 'anonymizit[ocr]'")
     return bool(settings.ocr)
 
 
@@ -216,7 +216,7 @@ def clean_picture(data: bytes, finder: Finder, settings: Settings, report: Repor
 
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:
     if not ocr_on(settings):
-        raise Unsupported("a picture needs OCR to be anonymized: pip install 'veilkit[ocr]'")
+        raise Unsupported("a picture needs OCR to be anonymized: pip install 'anonymizit[ocr]'")
     try:
         with Image.open(source) as opened:
             frames = []
