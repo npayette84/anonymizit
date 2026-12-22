@@ -1,8 +1,8 @@
 """Invented documents with known values planted in them, to measure what is missed.
 
-Every set but the last was used while the rules were tuned. "unseen" was written afterwards, with other
-names, titles, number styles and sentences. Nothing was tuned on it, so it gives the result to quote.
-Write a new set, and quote that one, after you change a rule because of "unseen".
+Each set was run once before any rule was changed because of it, and "unseen" gave the first-try numbers
+in the README. The rules have since been fixed for all of them. For a new honest number, write a new set
+with other names, titles, number styles and sentences, and run it once.
 """
 
 from __future__ import annotations

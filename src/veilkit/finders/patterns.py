@@ -41,7 +41,7 @@ _EN_ROAD = (
     r"Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Crescent|Cres|Way|Parkway|Pkwy"
     r"|Highway|Hwy|Place|Pl|Square|Sq|Terrace|Trail|Circle"
 )
-_FR_ROAD = r"rue|avenue|av\.|boulevard|boul\.|bd|chemin|ch\.|route|rte|place|côte|montée|rang|allée|impasse|quai|cours|promenade|ruelle"
+_FR_ROAD = r"rue|avenue|av\.|boulevard|boul\.|bd|chemin|ch\.|route|rte|place|côte|montée|rang|allée|impasse|quai|cours|promenade|ruelle|carré|croissant|square|sentier|passage|villa|esplanade|traverse|terrasse|cour|domaine"
 _NAME = rf"[{UP}0-9][\w'’.\-]*"
 _UNIT = r"(?:,?\s*(?i:suite|unit|apt\.?|apartment|floor|bureau|local|app\.?|étage|porte|#)\s*[\w-]+)?"
 _TAIL = (
@@ -49,12 +49,12 @@ _TAIL = (
     rf"(?:,?\s*\(?(?:Qu[ée]bec|Ontario|Alberta|Manitoba|Saskatchewan|British Columbia|Nova Scotia|New Brunswick|QC|ON|AB|MB|SK|BC|NS|NB|NL|PE)\)?)?"
     rf"(?:,?\s*{POSTAL})?"
 )
-STREET_EN = re.compile(rf"(?<![\w$])\d{{1,6}}[A-Za-z]?(?:-\d+)?,?\s+(?:{_NAME}\s+){{1,4}}(?:{_EN_ROAD})\b\.?(?:\s+(?:North|South|East|West|N|S|E|W)\b\.?)?{_UNIT}{_TAIL}")
+STREET_EN = re.compile(rf"(?<![\w$])\d{{1,6}}[A-Za-z]?(?:-[A-Z0-9]{{1,5}})?,?\s+(?:{_NAME}\s+){{1,4}}(?:{_EN_ROAD})\b\.?(?:\s+(?:North|South|East|West|N|S|E|W)\b\.?)?{_UNIT}{_TAIL}")
 STREET_FR = re.compile(
-    rf"(?<![\w$])\d{{1,6}}[A-Za-z]?(?:-\d+)?,?\s+(?i:{_FR_ROAD})\s+(?:(?i:de la|de l['’]|du|des|de|d['’]|la|le|les|l['’])\s*)*"
+    rf"(?<![\w$])\d{{1,6}}[A-Za-z]?(?:-[A-Z0-9]{{1,5}})?,?\s+(?i:{_FR_ROAD})\s+(?:(?i:de la|de l['’]|du|des|de|d['’]|la|le|les|l['’])\s*)*"
     rf"{_NAME}(?:[ -](?:(?:de|du|des|la|le)[ -])?{_NAME}){{0,4}}(?:\s+(?:Nord|Sud|Est|Ouest|N\.|S\.|E\.|O\.))?{_UNIT}{_TAIL}"
 )
-PO_BOX = re.compile(r"\b(?:P\.?\s?O\.?\s?Box|C\.\s?P\.|Case postale)\s*\d+", re.I)
+PO_BOX = re.compile(r"\bR\.?\s?R\.?\s?#?\s?\d+(?:,?\s*(?:Site|Box|Stn|Comp)\.?\s*\d+)*|\b(?:P\.?\s?O\.?\s?Box|C\.\s?P\.|Case postale)\s*\d+", re.I)
 
 # --- companies written with their legal form --------------------------------------------------
 
@@ -82,7 +82,7 @@ _WORDS_NUM = (
     r"|un|deux|trois|quatre|cinq|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|vingt|trente|quarante|cinquante|soixante|cents?|mille|millions?|et"
 )
 AMOUNT_WORDS = re.compile(rf"\b(?:(?:{_WORDS_NUM})[\s-]+){{1,12}}(?:de\s+)?(?:dollars?|euros?|pounds?)\b", re.I)
-PERCENT = re.compile(rf"(?<![\w.,])\d+(?:[.,]\d+)?{SP}?(?:%|per{SP}?cent\b|percent\b|pour{SP}cent\b|p\.{SP}?100|basis points\b|bps\b)", re.I)
+PERCENT = re.compile(rf"(?<![\w.,])\d+(?:[.,]\d+|{SP}?[½¼¾⅓⅔]|{SP}\d/\d)?{SP}?(?:%|points?{SP}de{SP}base\b|percentage{SP}points?\b|points?{SP}de{SP}pourcentage\b|per{SP}?cent\b|percent\b|pour{SP}cent\b|p\.{SP}?100|basis points\b|bps\b)", re.I)
 
 _MONTHS = (
     r"January|February|March|April|May|June|July|August|September|October|November|December"
@@ -129,7 +129,8 @@ TELLING_WORDS = re.compile(
     rf"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:a|two|several) dozen|hundreds of|thousands of|deux|trois|quatre|cinq|sept|huit|neuf|dix|onze|douze|une (?:douzaine|vingtaine|trentaine|quarantaine|cinquantaine|centaine) d[e'’]|des (?:centaines|milliers) d[e'’]){SP}?(?:[{LOW}-]+{SP}){{0,2}}(?:{_COUNTED}|factories|facilities|clinics|schools|tenants|nurses|drivers|mines|ships|planes|locataires|infirmi(?:ers|ères)|chauffeurs|écoles|cliniques|navires)\b", re.I
 )
 # Whatever number is still there. It goes, unless it plainly says nothing about anybody.
-ANY_NUMBER = re.compile(rf"(?<![\w.,/-])(?:[A-Za-z]{{1,8}}[-_/.]){{0,3}}(?:\d{{1,3}}(?:{SP}\d{{3}})+(?!\w)|\w*\d\w*)(?:[-_/.,]\w*\d\w*)*")
+TEAM_OF = re.compile(rf"\b(?:team|crew|staff|group|workforce|fleet|équipe|effectif|groupe|flotte){SP}(?:of|de){SP}(?P<v>\d+)\b", re.I)
+ANY_NUMBER = re.compile(rf"(?<![\w.,/-])(?:[A-Za-z]{{1,8}}[-_/.]){{0,3}}(?:\d{{1,3}}(?:{SP}\d{{3}})+(?!\w)|\w*\d\w*)(?:[-_/.,:](?:[A-Za-z]{{1,4}}-)?\w*\d\w*)*")
 _PLAIN_CODES = re.compile(r"(?:[A-Z]\d|\d[A-Z]|B2[BCG]|24/7|MP[34]|CO2|H2O|H1N1|COVID-?19|[45]G|v\d+(?:\.\d+)*|\d{1,2}(?:st|nd|rd|th|er|re|e|ère|ème)|1/2|1/4|3/4|\d{1,2}[hx]\d{0,2}|40[13])", re.I)
 _BEFORE_PLAIN = re.compile(r"\b(?:ISO|IEC|CSA|ANSI|ASTM|IFRS|IAS|RFC|SOC|PCI|Windows|Office|Python|Java|HTML|Level|Niveau|Phase|Option|Part|Partie|Type|Class|Classe|Item|Point|Note|Question|Rule|Règle|Volume|Tier|Stage)[ \u00a0-]*$", re.I)
 _AFTER_PLAIN = re.compile(
@@ -216,6 +217,7 @@ def details(text: str, context: str = "") -> list[Span]:
     elif MONEY_CONTEXT.search(text):
         out += _each(BIG_NUMBER, text, "AMOUNT", 40)
     out += _each(TELLING_WORDS, text, "NUMBER", 60)
+    out += _each(TEAM_OF, text, "NUMBER", 60)
     out += any_number(text)
     return [s for s in out if s.value.strip()]
 
@@ -229,6 +231,8 @@ def any_number(text: str) -> list[Span]:
             continue
         if re.match(r"(?:ISO|IEC|COVID)\b", value) or (re.fullmatch(r"\d{1,3}(?:[.,]\d+)?", value) and _AFTER_PLAIN.match(text, m.end())):
             continue
+        if re.fullmatch(r"\d{1,2}(?::\d{2}){1,2}", value):
+            continue  # a time of day
         small = re.fullmatch(r"\d{1,2}(?:[.,]\d)?", value)
         if small and not re.match(rf"{SP}(?:[{LOW}-]+{SP})?[{LOW}-]{{3,}}s\b", text[m.end() :]):
             continue

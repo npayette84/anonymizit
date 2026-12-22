@@ -106,3 +106,33 @@ def test_refusals(tmp_path):
     (tmp_path / "a.xlsx").write_text("x")
     with pytest.raises(Unsupported):
         anonymize(tmp_path / "a.xlsx")
+
+
+@pytest.mark.parametrize("text, gone", [
+    ("Tender PRJ_2024_019 closed.", "2024"),
+    ("See Case 3:24-cv-01187 for more.", "01187"),
+    ("Signed 21-Aug-2024 and amended 8/21/24.", "24"),
+    ("Some 900 tenants and 58 nurses took part.", "900"),
+    ("Net debt fell in Q3 2025.", "2025"),
+    ("Up 150 points de base.", "150"),
+])
+def test_unexplained_numbers_go(text, gone):
+    assert gone not in clean(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Pay within 30 days, in 3 copies, at 10:30 am.",
+    "See section 4.2, page 12 of 40, and Phase 2.",
+    "The plant follows ISO 9001 and runs 24/7.",
+])
+def test_harmless_numbers_stay(text):
+    assert clean(text) == text
+
+
+def test_two_companies_stay_two():
+    text = clean("Between Harcourt Partners LLP and Atelier Corbeau-Bleu s.e.n.c., the parties agree.")
+    assert "COMPANY_1 and COMPANY_2" in text
+
+
+def test_amount_and_date_side_by_side():
+    assert clean("$121,000.00 May 4, 2020") == "AMOUNT_1 DATE_1"

@@ -67,7 +67,9 @@ _NOT_IN_TITLE = re.compile(
     r"\b(?:please|thank|thanks|who|which|that|is|are|was|were|will|has|have|had|can|may|must|shall|should|would|be|been|you|we|they|he|she|it|i|not|per|if|when|merci|qui|que|est|sont|était|sera|a|ont|avait|peut|doit|vous|nous|ils?|elles?|je|ne|pas|si|quand|regrets|absence|both|all|also|cc)\b",
     re.I,
 )
-AS_ROLE = re.compile(rf"(?:\b(?:(?:joined|hired|appointed|named|promoted)\b[^.;]{{0,60}}?|(?:serves?|served|works?|worked|acts?|acting))\s+as\s+(?!of\b|part\b|if\b|whole\b|such\b|well\b|soon\b|long\b|set\b|an?\s+(?:whole|result|condition|reminder|guide|part|rule|precaution|group)\b|described|defined|required|evidence|security|consideration|addend)(?:an?\s+|the\s+)?|\bà titre de\s+|\ben tant que\s+|\bposition of\s+|\brole of\s+|\bposte de\s+){_PHRASE}?(?=\s+(?:at|on|for|with|in|from|since|effective|starting|chez|le|dès|depuis|pour|au sein)\b|\s*[,.;(\n]|\s*$)", re.I)
+AS_ROLE = re.compile(rf"(?:\b(?:(?:joined|hired|appointed|named|promoted|employed|elected)\b[^.;]{{0,60}}?|(?:serves?|served|works?|worked|acts?|acting))\s+as\s+(?!of\b|part\b|if\b|whole\b|such\b|well\b|soon\b|long\b|set\b|an?\s+(?:whole|result|condition|reminder|guide|part|rule|precaution|group)\b|described|defined|required|evidence|security|consideration|addend)(?:an?\s+|the\s+)?|\b(?:nommée?|promue?|élue?|engagée? comme|travaille comme|agit comme|poste d[e'’]|fonctions? d[e'’])\s*|\bà titre d[e'’]\s*|\ben tant que\s+|\bposition of\s+|\brole of\s+|\bposte de\s+){_PHRASE}?(?=\s+(?:at|on|for|with|in|from|since|effective|starting|chez|le|dès|depuis|pour|au sein|est|sera|is|will)\b|\s*[,.;(\n]|\s*$)", re.I)
+# With looser verbs, only when an employer follows: "starts as X at", "devient X chez".
+AS_ROLE_AT = re.compile(rf"\b(?:(?:starts?|started|begins?|began|returns?|returned|retired|left)\s+as\s+(?:an?\s+|the\s+|our\s+)?|(?:devient|devenue?|embauchée?(?:\s+comme)?|commence\s+comme)\s+){_PHRASE}?(?=\s+(?:at|with|chez|au sein)\b)", re.I)
 _AFTER_PERSON = re.compile(rf"\s*(?:,|–|—|-|\(|\|)\s*{_PHRASE}(?=\s+(?:at|for|with|from|chez|pour)\b|\s*[,.;)\n|]|\s*$)")
 
 
@@ -89,7 +91,7 @@ def titles_near(text: str, people: list[Span]) -> list[Span]:
 
 def titles(text: str) -> list[Span]:
     out = []
-    for pattern, priority in ((SEAT_EN, 67), (SEAT_FR, 67), (EN, 66), (FR, 66), (ANY_EN, 61), (ANY_FR, 61), (jobs.PAIRS_EN, 65), (jobs.PAIRS_FR, 62), (ALONE, 64), (jobs.ALONE_EN, 63), (jobs.ALONE_FR, 63), (jobs.ACTS_EN, 62), (jobs.ACTS_FR, 62), (ROLE_LINE, 64), (AS_ROLE, 46)):
+    for pattern, priority in ((SEAT_EN, 67), (SEAT_FR, 67), (EN, 66), (FR, 66), (ANY_EN, 61), (ANY_FR, 61), (jobs.PAIRS_EN, 65), (jobs.PAIRS_FR, 62), (ALONE, 64), (jobs.ALONE_EN, 63), (jobs.ALONE_FR, 63), (jobs.ACTS_EN, 62), (jobs.ACTS_FR, 62), (ROLE_LINE, 64), (AS_ROLE, 46), (AS_ROLE_AT, 46)):
         for m in pattern.finditer(text):
             group = "v" if "v" in pattern.groupindex else 0
             value = m.group(group).rstrip(" ,&")
