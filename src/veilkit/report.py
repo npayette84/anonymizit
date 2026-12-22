@@ -45,7 +45,7 @@ class Report:
 
     def as_text(self) -> str:
         lines = [f"# Anonymization report ({self.file_type})", ""]
-        lines.append("A person still needs to look at this file." if self.needs_review else "Nothing is waiting for review.")
+        lines.append("Some points below need a person." if self.needs_review else "Nothing was flagged. Still read the result once before you share it.")
         total = sum(self.replaced.values())
         lines += ["", f"## Replaced: {total}", ""]
         lines += [f"- {kind.replace('_', ' ').lower()}: {n}" for kind, n in sorted(self.replaced.items())] or ["- nothing"]

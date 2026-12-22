@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         report = result.output.with_name(result.output.stem + ".report.md")
         result.report.save(report)
-        state = "look at the report before you share it" if result.needs_review else "nothing waits for review"
+        state = "the report lists points to look at" if result.needs_review else "nothing flagged, still read it once before you share it"
         print(f"{source} -> {result.output} ({sum(result.report.replaced.values())} replaced, {state})")
     return 1 if failed else 0
 
