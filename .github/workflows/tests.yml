@@ -88,3 +88,15 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]" -c tests/constraints.txt
       - run: pytest -q -rs
+
+  # The one name that the rules of the repository ask for, whatever the list above holds.
+  every:
+    name: Every test
+    if: always()
+    needs: [style, full, small]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULTS" = "success success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}

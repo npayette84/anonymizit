@@ -48,9 +48,11 @@ def _get(path: str):
 
 def main() -> int:
     pull = _get("")
-    commits = [row["commit"] for row in _get("/commits?per_page=100")]
+    commits = [row["commit"] for page in (1, 2, 3) for row in _get(f"/commits?per_page=100&page={page}")]
     authors = [commit["author"]["email"] for commit in commits]
     found = problems(pull["body"], pull["head"]["sha"], [commit["message"] for commit in commits], authors)
+    if len(commits) < pull["commits"]:  # GitHub lists 250 at most
+        found.append(f"Only {len(commits)} of {pull['commits']} commits can be read. Split the pull request.")
     for problem in found:
         print(f"::error::{problem}")
     print("See CONTRIBUTING.md." if found else "The pull request follows the rules.")

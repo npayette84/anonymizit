@@ -63,6 +63,15 @@ def test_nothing_more_is_missed(entry, results):
     assert not worse, f"still there in {entry['file']}: {worse}"
 
 
+def test_a_photo_does_not_say_where_it_was_taken(results):
+    from PIL import Image
+
+    entry = next(e for e in ENTRIES if e["file"] == "photo.jpg")
+    assert Image.open(documents.FOLDER / "photo.jpg").getexif().get_ifd(0x8825)
+    exif = Image.open(results(entry).output).getexif()
+    assert not dict(exif) and not exif.get_ifd(0x8825)
+
+
 @pytest.mark.parametrize("entry", TEXTS, ids=[e["file"] for e in TEXTS])
 def test_the_text_is_what_was_accepted(entry, results):
     result = results(entry)

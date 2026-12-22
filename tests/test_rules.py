@@ -52,3 +52,21 @@ def test_no_commit_is_signed_by_a_tool():
     people = ["12+jane@users.noreply.github.com", "jane@example.com"]
     assert check.problems(FILLED, HEAD, [], people) == []
     assert len(check.problems(FILLED, HEAD, [], [*people, "noreply@tool.example"])) == 1
+
+
+@pytest.mark.parametrize("count, listed, wrong", [(150, 150, ["noreply@tool.example"]), (300, 250, ["250 of 300", "noreply@tool.example"])])
+def test_every_commit_is_read(monkeypatch, capsys, count, listed, wrong):
+    """The one signed by a tool is the last one GitHub lists."""
+    rows = [{"commit": {"message": "Work", "author": {"email": "jane@example.com"}}} for _ in range(listed - 1)]
+    rows.append({"commit": {"message": "Work", "author": {"email": "noreply@tool.example"}}})
+
+    def answer(path):
+        if not path:
+            return {"body": FILLED, "head": {"sha": HEAD}, "commits": count}
+        page = int(path.split("&page=")[1])
+        return rows[(page - 1) * 100 : page * 100]
+
+    monkeypatch.setattr(check, "_get", answer)
+    assert check.main() == 1
+    said = capsys.readouterr().out
+    assert said.count("::error::") == len(wrong) and all(text in said for text in wrong)

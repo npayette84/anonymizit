@@ -31,11 +31,14 @@ def read_all(path: Path) -> str:
         from anonymizit import ocr
 
         return "\n".join(r.text for p in document for r in ocr.read(p.render(scale=200 / 72).to_pil()))
-    from PIL import Image
+    from PIL import Image, ImageSequence
 
     from anonymizit import ocr
 
-    return "\n".join(r.text for r in ocr.read(Image.open(path)))
+    with Image.open(path) as image:
+        exif = image.getexif()
+        hidden = [*exif.values(), *(value for part in (0x8769, 0x8825) for value in exif.get_ifd(part).values())]
+        return "\n".join([r.text for page in ImageSequence.Iterator(image) for r in ocr.read(page.convert("RGB"))] + [str(value) for value in hidden])
 
 
 def visible(path: Path) -> str:

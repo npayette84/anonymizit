@@ -85,8 +85,11 @@ def missed(entry: dict, result: Path) -> dict:
 
     if result.suffix != ".mp4":
         after = flat(read_all(result))
-        gone = [value for _, value in entry["hidden"] if re.search(r"(?<!\w)" + re.escape(flat(value)) + r"(?!\w)", after)]
-        return {value: 1 for value in gone}
+        left = [value for _, value in entry["hidden"] if re.search(r"(?<!\w)" + re.escape(flat(value)) + r"(?!\w)", after)]
+        if is_scan(entry["file"]):  # a reader of pictures often drops the space: "TidewaterMarine"
+            after = after.replace(" ", "")
+            left += [value for _, value in entry["hidden"] if len(value) > 7 and flat(value).replace(" ", "") in after]
+        return {value: 1 for value in left}
     out: dict[str, int] = {}
     for number, (before, after) in enumerate(zip(frames(FOLDER / entry["file"]), frames(result), strict=True)):
         for what, *box in entry["places"].get(str(number), ()):
