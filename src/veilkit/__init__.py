@@ -1,0 +1,16 @@
+"""veilkit: anonymize documents on your own computer."""
+
+from .errors import LeakFound, NotBuiltYet, Unsupported, VeilkitError
+from .pipeline import Result, anonymize
+from .settings import Settings
+
+__version__ = "0.1.0"
+__all__ = [
+    "LeakFound",
+    "NotBuiltYet",
+    "Result",
+    "Settings",
+    "Unsupported",
+    "VeilkitError",
+    "anonymize",
+]

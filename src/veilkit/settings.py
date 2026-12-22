@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .errors import NotBuiltYet, VeilkitError
+
+TEXT_MODES = ("label", "remove", "box")
+
+
+@dataclass
+class Settings:
+    """Everything a caller can choose.
+
+    Logos have no setting on purpose: they are always removed.
+    """
+
+    # What takes the place of a finding in Word, PowerPoint and text files.
+    text: str = "label"
+    # Job titles, amounts, percentages, reference numbers, dates and telling numbers.
+    hide_details: bool = True
+    # In the design as a low priority item.
+    hide_industry: bool = False
+    # Names that must always go. "Boreal Freight Inc | Boreal | BFI" lists aliases of one name.
+    # Prefix with "person:", "product:" or "address:" when it is not a company.
+    known_names: list[str] = field(default_factory=list)
+    # Use Presidio and spaCy for names nobody listed. "auto" uses them when installed.
+    find_names: str | bool = "auto"
+    # Read text inside pictures and scanned pages. "auto" uses OCR when installed.
+    ocr: str | bool = "auto"
+    # Ids of pictures a person looked at and wants to keep. Everything else is covered.
+    keep_pictures: set[str] = field(default_factory=set)
+    # Folder for the thumbnails a person needs for that choice. Holds originals: keep it private.
+    review_folder: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.text not in TEXT_MODES:
+            raise VeilkitError(f"text must be one of {', '.join(TEXT_MODES)}")
+        if self.hide_industry:
+            raise NotBuiltYet("hide_industry is planned and has no code yet")
+        self.keep_pictures = set(self.keep_pictures)
+        if self.review_folder is not None:
+            self.review_folder = Path(self.review_folder)

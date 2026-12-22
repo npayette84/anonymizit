@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import os
+import tempfile
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+from .errors import LeakFound, Unsupported, VeilkitError
+from .finders import Finder
+from .report import Report
+from .settings import Settings
+
+
+@dataclass
+class Result:
+    output: Path
+    report: Report
+
+    @property
+    def needs_review(self) -> bool:
+        return self.report.needs_review
+
+
+def _engine(suffix: str):
+    if suffix in {".docx", ".pptx"}:
+        from .engines import office
+
+        return office.run
+    if suffix == ".pdf":
+        from .engines import pdf
+
+        return pdf.run
+    if suffix in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}:
+        from .engines import image
+
+        return image.run
+    if suffix in {".txt", ".md"}:
+        from .engines import text
+
+        return text.run
+    raise Unsupported(f"{suffix or 'files with no extension'} cannot be anonymized yet")
+
+
+def anonymize(source: str | Path, output: str | Path | None = None, *, settings: Settings | None = None, finder: Finder | None = None, **options) -> Result:
+    """Write an anonymized copy of a document and say what was done.
+
+    Pass settings as keywords, or one Settings object. Pass the same Finder for several
+    files to give a company the same label in all of them. The source is never changed.
+    """
+    source = Path(source)
+    if not source.is_file():
+        raise VeilkitError(f"no such file: {source}")
+    if settings is not None and options:
+        raise VeilkitError("pass settings or keywords, not both")
+    unknown = set(options) - {f.name for f in fields(Settings)}
+    if unknown:
+        raise VeilkitError(f"unknown setting: {', '.join(sorted(unknown))}")
+    settings = settings or (finder.settings if finder else Settings(**options))
+    finder = finder or Finder(settings)
+    run = _engine(source.suffix.lower())
+
+    if output is None:
+        # The file name can hold a name too, so it is not reused.
+        output = source.with_name(f"document-anonymized{source.suffix.lower()}")
+    output = Path(output)
+    if output.resolve() == source.resolve():
+        raise VeilkitError("the output would replace the source")
+    if output.suffix.lower() != source.suffix.lower():
+        raise VeilkitError(f"the output must end in {source.suffix.lower()}")
+
+    report = Report(file_type=source.suffix.lower().lstrip("."))
+    if not finder.uses_models:
+        report.add(report.limits, "Names were found from your list and fixed patterns only. Names nobody listed can remain.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(suffix=source.suffix.lower(), dir=output.parent)
+    os.close(handle)
+    temporary = Path(temporary)
+    try:
+        run(source, temporary, finder, settings, report)
+        os.replace(temporary, output)
+    except LeakFound:
+        raise
+    finally:
+        temporary.unlink(missing_ok=True)
+    if settings.review_folder and finder.candidates:
+        settings.review_folder.mkdir(parents=True, exist_ok=True)
+        lines = "".join(f"{name}\n" for name, _ in finder.candidates.most_common())
+        (settings.review_folder / "possible-names.txt").write_text(
+            "# Words that stayed in the text and could be names. Move the real ones to your list of known names\n"
+            "# and run veilkit again. This file shows originals: keep it private and delete it afterwards.\n" + lines,
+            encoding="utf-8",
+        )
+    return Result(output, report)
+
+
+def stop_on_leaks(leaks: set[str] | list[str], where: str) -> None:
+    if leaks:
+        raise LeakFound(f"original values are still readable in {where} ({', '.join(sorted(leaks))}). Nothing was written.")

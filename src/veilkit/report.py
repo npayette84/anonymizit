@@ -1,0 +1,66 @@
+"""What was done, what was unsure and what a person must look at.
+
+A report never holds an original value, so it can travel with the result.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class Report:
+    file_type: str = ""
+    replaced: Counter = field(default_factory=Counter)
+    hidden_parts: list[str] = field(default_factory=list)
+    pictures_covered: list[str] = field(default_factory=list)
+    pictures_kept: list[str] = field(default_factory=list)
+    to_review: list[str] = field(default_factory=list)
+    limits: list[str] = field(default_factory=list)
+    checked: list[str] = field(default_factory=list)
+
+    @property
+    def needs_review(self) -> bool:
+        return bool(self.to_review)
+
+    def add(self, where: list[str], line: str) -> None:
+        if line not in where:
+            where.append(line)
+
+    def as_dict(self) -> dict:
+        return {
+            "file_type": self.file_type,
+            "needs_review": self.needs_review,
+            "replaced": dict(sorted(self.replaced.items())),
+            "hidden_parts_cleaned": self.hidden_parts,
+            "pictures_covered": self.pictures_covered,
+            "pictures_kept": self.pictures_kept,
+            "to_review": self.to_review,
+            "limits": self.limits,
+            "checked": self.checked,
+        }
+
+    def as_text(self) -> str:
+        lines = [f"# Anonymization report ({self.file_type})", ""]
+        lines.append("A person still needs to look at this file." if self.needs_review else "Nothing is waiting for review.")
+        total = sum(self.replaced.values())
+        lines += ["", f"## Replaced: {total}", ""]
+        lines += [f"- {kind.replace('_', ' ').lower()}: {n}" for kind, n in sorted(self.replaced.items())] or ["- nothing"]
+        for title, rows in (
+            ("Look at these", self.to_review),
+            ("Hidden parts cleaned", self.hidden_parts),
+            ("Pictures covered", self.pictures_covered),
+            ("Pictures kept", self.pictures_kept),
+            ("Limits of this run", self.limits),
+            ("Checks passed", self.checked),
+        ):
+            if rows:
+                lines += ["", f"## {title}", ""] + [f"- {row}" for row in rows]
+        return "\n".join(lines) + "\n"
+
+    def save(self, path: Path) -> None:
+        path.write_text(self.as_text(), encoding="utf-8")
+        path.with_suffix(".json").write_text(json.dumps(self.as_dict(), indent=2, ensure_ascii=False), encoding="utf-8")

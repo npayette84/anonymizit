@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "veilkit"
+version = "0.1.0"
+description = "Local, open source anonymizer for documents: Word, PowerPoint, PDF, scans, images and text"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "lxml>=5",
+    "pillow>=10",
+    "numpy>=1.26",
+    "pikepdf>=9",
+    "pypdfium2>=4.30",
+    "pdfminer.six>=20250506",
+]
+
+[project.optional-dependencies]
+# Names and companies nobody listed. Also needs one language model per language, see README.
+names = ["presidio-analyzer>=2.2.360", "spacy>=3.8"]
+# Scanned pages and pictures.
+ocr = ["rapidocr>=3.8", "onnxruntime>=1.20"]
+dev = ["pytest>=8", "python-docx>=1.2", "python-pptx>=1.0", "reportlab>=4"]
+
+[project.scripts]
+veilkit = "veilkit.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/veilkit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
