@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 
 from ..labels import COMPANY_SUFFIXES
@@ -13,15 +14,33 @@ LOW = r"a-zà-öø-ÿ"
 
 # --- contact details and personal numbers -------------------------------------------------
 
-EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
-URL = re.compile(
-    r"(?:https?://|www\.)[^\s<>\"')\]]+[^\s<>\"')\].,;:!?]"
-    r"|(?<![\w@.])[\w-]+(?:\.[\w-]+)*\.(?:com|ca|org|net|io|ai|co|fr|eu|info|biz|quebec|gov|edu)(?:/[^\s<>\"')\]]*)?(?![\w@])",
+EMAIL = re.compile(
+    r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+"
+    r"|[\w.+'-]+@[^\W\d][\w-]+"  # jean@intranet
+    r"|[\w.+-]+\s?[\[(]\s?(?:at|arobase|à)\s?[\])]\s?[\w-]+(?:\s?(?:[\[(]\s?(?:dot|point)\s?[\])]|\.)\s?[\w-]+)+",
     re.I,
 )
+_ENDINGS = (
+    "com|ca|org|net|io|ai|co|fr|eu|info|biz|quebec|gov|edu|mil|int|tech|app|dev|online|site|store|shop|cloud|digital|agency|consulting|solutions|group|global|health|care|clinic|law|legal"
+    "|finance|financial|capital|bank|insurance|energy|media|studio|design|world|today|news|live|life|work|works|jobs|careers|company|business|services|systems|software|network|team|zone"
+    "|space|website|web|xyz|tv|cc|us|uk|de|ch|es|nl|se|no|dk|fi|pt|ie|au|nz|br|mx|jp|cn|kr|hk|sg|za|cz|ae|lu|montreal|paris|london|construction|engineering|industries|holdings|partners|ventures"
+    "|support|education|academy|school|university|travel|pro|email|blog|page|link|one|inc|ltd|llc|gmbh|sarl"
+)
+# These are words too. "Signed.In" is a missing space, "acme.in" is an address.
+_ENDINGS_LIKE_WORDS = "in|it|me|be|at|to|so|la|is|as|am|pl|ru"
+URL = re.compile(
+    r"(?:\b[a-z][a-z0-9+.-]{1,15}://|www\.)[^\s<>\"')\]]+[^\s<>\"')\].,;:!?]"
+    rf"|(?<![\w@.])[\w-]+(?:\.[\w-]+)*\.(?:{_ENDINGS}|(?-i:{_ENDINGS_LIKE_WORDS}))(?:/[^\s<>\"')\]]*)?(?![\w@])",
+    re.I,
+)
+# The name of the person in C:\Users\jdupuis\Desktop and /home/jdupuis.
+HOME_FOLDER = re.compile(r"(?:\b[a-z]:\\(?:users|documents and settings)\\|(?<![\w.])/(?:users|home)/|(?<![\w\\])\\\\)(?P<v>[^\s\\/:*?\"<>|]+)", re.I)
+_GAP = r"[ .\-\u00a0\u202f]"
 PHONE = re.compile(
-    r"(?<![\w-])(?:\+?1[ .\-\u00a0]?)?(?:\(\d{3}\)|\d{3})[ .\-\u00a0]?\d{3}[ .\-\u00a0]\d{4}(?:\s?(?:x|ext\.?|poste)\s?\d{1,6})?(?![\w-])"
-    r"|(?<!\w)\+\d{1,3}(?:[ .\-\u00a0]?\(?\d{1,4}\)?){2,5}(?![\w-])",
+    rf"(?<![\w-])(?:\+?1{_GAP}?)?(?:\(\d{{3}}\)|\d{{3}}){_GAP}?\d{{3}}{_GAP}\d{{4}}(?:\s?(?:x|ext\.?|poste)\s?\d{{1,6}})?(?![\w-])"
+    rf"|(?:(?<!\w)\+|(?<![\w.,-])00{_GAP}?(?=[1-9]))\d{{1,3}}(?:{_GAP}?\(?\d{{1,4}}\)?){{2,5}}(?![\w-])"
+    rf"|(?<![\w.,-])0[1-9](?:{_GAP}?\d{{2}}){{4}}(?![\w-])"  # 01 42 68 53 00
+    rf"|(?<![\w.,-])\(?0\d{{2,4}}\)?{_GAP}\d{{3,4}}{_GAP}?\d{{3,4}}(?![\w-])",  # 020 7946 0958
     re.I,
 )
 CARD = re.compile(r"(?<![\w-])(?:\d[ -]?){13,19}(?![\w-])")
@@ -29,8 +48,27 @@ NINE = re.compile(r"(?<![\w-])\d{3}[ -]?\d{3}[ -]?\d{3}(?![\w-])")
 SSN = re.compile(r"(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])")
 BUSINESS_NUMBER = re.compile(r"(?<!\w)\d{9}\s?(?:RT|RC|RP|RR|TQ)\s?\d{4}(?!\w)")
 IBAN = re.compile(r"(?<!\w)[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?(?!\w)")
-IP = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
+IP = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])|(?<![\w:-])[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}(?![\w:-])", re.I)
+IP_LONG = re.compile(r"(?<![\w:])[0-9a-f:]*:[0-9a-f:]*:[0-9a-f:]+(?![\w:])", re.I)
 HANDLE = re.compile(r"(?<![\w@./])@[A-Za-z_][\w.]{2,}")
+# Numbers of a person or a company that a shape alone gives away.
+ID_SHAPES = re.compile(
+    r"(?<![\w-])(?:"
+    r"[A-Z]{4}[ -]?\d{4}[ -]?\d{4}"  # Quebec health card
+    r"|\d{4}[ -]\d{3}[ -]\d{3}(?:[ -]?[A-Z]{2})?"  # Ontario health card
+    r"|\d{2}-\d{7}"  # US employer number
+    r"|[A-Z]\d{4}[ -]\d{5}[ -]\d{5}|[A-Z]\d{4}[ -]\d{6}[ -]\d{2}"  # driver's licences of Ontario and Quebec
+    r"|[12][ ]?\d{2}[ ]?(?:0[1-9]|1[0-2]|[2-9]\d)[ ]?\d[\dAB][ ]?\d{3}[ ]?\d{3}(?:[ ]?\d{2})?"  # French social security
+    r"|(?!BG|GB|NK|KN|TN|NT|ZZ)[A-CEGHJ-PR-TW-Z]{2}[ ]?\d{2}[ ]?\d{2}[ ]?\d{2}[ ]?[A-D]"  # UK national insurance
+    r")(?![\w-])"
+)
+# Others only say what they are in the words before them.
+ID_NAMED = re.compile(
+    r"\b(?:passports?|passeports?|driver'?s?[ -]licen[cs]e|driving licen[cs]e|permis de conduire|health (?:card|insurance)|carte (?:santé|soleil|vitale|d['’]identité)|assurance[ -]maladie|national id|identity card"
+    r"|NAM|RAMQ|OHIP|NIR|EIN|TIN|ITIN|NINO|SIREN|SIRET|NEQ|tax id|tax number|numéro fiscal|medicare|carte de résident|permanent resident card|student id|matricule)\b"
+    r"[^\S\n]*(?:\(?(?:card|numbers?|num[ée]ros?|no\.?|nº|n°|id|is|est|#)\)?[^\S\n]*){0,3}[:#]?[^\S\n]*(?P<v>(?=(?:[A-Z0-9]*[ -]?){0,6}\d)(?:[A-Z]{1,4}[ -]?)?\d[A-Z0-9]*(?:[ -]?[A-Z]?\d[A-Z0-9]*){0,6})(?![\w-])",
+    re.I,
+)
 SIN_WORDS = re.compile(r"\b(?:sin|nas|social insurance|assurance sociale|ssn|social security)\b", re.I)
 
 # --- addresses ------------------------------------------------------------------------------
@@ -79,9 +117,13 @@ AMOUNT = re.compile(
 _WORDS_NUM = (
     r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
     r"|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|and"
-    r"|un|deux|trois|quatre|cinq|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|vingt|trente|quarante|cinquante|soixante|cents?|mille|millions?|et"
+    r"|une?|deux|trois|quatre|cinq|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|vingts?|trente|quarante|cinquante|soixante|septante|huitante|nonante|cents?|mille|millions?|milliards?|billions|et|point|virgule|half|demi"
 )
-AMOUNT_WORDS = re.compile(rf"\b(?:(?:{_WORDS_NUM})[\s-]+){{1,12}}(?:de\s+)?(?:dollars?|euros?|pounds?)\b", re.I)
+_NUMBER_WORDS = rf"\b(?!(?:and|et|point|virgule|half|demi)\b)(?:(?:{_WORDS_NUM})[\s-]+)"
+AMOUNT_WORDS = re.compile(rf"{_NUMBER_WORDS}{{1,16}}(?:de\s+|d['’]\s*)?(?:dollars?|euros?|pounds?)\b", re.I)
+PERCENT_WORDS = re.compile(rf"{_NUMBER_WORDS}{{1,8}}(?:per\s?cent|percent|pour\s+cent|percentage\s+points?|points?\s+de\s+pourcentage|basis\s+points?)\b", re.I)
+# "one hundred eighty-seven thousand", with nothing after it that says what is counted.
+BIG_IN_WORDS = re.compile(rf"\b(?!(?:and|et|point|virgule|half|demi)\b)(?=(?:(?:{_WORDS_NUM})[\s-]+){{0,8}}(?:hundred|thousand|million|billion|cents?|mille|millions?|milliards?)\b)(?:(?:{_WORDS_NUM})[\s-]+){{1,15}}(?:{_WORDS_NUM})\b", re.I)
 PERCENT = re.compile(rf"(?<![\w.,])\d+(?:[.,]\d+|{SP}?[½¼¾⅓⅔]|{SP}\d/\d)?{SP}?(?:%|points?{SP}de{SP}base\b|percentage{SP}points?\b|points?{SP}de{SP}pourcentage\b|per{SP}?cent\b|percent\b|pour{SP}cent\b|p\.{SP}?100|basis points\b|bps\b)", re.I)
 
 _MONTHS = (
@@ -160,6 +202,13 @@ def luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
+def _is_address(value: str) -> bool:
+    try:
+        return len(value) > 3 and bool(ipaddress.ip_address(value))
+    except ValueError:
+        return False
+
+
 def _each(pattern: re.Pattern, text: str, kind: str, priority: int):
     for m in pattern.finditer(text):
         group = "v" if "v" in pattern.groupindex else 0
@@ -173,7 +222,11 @@ def always(text: str) -> list[Span]:
     out += _each(EMAIL, text, "EMAIL", 92)
     out += _each(URL, text, "WEB_ADDRESS", 90)
     out += _each(HANDLE, text, "ACCOUNT_NAME", 88)
+    out += _each(HOME_FOLDER, text, "ACCOUNT_NAME", 91)
     out += _each(IP, text, "IP_ADDRESS", 84)
+    out += [span for span in _each(IP_LONG, text, "IP_ADDRESS", 84) if _is_address(span.value)]
+    out += _each(ID_SHAPES, text, "ID_NUMBER", 86)
+    out += [span for span in _each(ID_NAMED, text, "ID_NUMBER", 86) if sum(c.isdigit() for c in span.value) >= 4]
     out += _each(SSN, text, "ID_NUMBER", 86)
     out += _each(BUSINESS_NUMBER, text, "ID_NUMBER", 87)
     for m in IBAN.finditer(text):
@@ -205,6 +258,8 @@ def details(text: str, context: str = "") -> list[Span]:
     out += _each(AMOUNT, text, "AMOUNT", 75)
     out += _each(AMOUNT_WORDS, text, "AMOUNT", 75)
     out += _each(PERCENT, text, "PERCENT", 74)
+    out += _each(PERCENT_WORDS, text, "PERCENT", 76)
+    out += _each(BIG_IN_WORDS, text, "NUMBER", 60)
     out += _each(DATE, text, "DATE", 70)
     out += _each(REFERENCE_NAMED, text, "REFERENCE", 71)
     out += _each(REFERENCE_CODE, text, "REFERENCE", 72)
@@ -227,14 +282,14 @@ def any_number(text: str) -> list[Span]:
     out = []
     for m in ANY_NUMBER.finditer(text):
         value = m.group().rstrip("_")
-        if any(a <= m.start() < b for a, b in plain_places) or _PLAIN_CODES.fullmatch(value) or _BEFORE_PLAIN.search(text[: m.start()]):
+        if any(a <= m.start() < b for a, b in plain_places) or _PLAIN_CODES.fullmatch(value) or _BEFORE_PLAIN.search(text[max(0, m.start() - 30) : m.start()]):
             continue
         if re.match(r"(?:ISO|IEC|COVID)\b", value) or (re.fullmatch(r"\d{1,3}(?:[.,]\d+)?", value) and _AFTER_PLAIN.match(text, m.end())):
             continue
         if re.fullmatch(r"\d{1,2}(?::\d{2}){1,2}", value):
             continue  # a time of day
         small = re.fullmatch(r"\d{1,2}(?:[.,]\d)?", value)
-        if small and not re.match(rf"{SP}(?:[{LOW}-]+{SP})?[{LOW}-]{{3,}}s\b", text[m.end() :]):
+        if small and not re.match(rf"{SP}(?:[{LOW}-]+{SP})?[{LOW}-]{{3,}}s\b", text[m.end() : m.end() + 60]):
             continue
         if small:
             kind = "NUMBER"
@@ -247,9 +302,10 @@ def any_number(text: str) -> list[Span]:
 
 
 _STRUCTURE = re.compile(
-    rf"^\s*(?:\(?\d+(?:\.\d+)*[.)]?|\(?[a-z]\))(?=\s|$)"
-    rf"|\b(?:section|clause|article|page|chapter|figure|table|step|appendix|annex|schedule|slide|version|chapitre|tableau|étape|annexe|articles|sections|clauses|pages|loi|paragraphe|alinéa){SP}*\d+(?:\.\d+)*"
-    rf"|\b\d+{SP}?(?:/|of|de|sur){SP}?\d+\b",
+    # A clause number at the start of a line is short. "187 500" and "187" are values.
+    rf"^\s*(?:\(?\d{{1,2}}(?:\.\d{{1,2}})*[.)]?|\(?\d{{1,3}}(?:\.\d+)*[.)]|\(?[a-z]\))(?=\s|$)(?!{SP}\d{{3}}(?!\d))"
+    rf"|\b(?:section|clause|article|page|chapter|figure|table|step|appendix|annex|schedule|slide|version|chapitre|tableau|étape|annexe|articles|sections|clauses|pages|loi|paragraphe|alinéa){SP}*\d{{1,4}}(?!\d)(?:\.\d+)*(?!{SP}\d{{3}}(?!\d))"
+    rf"|\b\d{{1,3}}{SP}?(?:/|of|de|sur){SP}?\d{{1,3}}\b",
     re.I,
 )
 
@@ -258,3 +314,15 @@ def numbers_left(text: str, spans: list[Span]) -> int:
     """How many numbers stay in the text, page and clause numbers aside."""
     taken = [(s.start, s.end) for s in spans] + [m.span() for m in _STRUCTURE.finditer(text)]
     return sum(1 for m in re.finditer(r"\d[\d.,\u00a0\u202f]*", text) if not any(a <= m.start() < b for a, b in taken))
+
+
+# Written apart from the patterns above, so that a mistake in those does not hide itself.
+_LOOKS_LIKE = {
+    "an e-mail address": re.compile(r"[^\s@<>\"']@[^\W\d_][^\s@<>\"']*\.[^\W\d_]{2,}"),
+    "a phone number": re.compile(r"(?<![\d.,-])(?:\(\d{3}\)\s?|\d{3}[ .\-\u00a0\u2011])\d{3}[ .\-\u00a0\u2011]\d{4}(?![\d.,-]*\d)"),
+}
+
+
+def contact_left(text: str) -> list[str]:
+    """What still plainly looks like a way to reach somebody."""
+    return [what for what, shape in _LOOKS_LIKE.items() if shape.search(text)]

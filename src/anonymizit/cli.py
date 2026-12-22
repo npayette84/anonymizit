@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
 from .errors import AnonymizitError
 from .finders import Finder
+from .labels import NAME_KINDS
 from .pipeline import VIDEOS, anonymize, result_suffix
 from .settings import FACE_MODES, TEXT_MODES, VOICE_MODES, Settings
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anonymizit", description="Anonymize documents and videos on your own computer.")
     parser.add_argument("files", nargs="+", type=Path, help="Word, PowerPoint, PDF, picture, text or video files")
     parser.add_argument("-o", "--output", type=Path, help="where to write the result: a file for one source, a folder for several")
@@ -28,40 +30,95 @@ def main(argv: list[str] | None = None) -> int:
     video.add_argument("--cover", action="append", default=[], metavar="X,Y,W,H[@START-END]", help="always cover this part, in pixels or percent, can be repeated")
     video.add_argument("--silence", action="append", default=[], metavar="START-END", help="no sound here, for a name that is spoken, can be repeated")
     parser.add_argument("--no-models", action="store_true", help="use your list and fixed patterns only")
+    parser.add_argument("--overwrite", action="store_true", help="replace a file that is already there and did not come from anonymizit")
     parser.add_argument("--version", action="version", version=__version__)
-    args = parser.parse_args(argv)
+    return parser
 
+
+def _finder(args: argparse.Namespace) -> Finder:
     known = list(args.name)
-    try:
-        if args.known:
-            known += args.known.read_text(encoding="utf-8").splitlines()
-        finder = Finder(
-            Settings(
-                text=args.text, hide_details=not args.keep_details, known_names=known, keep_pictures=set(args.keep_picture),
-                review_folder=args.review, find_names=False if args.no_models else "auto",
-                voice=args.voice, faces=args.faces, logos=args.logo, cover=args.cover, silence=args.silence,
-            )
+    if args.known:
+        known += args.known.read_text(encoding="utf-8-sig").splitlines()
+    return Finder(
+        Settings(
+            text=args.text, hide_details=not args.keep_details, known_names=known, keep_pictures=set(args.keep_picture),
+            review_folder=args.review, find_names=False if args.no_models else "auto",
+            voice=args.voice, faces=args.faces, logos=args.logo, cover=args.cover, silence=args.silence,
         )
+    )
+
+
+@dataclass
+class _Job:
+    source: Path
+    output: Path | None  # None: next to the source, under a neutral name
+    names_known: int = -1  # how many names were known when it was done
+
+    @property
+    def is_video(self) -> bool:
+        return self.source.suffix.lower() in VIDEOS
+
+
+def _report_of(output: Path) -> Path:
+    return output.with_name(output.stem + ".report.md")
+
+
+def _jobs(args: argparse.Namespace) -> list[_Job]:
+    """What to write where. No source is ever replaced, and no other file without a word."""
+    jobs = []
+    for number, source in enumerate(args.files, 1):
+        kind = "video" if source.suffix.lower() in VIDEOS else "document"
+        name = f"{kind}-{number}-anonymized" if len(args.files) > 1 else f"{kind}-anonymized"
+        folder = args.output if len(args.files) > 1 else None
+        output = args.output if args.output and not folder else (folder or source.parent) / (name + result_suffix(source))
+        if output.resolve() in {other.resolve() for other in args.files}:
+            raise AnonymizitError(f"{output} is one of the sources. Choose another place with -o")
+        if output.exists() and not args.overwrite and not _report_of(output).exists():
+            raise AnonymizitError(f"{output} is already there. Choose another place with -o, or add --overwrite")
+        jobs.append(_Job(source, output))
+    # Videos take long. They come last, when the names in the documents are known.
+    return sorted(jobs, key=lambda job: job.is_video)
+
+
+def _run(job: _Job, finder: Finder) -> bool:
+    try:
+        result = anonymize(job.source, job.output, finder=finder)
     except (AnonymizitError, OSError) as error:
+        print(f"{job.source}: not anonymized. {error}", file=sys.stderr)
+        return False
+    result.report.save(_report_of(result.output))
+    state = "the report lists points to look at" if result.needs_review else "nothing flagged, still read it once before you share it"
+    print(f"{job.source} -> {result.output} ({sum(result.report.replaced.values())} replaced, {state})")
+    return True
+
+
+def _names_known(finder: Finder) -> int:
+    return sum(known.kind in NAME_KINDS for known in finder.labels.originals.values())
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        finder = _finder(args)
+        jobs = _jobs(args)
+    except (AnonymizitError, OSError, UnicodeDecodeError) as error:
         print(f"anonymizit: {error}", file=sys.stderr)
         return 2
-
-    failed = False
-    many = len(args.files) > 1
-    for number, source in enumerate(args.files, 1):
-        output = args.output
-        if many:
-            output = (args.output or source.parent) / f"{'video' if source.suffix.lower() in VIDEOS else 'document'}-{number}-anonymized{result_suffix(source)}"
-        try:
-            result = anonymize(source, output, finder=finder)
-        except (AnonymizitError, OSError) as error:
-            print(f"{source}: not anonymized. {error}", file=sys.stderr)
-            failed = True
-            continue
-        report = result.output.with_name(result.output.stem + ".report.md")
-        result.report.save(report)
-        state = "the report lists points to look at" if result.needs_review else "nothing flagged, still read it once before you share it"
-        print(f"{source} -> {result.output} ({sum(result.report.replaced.values())} replaced, {state})")
+    done = []
+    for job in jobs:
+        if _run(job, finder):
+            job.names_known = _names_known(finder)
+            done.append(job)
+    failed = len(done) < len(jobs)
+    # The last file can name somebody the first one only calls by the surname.
+    again = [job for job in done if job.names_known < _names_known(finder)]
+    if again:
+        print(f"Names were found in a later file. Looking for them in {len(again)} earlier ones too.")
+        for job in again:
+            if not _run(job, finder):
+                # The first result still holds a name that is known by now.
+                job.output.unlink(missing_ok=True)
+                failed = True
     return 1 if failed else 0
 
 

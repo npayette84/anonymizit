@@ -90,7 +90,7 @@ def test_word(word, tmp_path, options):
     assert "The fee is fixed" in body
     assert d.tables[0].cell(1, 1).text == "AMOUNT_1"
     assert [r.bold for r in d.paragraphs[0].runs][1] is True
-    assert "PERSON_1" in next(iter(d.comments)).text and next(iter(d.comments)).author == "Author 1"
+    assert not list(d.comments)
     assert result.needs_review
 
 
@@ -101,7 +101,8 @@ def test_word_pictures(word, tmp_path, options, picture):
     assert (review / "pictures.html").exists()
     colours = _colours(first.output)
     assert colours == {(217, 217, 217)}
-    code = next(r.split(":")[0] for r in first.report.pictures_covered if "nobody" in r)
+    code = re.search(r"<code>(\w{10})</code><br>nobody", (review / "pictures.html").read_text(encoding="utf-8")).group(1)
+    assert code not in first.report.as_text()
     second = anonymize(word, tmp_path / "out2.docx", keep_pictures={code}, **options)
     assert len(second.report.pictures_covered) == 1
     assert (34, 170, 34) in _colours(second.output)

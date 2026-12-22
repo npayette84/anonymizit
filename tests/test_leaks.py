@@ -1,0 +1,517 @@
+"""Leaks found in the December 22, 2026 review of main at bb77f74. Each test fails there and should pass once fixed.
+
+Every file is invented and built here. No language model and no OCR is needed.
+Run from the repository: pytest test_review_leaks.py
+"""
+
+import importlib
+import io
+import re
+import unicodedata
+import zipfile
+
+import docx
+import pptx
+import pytest
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsdecls
+from pptx.chart.data import CategoryChartData, XyChartData
+from pptx.enum.chart import XL_CHART_TYPE
+from pptx.util import Inches
+
+try:
+    tool = importlib.import_module("anonymizit")
+except ImportError:  # the name before commit 2cb8e8a
+    tool = importlib.import_module("veilkit")
+Refused = getattr(tool, "AnonymizitError", None) or tool.VeilkitError
+
+OPTIONS = {"find_names": False, "ocr": False}
+OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+SALARY = "Quill Demo Ltd. pays Jean Dupuis $187,500 on March 4, 2024. Write to a.b@demo.example."
+SECRETS = ("Quill", "Dupuis", "187,500", "March 4", "a.b@demo", "514-555")
+
+
+# --- helpers ---------------------------------------------------------------------------------------
+
+
+def parts(path):
+    with zipfile.ZipFile(path) as z:
+        return {n: z.read(n) for n in z.namelist()}
+
+
+def rebuilt(path, change):
+    held = parts(path)
+    change(held)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in held.items():
+            z.writestr(name, data)
+    return path
+
+
+def add_part(held, name, data, content_type, owner, kind):
+    held[name] = data
+    held["[Content_Types].xml"] = held["[Content_Types].xml"].replace(
+        b"</Types>", f'<Override PartName="/{name}" ContentType="{content_type}"/></Types>'.encode()
+    )
+    folder, base = owner.rsplit("/", 1)
+    rels = f"{folder}/_rels/{base}.rels"
+    held[rels] = held[rels].replace(b"</Relationships>", f'<Relationship Id="rId990" Type="{kind}" Target="/{name}"/></Relationships>'.encode())
+
+
+def survivors(source, secrets, refusal_is_fine=False, **options):
+    """What a reader of the result can still pull out."""
+    target = source.with_name("out" + source.suffix)
+    try:
+        result = tool.anonymize(source, target, **{**OPTIONS, **options})
+    except Refused:
+        if refusal_is_fine:
+            return []
+        raise
+    if source.suffix in {".docx", ".pptx"}:
+        raw = [d.decode("utf-8", "ignore") for d in parts(result.output).values()]
+        text = "\n".join(raw + [re.sub(r"<[^>]+>", "", r) for r in raw])
+    else:
+        text = result.output.read_bytes().replace(b"\0", b"").decode("utf-8", "ignore")
+    return [s for s in secrets if s in text]
+
+
+def word(tmp_path, *inner):
+    d = docx.Document()
+    for xml in inner:
+        d.element.body.insert(len(d.element.body) - 1, parse_xml(f'<w:p {nsdecls("w", "r")}>{xml}</w:p>'))
+    d.save(tmp_path / "in.docx")
+    return tmp_path / "in.docx"
+
+
+def run(text):
+    return f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r>'
+
+
+def field(code, shown="x"):
+    return (
+        '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+        f'<w:r><w:instrText xml:space="preserve">{code}</w:instrText></w:r>'
+        '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + run(shown) + '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+    )
+
+
+@pytest.fixture
+def slide(tmp_path):
+    def make(build=lambda s: None):
+        p = pptx.Presentation()
+        s = p.slides.add_slide(p.slide_layouts[5])
+        s.shapes.title.text = "Results"
+        build(s)
+        p.save(tmp_path / "in.pptx")
+        return tmp_path / "in.pptx"
+
+    return make
+
+
+# --- whole files that pass through untouched ---------------------------------------------------------
+
+
+def test_word_file_saved_as_strict_open_xml(tmp_path):
+    """Word offers "Strict Open XML Document" when it saves a .docx. Its XML names are different."""
+
+    def strict(held):
+        for name in [n for n in held if n.endswith((".xml", ".rels"))]:
+            for old, new in (
+                (b"http://schemas.openxmlformats.org/wordprocessingml/2006/main", b"http://purl.oclc.org/ooxml/wordprocessingml/main"),
+                (b"http://schemas.openxmlformats.org/officeDocument/2006/relationships", b"http://purl.oclc.org/ooxml/officeDocument/relationships"),
+                (b"http://schemas.openxmlformats.org/drawingml/2006/main", b"http://purl.oclc.org/ooxml/drawingml/main"),
+            ):
+                held[name] = held[name].replace(old, new)
+
+    assert survivors(rebuilt(word(tmp_path, run(SALARY)), strict), SECRETS) == []
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-32"])
+def test_text_file_in_another_encoding(tmp_path, encoding):
+    """Notepad and many exports write UTF-16. Even a listed name stays."""
+    source = tmp_path / "in.txt"
+    source.write_bytes(SALARY.encode(encoding))
+    assert survivors(source, SECRETS, known_names=["person: Jean Dupuis"]) == []
+
+
+# --- Office: places that are never searched -----------------------------------------------------------
+
+
+def test_dropdown_list(tmp_path):
+    source = word(tmp_path, f'<w:sdt><w:sdtPr><w:alias w:val="Jean Dupuis"/><w:dropDownList><w:listItem w:displayText="Quill Demo Ltd." w:value="514-555-0134"/></w:dropDownList></w:sdtPr><w:sdtContent>{run("Choose a client")}</w:sdtContent></w:sdt>')
+    assert survivors(source, SECRETS) == []
+
+
+def test_date_picker(tmp_path):
+    source = word(tmp_path, f'<w:sdt><w:sdtPr><w:date w:fullDate="2024-03-04T00:00:00Z"/></w:sdtPr><w:sdtContent>{run("March 4, 2024")}</w:sdtContent></w:sdt>')
+    assert survivors(source, ["2024-03-04", "March 4"]) == []
+
+
+@pytest.mark.parametrize("code", [' XE "Dupuis, Jean: $187,500" ', ' TC "Quill Demo Ltd." ', ' IF "Jean Dupuis" = "x" "a" "b" '])
+def test_field_codes(tmp_path, code):
+    assert survivors(word(tmp_path, field(code)), SECRETS) == []
+
+
+def test_simple_field_with_an_address(tmp_path):
+    source = word(tmp_path, f'<w:fldSimple w:instr=" HYPERLINK &quot;mailto:a.b@demo.example&quot; ">{run("write to us")}</w:fldSimple>')
+    assert survivors(source, SECRETS) == []
+
+
+def test_legacy_form_field(tmp_path):
+    source = word(tmp_path, '<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:helpText w:type="text" w:val="Ask Jean Dupuis at 514-555-0134"/><w:ddList><w:listEntry w:val="Quill Demo Ltd."/></w:ddList></w:ffData></w:fldChar></w:r>')
+    assert survivors(source, SECRETS) == []
+
+
+def test_link_tooltip(tmp_path):
+    source = word(tmp_path, f'<w:hyperlink w:anchor="x" w:tooltip="Jean Dupuis, 514-555-0134">{run("here")}</w:hyperlink>')
+    assert survivors(source, SECRETS) == []
+
+
+def test_table_description(tmp_path):
+    d = docx.Document()
+    t = d.add_table(1, 1)
+    t._tbl.tblPr.append(parse_xml(f'<w:tblDescription {nsdecls("w")} w:val="Jean Dupuis earns $187,500"/>'))
+    d.save(tmp_path / "in.docx")
+    assert survivors(tmp_path / "in.docx", SECRETS) == []
+
+
+def test_signature_line(tmp_path):
+    source = word(tmp_path, '<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><o:signatureline o:suggestedsigner="Jean Dupuis" o:suggestedsigneremail="a.b@demo.example"/></v:shape></w:pict></w:r>')
+    assert survivors(source, SECRETS) == []
+
+
+def test_picture_name(slide, picture):
+    def build(s):
+        s.shapes.add_picture(picture(), 0, 0).name = "Jean Dupuis 514-555-0134"
+
+    assert survivors(slide(build), SECRETS) == []
+
+
+@pytest.fixture
+def picture():
+    from PIL import Image
+
+    def make():
+        out = io.BytesIO()
+        Image.new("RGB", (60, 60), "#c22").save(out, "PNG")
+        out.seek(0)
+        return out
+
+    return make
+
+
+def test_hidden_text_through_a_style(tmp_path):
+    source = word(tmp_path, '<w:pPr><w:pStyle w:val="Hid"/></w:pPr>' + run("Hidden remark on the merger"))
+    rebuilt(source, lambda held: held.update({"word/styles.xml": held["word/styles.xml"].replace(b"</w:styles>", b'<w:style w:type="paragraph" w:styleId="Hid"><w:name w:val="Hid"/><w:rPr><w:vanish/></w:rPr></w:style></w:styles>')}))
+    assert survivors(source, ["Hidden remark"]) == []
+
+
+def test_comments_are_removed(tmp_path):
+    """The README lists comments among what is "always removed"."""
+    d = docx.Document()
+    p = d.add_paragraph("Visible.")
+    d.add_comment(p.runs[0], text="Do not tell them that the plant is closing", author="Jean Dupuis")
+    d.save(tmp_path / "in.docx")
+    assert survivors(tmp_path / "in.docx", ["plant is closing"]) == []
+
+
+# --- Office: parts that are kept without a look ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("ending", ["mkv", "3gp", "flac", "ogg", "aiff", "asf", "mts", "glb"])
+def test_film_sound_or_model_inside_a_deck(slide, ending):
+    source = rebuilt(slide(), lambda held: add_part(held, f"ppt/media/media1.{ending}", b"SECRETFILM" * 40, "application/octet-stream", "ppt/slides/slide1.xml", OFFICE + "/video"))
+    assert survivors(source, ["SECRETFILM"], refusal_is_fine=True) == []
+
+
+def test_ink_signature(tmp_path):
+    ink = b'<inkml:ink xmlns:inkml="http://www.w3.org/2003/InkML"><inkml:trace>1391 2210, 7768 2214</inkml:trace></inkml:ink>'
+    source = rebuilt(word(tmp_path, run("Signed")), lambda held: add_part(held, "word/ink/ink1.xml", ink, "application/inkml+xml", "word/document.xml", OFFICE + "/customXml"))
+    assert survivors(source, ["1391 2210"]) == []
+
+
+def test_sensitivity_label_names_the_organization(tmp_path):
+    label = b'<clbl:labelList xmlns:clbl="http://schemas.microsoft.com/office/2020/mipLabelMetadata"><clbl:label id="{1}" siteId="{0f0f0f0f-1111-2222-3333-444444444444}"/></clbl:labelList>'
+    source = rebuilt(word(tmp_path, run("Hello")), lambda held: held.update({"docMetadata/LabelInfo.xml": label}))
+    assert survivors(source, ["0f0f0f0f-1111"]) == []
+
+
+# --- charts and slide comments -----------------------------------------------------------------------
+
+
+def _chart(s, kind, data):
+    s.shapes.add_chart(kind, 0, 0, Inches(4), Inches(3), data)
+
+
+def test_scatter_chart(slide):
+    data = XyChartData()
+    data.add_series("S").add_data_point(187512, 10)
+    assert survivors(slide(lambda s: _chart(s, XL_CHART_TYPE.XY_SCATTER, data)), ["187512"]) == []
+
+
+def test_chart_with_numbers_as_categories(slide):
+    data = CategoryChartData()
+    data.categories = [7731942, 7731943]
+    data.add_series("S", (1, 2))
+    assert survivors(slide(lambda s: _chart(s, XL_CHART_TYPE.LINE, data)), ["7731942"]) == []
+
+
+def test_chart_labels_taken_from_cells(slide):
+    data = CategoryChartData()
+    data.categories = ["a", "b"]
+    data.add_series("S", (1, 2))
+    more = (
+        b'<c:extLst><c:ext uri="{02D57815-91ED-43cb-92C2-25804820EDAC}" xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart"><c15:datalabelsRange>'
+        b"<c15:f>Sheet1!$D$2</c15:f><c15:dlblRangeCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>Jean Dupuis $187,500</c:v></c:pt></c15:dlblRangeCache></c15:datalabelsRange></c:ext></c:extLst></c:ser>"
+    )
+
+    def change(held):
+        name = next(n for n in held if n.startswith("ppt/charts/chart"))
+        held[name] = held[name].replace(b"</c:ser>", more, 1)
+
+    assert survivors(rebuilt(slide(lambda s: _chart(s, XL_CHART_TYPE.LINE, data)), change), SECRETS) == []
+
+
+def test_slide_comment_date(slide):
+    note = b'<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cm authorId="0" dt="2024-03-04T09:00:00" idx="1"><p:pos x="1" y="1"/><p:text>Fine</p:text></p:cm></p:cmLst>'
+    source = rebuilt(slide(), lambda held: add_part(held, "ppt/comments/comment1.xml", note, "application/vnd.openxmlformats-officedocument.presentationml.comments+xml", "ppt/slides/slide1.xml", OFFICE + "/comments"))
+    assert survivors(source, ["2024-03-04"]) == []
+
+
+# --- names on the list, written another way -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("text, secret", [
+    ("HELENE COTE signs.", "HELENE"),
+    ("Helene Cote signs.", "Helene"),
+    (unicodedata.normalize("NFD", "Hélène Côté signs."), unicodedata.normalize("NFD", "Hélène")),
+    ("Zentrix\u00adon signs.", "Zentrix"),
+    ("Zen\u200btrixon signs.", "trixon"),
+    ("The Gri\ufb03n plant.", "Gri\ufb03n"),
+    ("The offer of Zentri-\nxon was kept.", "xon"),
+    ("Z E N T R I X O N", "Z E N"),
+])
+def test_listed_name_written_another_way(tmp_path, text, secret):
+    source = tmp_path / "in.txt"
+    source.write_text(text, encoding="utf-8")
+    assert survivors(source, [secret], known_names=["person: Hélène Côté", "Zentrixon", "Griffin"]) == []
+
+
+# --- numbers and contact details ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text, secret", [
+    ("187\u00a0500", "187"),
+    ("187 500", "187"),
+    ("95\u202f000 par année", "95"),
+    ("Appelez-moi au 01 42 68 53 00.", "42 68"),
+    ("Visit borealfreight.tech today.", "borealfreight"),
+    ("Une hausse de vingt-cinq pour cent.", "vingt-cinq"),
+])
+def test_values_in_other_formats(tmp_path, text, secret):
+    source = tmp_path / "in.txt"
+    source.write_text(text, encoding="utf-8")
+    assert survivors(source, [secret]) == []
+
+
+@pytest.mark.parametrize("text, secret", [
+    ("NAM: TREM 5503 0412", "5503"),
+    ("EIN 12-3456789", "3456789"),
+    ("Passport GA302922", "GA302922"),
+])
+def test_id_numbers_go_even_when_details_stay(tmp_path, text, secret):
+    """The README puts ID numbers under "always replaced", whatever --keep-details says."""
+    source = tmp_path / "in.txt"
+    source.write_text(text, encoding="utf-8")
+    assert survivors(source, [secret], hide_details=False) == []
+
+
+# --- the report, and files that break the program ------------------------------------------------------
+
+
+def test_report_does_not_fingerprint_a_picture(slide, picture):
+    """The report travels with the result. Anyone who has the same logo file can match its code."""
+    import hashlib
+
+    source = slide(lambda s: s.shapes.add_picture(picture(), 0, 0))
+    result = tool.anonymize(source, source.with_name("out.pptx"), **OPTIONS)
+    assert hashlib.sha256(picture().getvalue()).hexdigest()[:10] not in result.report.as_text()
+
+
+def test_damaged_file_is_refused_cleanly(tmp_path):
+    source = word(tmp_path, run(SALARY))
+    raw = bytearray(source.read_bytes())
+    at = raw.find(b"word/document.xml") + 60
+    raw[at : at + 40] = bytes(40)
+    source.write_bytes(raw)
+    with pytest.raises(Refused):
+        tool.anonymize(source, tmp_path / "out.docx", **OPTIONS)
+
+
+def test_unreadable_text_is_refused_cleanly(tmp_path):
+    (tmp_path / "in.txt").write_bytes(b"Caf\x81 Jean")
+    with pytest.raises(Refused):
+        tool.anonymize(tmp_path / "in.txt", tmp_path / "out.txt", **OPTIONS)
+
+
+def test_name_learned_from_a_later_file(tmp_path):
+    """The README promises the same label "across files done in one command". The first file keeps the bare surname."""
+    from importlib import import_module
+
+    (tmp_path / "1.txt").write_text("Tremblay called about the plant.\n", encoding="utf-8")
+    (tmp_path / "2.txt").write_text("Marie Tremblay signed.\n", encoding="utf-8")
+    cli = import_module(f"{tool.__name__}.cli")
+    cli.main([str(tmp_path / "1.txt"), str(tmp_path / "2.txt"), "-o", str(tmp_path / "out"), "--no-models"])
+    assert not [p.name for p in (tmp_path / "out").glob("*.txt") if "Tremblay" in p.read_text(encoding="utf-8")]
+
+
+def test_one_damaged_file_does_not_stop_the_others(tmp_path):
+    from importlib import import_module
+
+    test_damaged = word(tmp_path, run(SALARY))
+    raw = bytearray(test_damaged.read_bytes())
+    at = raw.find(b"word/document.xml") + 60
+    raw[at : at + 40] = bytes(40)
+    test_damaged.write_bytes(raw)
+    (tmp_path / "good.txt").write_text("Call 514-555-0134.\n", encoding="utf-8")
+    cli = import_module(f"{tool.__name__}.cli")
+    cli.main([str(test_damaged), str(tmp_path / "good.txt"), "-o", str(tmp_path / "out"), "--no-models"])
+    assert (tmp_path / "out" / "document-2-anonymized.txt").exists()
+
+
+# --- PDF -------------------------------------------------------------------------------------------------
+
+
+def _pdf(tmp_path, content, change=lambda pdf, page, font: None):
+    import pikepdf
+
+    pdf = pikepdf.new()
+    pdf.add_blank_page(page_size=(400, 400))
+    page = pdf.pages[0]
+
+    def font():
+        return pikepdf.Dictionary(F=pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica))
+
+    page.Resources = pikepdf.Dictionary(Font=font())
+    page.Contents = pdf.make_stream(content)
+    change(pdf, page, font)
+    pdf.save(tmp_path / "in.pdf")
+    return tmp_path / "in.pdf"
+
+
+def _inside_pdf(source, secrets, **options):
+    import pikepdf
+
+    try:
+        out = tool.anonymize(source, source.with_name("out.pdf"), **{**OPTIONS, **options}).output
+    except Refused:
+        return []
+    held = []
+    with pikepdf.open(out) as pdf:
+        for thing in pdf.objects:
+            if isinstance(thing, pikepdf.Stream):
+                held += [str(dict(thing.items())), thing.read_bytes().decode("latin-1")]
+            else:
+                held.append(str(thing))
+    text = "\n".join(held)
+    return [s for s in secrets if s in text]
+
+
+def test_removed_letters_leave_no_widths(tmp_path):
+    """Many programs store small spacing steps between letters. Each removed letter leaves its own width between them.
+
+    From these numbers a list of 34,000 names came down to three: Maria, Marie and Mario Tremblay.
+    """
+    import pikepdf
+
+    source = _pdf(tmp_path, b"BT /F 12 Tf 20 200 Td [(M) 5 (a) 3 (r) -2 (i) 1 (e) 4 ( ) 1 (T) 73 (r) -5 (e) 2 (m) 1 (b) 6 (l) 1 (a) 3 (y) 2 ( signs)] TJ ET")
+    out = tool.anonymize(source, tmp_path / "out.pdf", known_names=["person: Marie Tremblay"], **OPTIONS).output
+    with pikepdf.open(out) as pdf:
+        numbers = [x for i in pikepdf.parse_content_stream(pdf.pages[0]) if str(i.operator) == "TJ" for x in i.operands[0] if not isinstance(x, pikepdf.String)]
+    assert len(numbers) <= 2, numbers
+
+
+def test_replacement_text_in_page_resources(tmp_path):
+    import pikepdf
+
+    def change(pdf, page, font):
+        page.Resources.Properties = pikepdf.Dictionary(MC0=pikepdf.Dictionary(ActualText="Jean Dupuis, 514-555-0134"))
+
+    assert _inside_pdf(_pdf(tmp_path, b"/Span /MC0 BDC BT /F 12 Tf 20 200 Td (Hello) Tj ET EMC", change), SECRETS) == []
+
+
+def test_file_attached_to_an_object(tmp_path):
+    import pikepdf
+
+    def change(pdf, page, font):
+        note = pdf.make_stream(b"Jean Dupuis, 514-555-0134")
+        spec = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Filespec, F="a.csv", EF=pikepdf.Dictionary(F=note)))
+        form = pdf.make_stream(b"BT /F 12 Tf 20 150 Td (Wrapper) Tj ET")
+        form.Type, form.Subtype, form.BBox = pikepdf.Name.XObject, pikepdf.Name.Form, pikepdf.Array([0, 0, 300, 200])
+        form.Resources, form.AF = pikepdf.Dictionary(Font=font()), pikepdf.Array([spec])
+        page.Resources.XObject = pikepdf.Dictionary(W=form)
+
+    assert _inside_pdf(_pdf(tmp_path, b"BT /F 12 Tf 20 200 Td (Hello) Tj ET /W Do", change), SECRETS) == []
+
+
+def test_text_in_a_repeating_pattern(tmp_path):
+    import pikepdf
+
+    def change(pdf, page, font):
+        tile = pdf.make_stream(b"BT /F 12 Tf 5 5 Td (Quill Demo Ltd. $187,500) Tj ET")
+        tile.Type, tile.PatternType, tile.PaintType, tile.TilingType = pikepdf.Name.Pattern, 1, 1, 1
+        tile.BBox, tile.XStep, tile.YStep = pikepdf.Array([0, 0, 250, 30]), 250, 30
+        tile.Resources = pikepdf.Dictionary(Font=font())
+        page.Resources.Pattern = pikepdf.Dictionary(P1=tile)
+
+    assert _inside_pdf(_pdf(tmp_path, b"BT /F 12 Tf 20 200 Td (Hello) Tj ET /Pattern cs /P1 scn 0 0 400 100 re f", change), SECRETS) == []
+
+
+@pytest.mark.parametrize("content, secret", [
+    (b"BT /F 12 Tf 14 TL 20 200 Td (The offer signed by Zentri-) Tj T* (xon is kept for a long time.) Tj ET", "xon"),
+    (b"BT /F 12 Tf 20 200 Td (HELENE COTE signs) Tj ET", "HELENE"),
+    (b"BT /F 12 Tf 20 200 Td (Z E N T R I X O N) Tj ET", "Z E N"),
+])
+def test_listed_name_written_another_way_in_a_pdf(tmp_path, content, secret):
+    assert _inside_pdf(_pdf(tmp_path, content), [secret], known_names=["person: Hélène Côté", "Zentrixon"]) == []
+
+
+# --- pictures and video (these need the ocr and video extras, and must not be skipped in CI) -------------
+
+
+def test_qr_code(tmp_path):
+    import cv2
+    import numpy as np
+
+    code = cv2.resize(cv2.QRCodeEncoder_create().encode("Jean Dupuis 514-555-0134"), (240, 240), interpolation=cv2.INTER_NEAREST)
+    page = np.full((500, 900), 255, np.uint8)
+    page[130:370, 300:540] = code
+    cv2.imwrite(str(tmp_path / "in.png"), page)
+    out = tool.anonymize(tmp_path / "in.png", tmp_path / "out.png", find_names=False).output
+    assert cv2.QRCodeDetector().detectAndDecode(cv2.imread(str(out)))[0] == ""
+
+
+def test_name_typed_on_the_screen(tmp_path):
+    """Once it is typed, the last name on the list stays readable to the end of the film."""
+    import av
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+
+    from anonymizit import ocr
+
+    letters = ImageFont.load_default(34)
+    name = "Marie Tremblay"
+    with av.open(str(tmp_path / "in.mp4"), "w") as film:
+        stream = film.add_stream("libx264", rate=25, options={"crf": "18"})
+        stream.width, stream.height, stream.pix_fmt = 960, 540, "yuv420p"
+        for n in range(len(name) * 3 + 50):
+            picture = Image.new("RGB", (960, 540), (245, 245, 245))
+            draw = ImageDraw.Draw(picture)
+            draw.text((80, 60), "Quarterly results", font=letters, fill=(20, 20, 20))
+            draw.text((80, 200), name[: n // 3], font=letters, fill=(20, 20, 20))
+            film.mux(stream.encode(av.VideoFrame.from_ndarray(np.asarray(picture), format="rgb24")))
+        film.mux(stream.encode(None))
+    out = tool.anonymize(tmp_path / "in.mp4", tmp_path / "out.mp4", known_names=["person: Marie Tremblay"], find_names=False).output
+    with av.open(str(out)) as film:
+        last = [f.to_ndarray(format="rgb24") for f in film.decode(video=0)][-1]
+    assert not [line.text for line in ocr.read(Image.fromarray(last)) if "embla" in line.text]

@@ -5,7 +5,7 @@ import tempfile
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-from .errors import LeakFound, Unsupported, AnonymizitError
+from .errors import AnonymizitError, LeakFound, Unsupported
 from .finders import Finder
 from .report import Report
 from .settings import Settings
@@ -96,8 +96,11 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
         os.umask(mask)
         temporary.chmod(0o666 & ~mask)
         os.replace(temporary, output)
-    except LeakFound:
+    except (AnonymizitError, OSError, ImportError):
         raise
+    except Exception as error:
+        # A damaged file can break a reader in any way. The message of its error can quote the file, so it is not repeated.
+        raise Unsupported(f"this file could not be read to the end ({type(error).__name__}). It may be damaged. Nothing was written") from error
     finally:
         temporary.unlink(missing_ok=True)
     if settings.review_folder and finder.candidates:

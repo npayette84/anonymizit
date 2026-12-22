@@ -3,10 +3,12 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
+from dataclasses import replace
 
 from ..errors import AnonymizitError
-from ..labels import DETAIL_KINDS, NAME_KINDS, Labels, company_core, plain, value_pattern
+from ..labels import DETAIL_KINDS, NAME_KINDS, Known, Labels, company_core, plain
 from ..settings import Settings
+from ..spelling import Search, squashed, tidied
 from . import names, patterns, titles
 from .base import Block, Span, merge
 
@@ -29,9 +31,8 @@ class Finder:
         self.settings = settings
         self.labels = labels or Labels()
         self._cache: dict[Block, list[Span]] = {}
-        self._loose: re.Pattern | None = None
-        self._exact: re.Pattern | None = None
-        self._lookup: dict = {}
+        self._search: tuple[Search, dict[str, Known]] | None = None  # the names to replace everywhere
+        self._check: tuple[int, Search, dict[str, Known]] | None = None  # the values no result may hold
         # Possible names left in, for the private review folder only.
         self.candidates: Counter = Counter()
         # Words the document writes in small letters somewhere.
@@ -83,7 +84,8 @@ class Finder:
     # --- reading ---------------------------------------------------------------------------
 
     def _detect(self, block: Block, lang: str) -> list[Span]:
-        text = block.text
+        view = tidied(block.text)
+        text = view.text
         spans = patterns.always(text)
         spans += names.named(text) + names.cities(text)
         if self.settings.hide_details:
@@ -93,7 +95,7 @@ class Finder:
             spans += names.names(text, lang, self._everyday) + names.unknown(text, self._everyday)
         if self.settings.hide_details:
             spans += titles.titles_near(text, [s for s in spans if s.kind == "PERSON"])
-        return spans
+        return [replace(s, start=start, end=end) for s in spans for start, end in [view.original(s.start, s.end)]]
 
     def learn(self, blocks: Iterable[Block]) -> None:
         blocks = [b for b in dict.fromkeys(blocks) if b.text.strip()]
@@ -124,37 +126,31 @@ class Finder:
                     defined = _DEFINED.match(block.text, span.end)
                     if defined and not self._role_word(defined.group("v")):
                         self._alias("COMPANY", label, defined.group("v"))
-        self._loose = self._exact = None
+        self._search = None
 
     @staticmethod
     def _role_word(value: str) -> bool:
         return all(w in names._NOT_NAMES or w in {"the", "le", "la", "les"} for w in plain(value).split())
 
-    def _patterns(self) -> tuple[re.Pattern | None, re.Pattern | None]:
-        if self._loose is None and self._exact is None:
-            loose, exact = [], []
-            self._lookup = {plain(v): k for v, k in reversed(self.labels.originals.items())}
-            for value, known in sorted(self.labels.originals.items(), key=lambda kv: -len(kv[0])):
-                # Two deals can share an amount or a date by chance. A title or a contract number is one thing.
-                if known.kind in DETAIL_KINDS - {"JOB_TITLE", "REFERENCE"} or len(value) < 3:
-                    continue
-                if known.exact_case or known.kind == "PLACE":
-                    exact += [value_pattern(value), value_pattern(value.upper())]
-                else:
-                    loose.append(value_pattern(value))
-            self._loose = re.compile("|".join(loose), re.I) if loose else None
-            self._exact = re.compile("|".join(exact)) if exact else None
-        return self._loose, self._exact
+    @staticmethod
+    def _searcher(values: list[Known]) -> tuple[Search, dict[str, Known]]:
+        """The longest value comes first, so that a full name wins over the surname in it."""
+        values = sorted(values, key=lambda known: -len(known.value))
+        careful = [known.exact_case or known.kind == "PLACE" for known in values]
+        search = Search([k.value for k, c in zip(values, careful) if not c], [k.value for k, c in zip(values, careful) if c])
+        return search, {squashed(k.value): k for k in reversed(values)}
 
     def _known(self, text: str) -> list[Span]:
+        if self._search is None:
+            # Two deals can share an amount or a date by chance. A title or a contract number is one thing.
+            chance = DETAIL_KINDS - {"JOB_TITLE", "REFERENCE"}
+            self._search = self._searcher([k for k in self.labels.originals.values() if k.kind not in chance and len(k.value) >= 3])
+        search, lookup = self._search
         out = []
-        for pattern in self._patterns():
-            if pattern is None:
-                continue
-            for m in pattern.finditer(text):
-                known = self._lookup.get(plain(m.group()))
-                if known:
-                    out.append(Span(m.start(), m.end(), known.kind, 80, m.group(), known.label))
+        for start, end, key in search.find(text):
+            known = lookup.get(key)
+            if known:
+                out.append(Span(start, end, known.kind, 80, text[start:end], known.label))
         return out
 
     # --- answering ---------------------------------------------------------------------------
@@ -220,17 +216,9 @@ class Finder:
         """Labels whose original value can still be read in this text."""
         if not text.strip():
             return []
-        found = set()
-        if not hasattr(self, "_check") or self._check[0] != len(self.labels.originals):
-            compiled = []
-            for value, known in self.labels.originals.items():
-                # A bare "2024" was an amount in its own column. Elsewhere it is just a number.
-                if known.kind == "NUMBER" or len(value) < 3 or re.fullmatch(r"\d{3,4}", value):
-                    continue
-                flags = 0 if known.exact_case or known.kind == "PLACE" else re.I
-                compiled.append((re.compile(value_pattern(value), flags), known.label))
-            self._check = (len(self.labels.originals), compiled)
-        for pattern, label in self._check[1]:
-            if pattern.search(text):
-                found.add(label)
-        return sorted(found)
+        if self._check is None or self._check[0] != len(self.labels.originals):
+            # A bare "2024" was an amount in its own column. Elsewhere it is just a number.
+            values = [k for k in self.labels.originals.values() if k.kind != "NUMBER" and len(k.value) >= 3 and not re.fullmatch(r"\d{3,4}", k.value)]
+            self._check = (len(self.labels.originals), *self._searcher(values))
+        _, search, lookup = self._check
+        return sorted({lookup[key].label for _, _, key in search.find(text) if key in lookup})

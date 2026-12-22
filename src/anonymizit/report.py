@@ -21,6 +21,7 @@ class Report:
     to_review: list[str] = field(default_factory=list)
     limits: list[str] = field(default_factory=list)
     checked: list[str] = field(default_factory=list)
+    _unreviewed: int = 0
 
     @property
     def needs_review(self) -> bool:
@@ -29,6 +30,14 @@ class Report:
     def add(self, where: list[str], line: str) -> None:
         if line not in where:
             where.append(line)
+
+    def cover_picture(self, which: str, why: str) -> None:
+        """No code of the picture here: a report travels, and anybody with the same logo could compare codes."""
+        self.pictures_covered.append(f"{which}: {why}")
+        if why == "nobody reviewed it":
+            self._unreviewed += 1
+            line = "pictures were covered because nobody reviewed them. The review folder has a code for each, to keep the harmless ones with --keep-picture."
+            self.to_review = [row for row in self.to_review if not row.endswith(line)] + [f"{self._unreviewed} {line}"]
 
     def as_dict(self) -> dict:
         return {
