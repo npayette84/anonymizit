@@ -8,20 +8,20 @@ from __future__ import annotations
 
 import re
 
-_EN = """
+_EN = r"""
 accountant actuary acupuncturist administrator anaesthetist anesthesiologist anthropologist apprentice arborist archaeologist archivist armourer astronomer astronaut attorney auctioneer audiologist auditor
 babysitter baker bailiff barber barista barrister bartender beautician biochemist biologist blacksmith boilermaker bookbinder bookkeeper botanist brewer bricklayer businessman businesswoman butcher butler
 cabinetmaker cameraman captain cardiologist caregiver caretaker carpenter cartographer cashier caterer chambermaid chancellor chaplain chauffeur chemist chiropractor choreographer cinematographer coach cobbler columnist
 comptroller concierge conservator constable cook copywriter coroner counsellor courier custodian deckhand demographer dentist dermatologist detective dietitian dietician dietitian diplomat dispatcher doorman dressmaker
 drywaller ecologist economist electrician embalmer endocrinologist epidemiologist ergonomist esthetician farmer farrier filmmaker firefighter fisherman fishmonger florist flutist foreman forewoman forester framer fundraiser
-gardener gastroenterologist geneticist geographer geologist geophysicist glazier goldsmith governess graphic\\ designer groundskeeper gunsmith gynecologist gynaecologist hairdresser handyman hairstylist historian homemaker horticulturist
-housekeeper hydrologist hygienist illustrator immunologist inspector internist interpreter ironworker janitor jeweller jeweler journalist judge kinesiologist laboratory\\ technician labourer landscaper lawyer lecturer librarian lifeguard
+gardener gastroenterologist geneticist geographer geologist geophysicist glazier goldsmith governess graphic\ designer groundskeeper gunsmith gynecologist gynaecologist hairdresser handyman hairstylist historian homemaker horticulturist
+housekeeper hydrologist hygienist illustrator immunologist inspector internist interpreter ironworker janitor jeweller jeweler journalist judge kinesiologist laboratory\ technician labourer landscaper lawyer lecturer librarian lifeguard
 linguist lobbyist locksmith logger longshoreman machinist magistrate mathematician mayor mechanic merchandiser metallurgist meteorologist microbiologist midwife millwright miner mortician musician nanny naturopath
 neurologist neurosurgeon notary novelist nurse nutritionist obstetrician oncologist ophthalmologist optician optometrist orthodontist osteopath paediatrician painter paralegal paramedic pathologist pediatrician
-pedicurist pharmacist phlebotomist photographer physician physicist physiologist physiotherapist pianist pilot pipefitter plasterer plumber podiatrist police\\ officer policeman policewoman politician porter postdoc postman
+pedicurist pharmacist phlebotomist photographer physician physicist physiologist physiotherapist pianist pilot pipefitter plasterer plumber podiatrist police\ officer policeman policewoman politician porter postdoc postman
 psychiatrist psychologist psychotherapist publicist radiographer radiologist rancher realtor receptionist rector referee registrar rheumatologist rigger roofer saleswoman salesman salesperson sculptor seamstress sheriff
 shipbuilder shopkeeper sociologist solicitor sommelier soldier statistician steelworker stenographer stevedore stewardess stockbroker stockkeeper stonemason storekeeper superintendent surgeon surveyor tailor
-tattooist taxidermist teacher telemarketer therapist tiler tinsmith toolmaker toxicologist translator treasurer trucker truck\\ driver bus\\ driver forklift\\ driver delivery\\ driver typist undertaker underwriter upholsterer urologist
+tattooist taxidermist teacher telemarketer therapist tiler tinsmith toolmaker toxicologist translator treasurer trucker truck\ driver bus\ driver forklift\ driver delivery\ driver typist undertaker underwriter upholsterer urologist
 usher valet orderly orderlies intern internship\ student trainee sales\ rep landowner groundsman wholesaler retailer veterinarian videographer vintner virologist waiter waitress warehouseman watchmaker welder winemaker woodworker zookeeper zoologist
 """
 _EN_PAIRS = (
@@ -52,7 +52,7 @@ sténographe styliste surintendante? surveillante? syndic tailleur tailleuse tec
 vétérinaire vidéaste vigile viticulteur viticultrice zoologiste PDG
 """
 _FR_NOT_ALONE = {"serveur", "programmeur", "conservateur", "conservatrice", "brigadier", "docker", "traiteur", "pilote", "tailleur", "designer", "syndic", "entrepreneure?", "concierge", "ouvrier", "ouvrière", "formatrice", "tuteur", "tutrice", "mineuse?", "cuisinière", "assembleur"}
-_EN_NOT_ALONE = {"judge", "pilot", "framer", "porter", "coach", "cook", "captain", "miner", "tiler", "logger", "usher", "apprentice", "referee", "baker", "brewer", "butler", "farmer", "nurse", "painter", "inspector", "forester", "courier", "chancellor", "mechanic", "interpreter", "administrator", "taylor", "tailor", "constable", "dispatcher", "registrar", "rector", "porter", "rigger", "gardener", "butcher", "barber"}
+_EN_NOT_ALONE = {"judge", "pilot", "framer", "porter", "coach", "cook", "captain", "miner", "tiler", "logger", "usher", "apprentice", "referee", "baker", "brewer", "butler", "farmer", "nurse", "painter", "inspector", "forester", "courier", "chancellor", "mechanic", "interpreter", "administrator", "taylor", "tailor", "constable", "dispatcher", "registrar", "rector", "rigger", "gardener", "butcher", "barber"}
 _FR_PAIRS = (
     r"(?:gérante?|adjointe?|agente?|conseill(?:er|ère)|associée?|cheffe?|chef|commis|courti(?:er|ère)|délégué(?:e)?|représentante?|inspect(?:eur|rice)|opérat(?:eur|rice)|infirmi(?:er|ère)|avocate?|ingénieure?|technicien(?:ne)?|travailleu(?:r|se)|enseignante?|médecin|professeure?|chargée? de cours)"
     r"[ -](?:de |d['’]|des |du |en |à la |à |au |aux )?(?!notre\b|votre\b|cette?\b|ce\b|la\b|le\b|les\b|l['’])[a-zà-öø-ÿ]{4,}(?:\s+(?:du|de la|des|de|en)\s+[a-zà-öø-ÿ]{4,})?"

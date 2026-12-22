@@ -715,7 +715,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     def finish() -> bytes:
         pdf.remove_unreferenced_resources()
         out = io.BytesIO()
-        pdf.save(out, object_stream_mode=pikepdf.ObjectStreamMode.generate, compress_streams=True)
+        pdf.save(out, object_stream_mode=pikepdf.ObjectStreamMode.generate, compress_streams=True, deterministic_id=True)
         return out.getvalue()
 
     result = finish()
