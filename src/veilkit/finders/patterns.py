@@ -60,6 +60,7 @@ PO_BOX = re.compile(r"\b(?:P\.?\s?O\.?\s?Box|C\.\s?P\.|Case postale)\s*\d+", re.
 
 _CWORD = rf"(?:[{UP}0-9][\w'’&.\-]*|&|and|et|of|de|du|des|la|le|les|d['’]\w+|l['’]\w+)"
 COMPANY = re.compile(rf"(?<![\w])[{UP}][\w'’&.\-]*(?:{SP}{_CWORD}){{0,6}},?{SP}(?i:{COMPANY_SUFFIXES})\b\.?")
+COMPANY_FRENCH = re.compile(rf"(?<!\w)(?:Les{SP})?Entreprises{SP}[{UP}][\w'’&.-]*(?:{SP}[{UP}][\w'’&.-]*){{0,3}}")
 _NOT_COMPANY_START = re.compile(
     r"^(?:(?:The|This|Between|And|With|By|For|From|To|In|On|At|Of|Dear|Client|Supplier|Vendor|Customer|Company|Le|La|Les|L['’]|Entre|Et|Avec|Par|Pour|De|Du|À|Chez|Fournisseur|Société)\s+)+"
 )
@@ -87,11 +88,17 @@ _MONTHS = (
     r"January|February|March|April|May|June|July|August|September|October|November|December"
     r"|Jan\.?|Feb\.?|Mar\.?|Apr\.?|Jun\.?|Jul\.?|Aug\.?|Sept?\.?|Oct\.?|Nov\.?|Dec\.?"
     r"|janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre"
+    r"|janv\.?|févr\.?|fév\.?|avr\.?|juill\.?|juil\.?|déc\.?"
 )
+_DAYS = r"(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)"
 DATE = re.compile(
-    rf"\b(?:{_MONTHS}){SP}\d{{1,2}}(?:st|nd|rd|th)?(?:,?{SP}\d{{4}})?\b"
-    rf"|\b(?:\d{{1,2}}(?:st|nd|rd|th|er)?{SP})(?:day of{SP})?(?:{_MONTHS})(?:,?{SP}\d{{4}})?\b"
+    rf"\b(?:{_DAYS},?{SP})?(?:{_MONTHS}){SP}\d{{1,2}}(?:st|nd|rd|th)?(?:,?{SP}\d{{4}})?\b"
+    rf"|\b(?:{_DAYS},?{SP}(?:the{SP}|le{SP})?)?(?:\d{{1,2}}(?:st|nd|rd|th|er)?{SP})(?:day of{SP})?(?:{_MONTHS})(?:,?{SP}\d{{4}})?\b"
     rf"|\b(?:{_MONTHS}),?{SP}\d{{4}}\b"
+    # Quarters, halves, seasons and fiscal years.
+    rf"|\b(?:[QTHS][1-4]|(?:first|second|third|fourth){SP}(?:quarter|half)|(?:premier|première|deuxième|second|seconde|troisième|quatrième){SP}(?:trimestre|semestre)|spring|summer|fall|autumn|winter|printemps|été|automne|hiver|FY|EF|fiscal(?:{SP}year)?|exercice)(?:{SP}(?:of|de))?{SP}?(?:19|20)\d{{2}}(?:[-/–]\d{{2,4}})?\b"
+    rf"|\b(?:[QTHS][1-4]{SP}?['’]?|FY['’]?{SP}?|EF{SP}?)\d{{2}}(?![\w.,-]*\d)\b"
+    rf"|\b(?:19|20)\d{{2}}[{SP[1:-1]}-]?[QTHS][1-4]\b"
     r"|(?<![\w/.-])(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})(?![\w/-])",
     re.I,
 )
@@ -103,7 +110,12 @@ REFERENCE_NAMED = re.compile(
     rf"\b(?:{_REF_WORD})\b\.?{SP}*(?:number|num[ée]ro|no\.?|nº|n°|id|#)?{SP}*[:#]?{SP}*(?P<v>(?=[\w/.-]*\d)[A-Z0-9][\w/-]*(?:\.\d+)?[\w/-]*)",
     re.I,
 )
-REFERENCE_CODE = re.compile(r"(?<![\w-])(?=[A-Z0-9-/]*\d)[A-Z]{2,8}[-/][A-Z0-9]+(?:[-/][A-Z0-9]+)*(?![\w-])|(?<![\w-])[A-Z]{1,5}\d{5,}(?![\w-])")
+_NOT_REF = r"(?!(?:ISO|IEC|CSA|ANSI|ASTM|IFRS|IAS|COVID|UTF|SHA|AES|MP|USB|PDF|CO|H)[-/ ]?\d)"
+REFERENCE_CODE = re.compile(_NOT_REF + r"(?<![\w-])(?=[A-Z0-9-/]*\d)[A-Z]{2,8}[-/][A-Z0-9]+(?:[-/][A-Z0-9]+)*(?![\w-])|(?<![\w-])[A-Z]{1,5}\d{5,}(?![\w-])")
+# "RFP 2025-17", "C.A. 2024-311", "Lot 7-A": capitals, then a number that has a second part or many digits.
+REFERENCE_SPACED = re.compile(
+    rf"(?<![\w.-])(?!(?:{_ISO}|FY|EF|ISO|IEC|CSA|IFRS|IAS|GAAP|COVID|PDF|USB|HTTP)\b)(?:[A-Z]{{2,8}}|(?:[A-Z]\.){{2,5}}){SP}?(?:\d{{2,}}[-/]\d[\w/-]*|\d{{5,}}|\d+-[A-Z0-9]+)(?![\w-])"
+)
 REFERENCE_HASH = re.compile(r"(?:#|\bn°|\bnº|\bNo\.)\s?(?P<v>\d[\w-]{2,})")
 
 _COUNTED = (
@@ -169,6 +181,7 @@ def always(text: str) -> list[Span]:
         start = m.start() + (cut.end() if cut else 0)
         if m.end() - start > 4 and text[start].isupper():
             out.append(Span(start, m.end(), "COMPANY", 78, text[start : m.end()]))
+    out += _each(COMPANY_FRENCH, text, "COMPANY", 77)
     return out
 
 
@@ -181,6 +194,7 @@ def details(text: str, context: str = "") -> list[Span]:
     out += _each(DATE, text, "DATE", 70)
     out += _each(REFERENCE_NAMED, text, "REFERENCE", 71)
     out += _each(REFERENCE_CODE, text, "REFERENCE", 72)
+    out += _each(REFERENCE_SPACED, text, "REFERENCE", 72)
     out += _each(REFERENCE_HASH, text, "REFERENCE", 71)
     out += _each(TELLING, text, "NUMBER", 60)
     out += _each(FOUNDED, text, "NUMBER", 60)

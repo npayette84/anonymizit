@@ -29,8 +29,14 @@ _NOT_NAMES = set(
     item items base travel training equipment software hardware meals lodging supplies insurance rent utilities fee fees cost costs expense expenses revenue revenues sales profit
     margin growth forecast actual variance status owner priority high medium low yes no new old open closed plan photo picture image source ref reference reviewed approved
     article articles formation équipement logiciel matériel repas hébergement assurance loyer frais coût coûts dépense dépenses revenus ventes bénéfice bénéfices marge croissance
-    prévision réel écart statut responsable priorité élevé moyen faible oui non nouveau plan photo employment employments offer letter proposal statement report policy rapport lettre offre emploi proposition""".split()
+    prévision réel écart statut responsable priorité élevé moyen faible oui non nouveau plan photo employment employments offer letter proposal statement report policy rapport lettre offre emploi proposition
+    iso iec csa ansi astm gaap ifrs covid erp crm api sql html http https url usb wifi word excel powerpoint outlook windows linux android iphone internet ai ia ocr kpis okr okrs sla slas nda msa sow rfp rfq rfi faq q&a
+    please customers clients rain following both under with your our their each either neither lunch dinner breakfast head net per
+    veuillez merci prière voir selon depuis suite pour avec sans dans chaque chacune chacun toute tout toutes tous aucun aucune joignez joindre contactez appelez envoyez écrivez lisez notez signez remplissez cochez consultez
+    remettez retournez postez textez livrez payez ajoutez vérifiez assurez rappel attention important pluie dîner souper déjeuner siège social toutefois cependant ainsi donc lorsque si quand comme votre notre nos vos leur leurs ce cette ces
+    manuel manual guide sécurité safety handbook procédure procedure règlement politique""".split()
 )
+_PARTICLES = {"de", "du", "des", "la", "le", "les", "van", "von", "der", "den", "di", "da", "do", "dos", "el", "al", "bin", "ibn", "of", "and", "et", "y", "ter", "ten", "zu", "af"}
 # First names that are also everyday words. Alone, they are more often the word: "Bill to".
 _WORDS_AS_NAMES = {"bill", "bill to", "mark", "will", "may", "grant", "art", "frank", "hope", "grace", "rose", "chase", "drew", "pat", "sue", "rich", "don", "ship to"}
 _COUNTRIES = {"canada", "united states", "usa", "us", "u.s.", "états-unis", "etats-unis", "france", "mexico", "mexique", "north america", "amérique du nord", "europe"}
@@ -132,7 +138,8 @@ def named(text: str) -> list[Span]:
         value = m.group(group)
         if value.split()[-1].casefold() in _NOT_NAMES:
             continue
-        out.append(Span(m.start(group), m.end(group), "PERSON", 62, value))
+        end = m.end(group) + len(re.match(r"(?:-\w+)*", text[m.end(group):]).group())
+        out.append(Span(m.start(group), end, "PERSON", 62, text[m.start(group):end]))
     return out
 
 
@@ -147,7 +154,10 @@ def _tidy(text: str, start: int, end: int) -> tuple[int, int] | None:
     words = [(m.start() + start, m.end() + start) for m in re.finditer(r"[^\s]+", text[start:end])]
 
     def generic(a: int, b: int) -> bool:
-        word = text[a:b].strip(".,:;()'’\"").casefold()
+        word = text[a:b].strip(".,:;()'’\"")
+        if word[:1].islower() and word not in _PARTICLES and not re.search(r"[A-ZÀ-Þ]", word):
+            return True  # an ordinary word the model took along
+        word = word.casefold()
         word = re.sub(r"^[ld]['’]", "", word)
         return word in _NOT_NAMES or not word or word in {"the", "le", "la", "les", "de", "du", "des", "of", "and", "et", "this", "our", "your", "notre", "votre", "a", "an", "un", "une"}
 
@@ -157,7 +167,10 @@ def _tidy(text: str, start: int, end: int) -> tuple[int, int] | None:
         words.pop()
     if not words:
         return None
-    return words[0][0], words[-1][1]
+    end = words[-1][1]
+    # A name does not stop in the middle of "Mille-Feuilles".
+    end += len(re.match(r"(?:-?\w+)*", text[end:]).group())
+    return words[0][0], end
 
 
 def names(text: str, lang: str) -> list[Span]:

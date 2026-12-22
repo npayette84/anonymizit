@@ -220,7 +220,8 @@ class Finder:
         if not hasattr(self, "_check") or self._check[0] != len(self.labels.originals):
             compiled = []
             for value, known in self.labels.originals.items():
-                if known.kind == "NUMBER" or len(value) < 3:
+                # A bare "2024" was an amount in its own column. Elsewhere it is just a number.
+                if known.kind == "NUMBER" or len(value) < 3 or re.fullmatch(r"\d{3,4}", value):
                     continue
                 flags = 0 if known.exact_case or known.kind == "PLACE" else re.I
                 compiled.append((re.compile(value_pattern(value), flags), known.label))

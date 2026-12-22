@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from . import occupations as jobs
 from .base import Span
 
 _FIELD_EN = (
@@ -88,7 +89,7 @@ def titles_near(text: str, people: list[Span]) -> list[Span]:
 
 def titles(text: str) -> list[Span]:
     out = []
-    for pattern, priority in ((SEAT_EN, 67), (SEAT_FR, 67), (EN, 66), (FR, 66), (ANY_EN, 61), (ANY_FR, 61), (ALONE, 64), (ROLE_LINE, 64), (AS_ROLE, 46)):
+    for pattern, priority in ((SEAT_EN, 67), (SEAT_FR, 67), (EN, 66), (FR, 66), (ANY_EN, 61), (ANY_FR, 61), (jobs.PAIRS_EN, 65), (jobs.PAIRS_FR, 62), (ALONE, 64), (jobs.ALONE_EN, 63), (jobs.ALONE_FR, 63), (jobs.ACTS_EN, 62), (jobs.ACTS_FR, 62), (ROLE_LINE, 64), (AS_ROLE, 46)):
         for m in pattern.finditer(text):
             group = "v" if "v" in pattern.groupindex else 0
             value = m.group(group).rstrip(" ,&")

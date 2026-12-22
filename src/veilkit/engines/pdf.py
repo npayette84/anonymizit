@@ -749,7 +749,8 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
         report.add(report.to_review, f"Numbers left as they were: {', '.join(spots[:12])}. Check that none points to a person or a deal.")
 
     check(result, finder)
-    report.checked.append("Every page was read again: what was found is gone, and the rest of the text did not move")
+    if len(scans) < len(reads):
+        report.checked.append("Every page with text was read again: what was found is gone, and the rest of the text did not move")
     if reader:
         report.checked.append("Every page was also read as a picture and searched for every original value")
     target.write_bytes(result)

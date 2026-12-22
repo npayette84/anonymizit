@@ -1,4 +1,4 @@
-"""How much is missed? Run: python tests/measure.py held 20
+"""How much is missed? Run: python tests/measure.py proof 20
 
 It reads the results with its own code, so a mistake in veilkit's check does not hide a miss.
 """
@@ -105,7 +105,7 @@ def main() -> None:
     print(f"values: {sum(planted.values())} planted, {sum(missed.values())} missed", dict(missed))
     print("files with a miss, by kind:", dict(+by_kind))
     print(f"ordinary sentences left untouched: {kept} of {lines}")
-    print("\n".join(examples[:60]))
+    print("\n".join(examples))
 
 
 if __name__ == "__main__":
