@@ -1,0 +1,9 @@
+# The test documents are compared byte for byte, so git leaves every line ending alone.
+* text=auto eol=lf
+*.pdf binary
+*.docx binary
+*.pptx binary
+tests/documents/*.txt -text
+tests/documents/*.md -text
+tests/documents/expected/* -text
+tests/documents/expected/* diff

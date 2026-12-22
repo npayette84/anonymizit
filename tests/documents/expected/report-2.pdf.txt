@@ -1,0 +1,24 @@
+(tél. , ) est en congé.
+Prêt de à , garanti par l'immeuble du
+Nous avons vu au bureau de pour parler du manque à gagner de
+.
+Les visiteurs s'inscrivent à la réception et portent un insigne.
+Les paiements en retard portent intérêt au taux prévu à l'annexe A.
+P.-S. vous salue.
+En l'absence de , .
+, Legal et la Ville de partagent les coûts.
+Mon , , a écrit à Legal au sujet de , le
+.
+Poste Salaire Début
+le
+PERSON_1 PHONE_1 EMAIL_1
+AMOUNT_1 PERCENT_1 ADDRESS_1
+PERSON_1 PLACE_1 AMOUNT_2
+AMOUNT_2
+PERSON_2
+PERSON_1 PERSON_2
+COMPANY_1 COMPANY_2 PLACE_2
+JOB_TITLE_1 PERSON_2 COMPANY_2 REFERENCE_1
+DATE_1
+JOB_TITLE_2 AMOUNT_1 DATE_1
+JOB_TITLE_3 AMOUNT_1 DATE_1{'Title': '', 'Author': '', 'Subject': '', 'Keywords': '', 'Creator': '', 'Producer': '', 'CreationDate': '', 'ModDate': ''}

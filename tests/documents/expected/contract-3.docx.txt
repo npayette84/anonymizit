@@ -1,0 +1,22 @@
+Check with PERSON_1 first.
+Working paper
+Remember to back up your files every Friday.
+The JOB_TITLE_1 earns AMOUNT_1/hour; the previous one earned less.
+Loan of AMOUNT_2 at PERCENT_1, secured by the building at REFERENCE_1 PLACE_1.
+We met PERSON_1 at the PLACE_2 office to talk about the AMOUNT_3 shortfall.
+My JOB_TITLE_2, PERSON_2, wrote to COMPANY_2 on REFERENCE_2 about REFERENCE_3.
+Our team tested the new process twice and found no problem.
+COMPANY_1, COMPANY_2 and the PLACE_3 share the cost.
+COMPANY_1 looks after NUMBER_1 patients and wants to grow by PERCENT_2.
+Role
+Salary
+Start
+JOB_TITLE_3
+AMOUNT_3
+REFERENCE_2
+JOB_TITLE_4
+AMOUNT_4
+DATE_1
+Notes
+EMAIL_1
+COMPANY_1

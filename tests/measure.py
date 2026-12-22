@@ -1,6 +1,6 @@
 """How much is missed? Run: python tests/measure.py unseen 20
 
-It reads the results with its own code, so a mistake in anonymizit's check does not hide a miss.
+It reads the results with reading.py, not with anonymizit's own check.
 """
 
 from __future__ import annotations
@@ -9,55 +9,18 @@ import os
 import re
 import sys
 import tempfile
-import zipfile
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent.parent / "src")]
 
-os.environ.setdefault("ANONYMIZIT_THREADS", "1")
-os.environ.setdefault("OMP_NUM_THREADS", "1")
+if __name__ == "__main__":  # one thread each, four at a time
+    os.environ.setdefault("ANONYMIZIT_THREADS", "1")
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import corpus  # noqa: E402
-
-
-def read_all(path: Path) -> str:
-    if path.suffix in {".docx", ".pptx"}:
-        out = []
-        with zipfile.ZipFile(path) as z:
-            for name in z.namelist():
-                if name.endswith((".xml", ".rels")):
-                    raw = z.read(name).decode("utf-8")
-                    out.append(re.sub(r"<[^>]+>", "", re.sub(r"</(?:w:p|a:p)>|<(?:w:br|a:br|w:tab)[^>]*>", "\n", raw)))
-                    out += re.findall(r'"([^"]*)"', raw)
-        return "\n".join(out).replace("&amp;", "&").replace("&#8217;", "’")
-    if path.suffix == ".pdf":
-        import pypdfium2
-
-        document = pypdfium2.PdfDocument(path)
-        text = "\n".join(p.get_textpage().get_text_range() for p in document)
-        if "scan" not in path.name:
-            return text + str(document.get_metadata_dict())
-        from anonymizit import ocr
-
-        return "\n".join(r.text for p in document for r in ocr.read(p.render(scale=200 / 72).to_pil()))
-    from PIL import Image
-
-    from anonymizit import ocr
-
-    return "\n".join(r.text for r in ocr.read(Image.open(path)))
-
-
-def visible(path: Path) -> str:
-    if path.suffix not in {".docx", ".pptx"}:
-        return read_all(path)
-    with zipfile.ZipFile(path) as z:
-        return "\n".join(re.sub(r"<[^>]+>", "", re.sub(r"</(?:w:p|a:p)>", "\n", z.read(n).decode("utf-8"))) for n in z.namelist() if re.search(r"(?:document|slide\d+|notesSlide\d+|header\d*|footer\d*|comments\d*)\.xml$", n))
-
-
-def flat(text: str) -> str:
-    return re.sub(r"\s+", " ", text.replace("\u00a0", " ").replace("’", "'")).casefold()
+from reading import flat, read_all, visible  # noqa: E402
 
 
 def one(job) -> tuple[str, Counter, Counter, list, int, int]:

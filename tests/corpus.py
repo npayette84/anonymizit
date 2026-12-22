@@ -12,6 +12,7 @@ import random
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from fonts import FONT
 from PIL import Image, ImageDraw, ImageFont
 
 PEOPLE = [
@@ -293,7 +294,6 @@ PLAIN = {
     "fr": ["Le fournisseur livre les travaux décrits ci-dessous.", "Chaque partie garde confidentielle l'information reçue.", "Les prochaines étapes figurent à la fin du document.", "Un contrôle de la qualité précède chaque livraison.", "Chaque partie peut mettre fin à l'entente par écrit."],
 }
 MONTHS = {"en": "January February March April May June July August September October November December".split(), "fr": "janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split()}
-FONT = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
 
 
 @dataclass
@@ -429,13 +429,12 @@ def make_pptx(w: Writer, path: Path) -> None:
     from pptx.util import Inches
 
     s = pptx.Presentation()
-    s.slide_masters[0].shapes  # the default template has a master to clean too
     for _ in range(2):
         slide = s.slides.add_slide(s.slide_layouts[1])
         slide.shapes.title.text = {"en": "Project update", "fr": "Suivi du projet"}[w.lang]
         slide.placeholders[1].text = "\n".join(w.lines(4))
         slide.shapes.add_picture(_logo(w.r), Inches(8), 0, width=Inches(1.5)).name = "Logo " + w.hidden("company")
-        slide.notes_slide.notes_text_frame.text = " ".join(w.lines(2))
+        slide.notes_slide.notes_text_frame.text = "\n".join(w.lines(2))
     chart = CategoryChartData()
     chart.categories = [w.hidden("company"), w.hidden("company2")]
     chart.add_series("Total", (1_250_000, 980_000))

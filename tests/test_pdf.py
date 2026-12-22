@@ -7,10 +7,10 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
+from fonts import FONT
 
 from anonymizit import Unsupported, anonymize, ocr
 
-FONT = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
 SECRETS = ("Boreal", "Tremblay", "Gagnon", "Zentrix", "187,500", "MSA-2024")
 
 

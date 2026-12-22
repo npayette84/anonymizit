@@ -1,0 +1,25 @@
+avec , ,
+Les visiteurs s'inscrivent à la réception et portent un insigne.
+Pensez à sauvegarder vos fichiers chaque vendredi.
+Prêt de à , garanti par l'immeuble du
+Souhaitez la bienvenue à , qui devient chez ,
+.
+, et la partagent les coûts.
+(tél. , ) est en congé.
+Mon , , a écrit à au sujet de , l'
+.
+Selon , les ventes de ont chuté de en une saison.
+Poste Salaire Début
+.
+US
+PERSON_1 PERSON_2 JOB_TITLE_1 NAME_1
+AMOUNT_1 PERCENT_1 ADDRESS_1
+PERSON_3 JOB_TITLE_2 COMPANY_1
+DATE_1
+COMPANY_1 NAME_1 PLACE_2
+PERSON_2 PHONE_1 EMAIL_1
+JOB_TITLE_3 PERSON_3 NAME_1 REFERENCE_1 DATE_2
+DATE_2
+PERSON_3 COMPANY_1 PERCENT_2
+JOB_TITLE_4 AMOUNT_2 DATE_3
+JOB_TITLE_5 AMOUNT_3 DATE_1{'Title': '', 'Author': '', 'Subject': '', 'Keywords': '', 'Creator': '', 'Producer': '', 'CreationDate': '', 'ModDate': ''}

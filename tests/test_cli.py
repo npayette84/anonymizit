@@ -1,0 +1,64 @@
+"""The command, as somebody types it. No models, so this runs everywhere."""
+
+import pytest
+
+from anonymizit import __version__
+from anonymizit.cli import main
+
+TEXT = "Jane Doe (jane.doe@example.com) pays $1,200 to Brindle Foods on 3 March 2025."
+
+
+@pytest.fixture
+def note(tmp_path):
+    path = tmp_path / "note.txt"
+    path.write_text(TEXT, encoding="utf-8")
+    return path
+
+
+def test_one_file(note, tmp_path, capsys):
+    out = tmp_path / "out.txt"
+    assert main([str(note), "-o", str(out), "--no-models", "--name", "Brindle Foods"]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert not [value for value in ("jane.doe", "1,200", "Brindle", "2025") if value in text]
+    assert (tmp_path / "out.report.md").exists()
+    assert str(out) in capsys.readouterr().out
+    assert note.read_text(encoding="utf-8") == TEXT
+
+
+def test_a_list_of_names_and_details_kept(note, tmp_path):
+    names, out = tmp_path / "names.txt", tmp_path / "out.txt"
+    names.write_text("# our clients\nBrindle Foods | Brindle\nperson: Jane Doe\n", encoding="utf-8")
+    assert main([str(note), "-o", str(out), "--no-models", "--known", str(names), "--keep-details", "--text", "box"]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "Jane" not in text and "Brindle" not in text and "█" in text
+    assert "$1,200" in text and "3 March 2025" in text
+
+
+def test_several_files_get_names_that_say_nothing(note, tmp_path):
+    second = tmp_path / "Jane Doe.txt"
+    second.write_text("Call Jane.", encoding="utf-8")
+    folder = tmp_path / "out"
+    folder.mkdir()
+    assert main([str(note), str(second), "-o", str(folder), "--no-models"]) == 0
+    assert sorted(p.name for p in folder.glob("*.txt")) == ["document-1-anonymized.txt", "document-2-anonymized.txt"]
+
+
+def test_one_bad_file_does_not_stop_the_others(note, tmp_path, capsys):
+    bad = tmp_path / "sheet.xyz"
+    bad.write_text("?", encoding="utf-8")
+    folder = tmp_path / "out"
+    folder.mkdir()
+    assert main([str(bad), str(note), "-o", str(folder), "--no-models"]) == 1
+    assert "not anonymized" in capsys.readouterr().err
+    assert len(list(folder.glob("*.txt"))) == 1
+
+
+def test_a_missing_list_stops_everything(note, tmp_path, capsys):
+    assert main([str(note), "--known", str(tmp_path / "nothing.txt"), "--no-models"]) == 2
+    assert "anonymizit:" in capsys.readouterr().err
+
+
+def test_version(capsys):
+    with pytest.raises(SystemExit):
+        main(["--version"])
+    assert __version__ in capsys.readouterr().out

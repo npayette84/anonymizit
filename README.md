@@ -141,11 +141,31 @@ No tool finds everything. A person has to look at each result before it is share
 - **Speed:** about eight times the length of the film on a computer with four cores, more when a lot of text moves. There is no use of a graphics card yet.
 - **HDR and 10-bit** films come out in normal colours, and a film with several sound tracks keeps the first one.
 
+To change something, read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
 ## Check it yourself
 
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[names,ocr,video,voice,dev]" -c tests/constraints.txt
+python -m spacy download en_core_web_md
+python -m spacy download fr_core_news_md
 pytest
+```
+
+`tests/constraints.txt` holds the exact versions the expected results were made with. Without the language models or LibreOffice, some tests are skipped, and pytest says so. The same tests run on GitHub for every pull request, on Linux and on a Mac.
+
+**The test documents.** `tests/documents` holds files of every type that is read in its own way: contracts, slides, reports, scans, photos, notes and videos, in English and French, and a few with nothing to hide. For each one the tests check four things:
+
+- **Accuracy:** nothing that was hidden before can be found in the result, and no ordinary sentence is touched that was left alone before.
+- **Same result every time:** a second run, in another process, gives the same file, byte for byte. The voice mask is the exception: it is random on purpose.
+- **No regression:** the text of the result is the one in `tests/documents/expected`.
+- **No more covered than before,** for scans, pictures and videos.
+
+When a change makes a result different on purpose, run `python tests/documents.py accept`, read the difference in git, and commit it with the change.
+
+**How much is missed.** These make new files each time and count, so they take longer:
+
+```bash
 python tests/measure.py unseen 20
 python tests/measure_video.py 0 4
 ```
