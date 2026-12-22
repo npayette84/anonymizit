@@ -1,4 +1,4 @@
-"""How much is missed? Run: python tests/measure.py proof 20
+"""How much is missed? Run: python tests/measure.py unseen 20
 
 It reads the results with its own code, so a mistake in veilkit's check does not hide a miss.
 """
@@ -49,6 +49,13 @@ def read_all(path: Path) -> str:
     return "\n".join(r.text for r in ocr.read(Image.open(path)))
 
 
+def visible(path: Path) -> str:
+    if path.suffix not in {".docx", ".pptx"}:
+        return read_all(path)
+    with zipfile.ZipFile(path) as z:
+        return "\n".join(re.sub(r"<[^>]+>", "", re.sub(r"</(?:w:p|a:p)>", "\n", z.read(n).decode("utf-8"))) for n in z.namelist() if re.search(r"(?:document|slide\d+|notesSlide\d+|header\d*|footer\d*|comments\d*)\.xml$", n))
+
+
 def flat(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("\u00a0", " ").replace("’", "'")).casefold()
 
@@ -80,6 +87,12 @@ def one(job) -> tuple[str, Counter, Counter, list, int, int]:
                 missed[name] += 1
                 shown = name in {"person", "company", "city"} and flat(value) in flagged
                 examples.append(f"{item.path.name}: {name} {value!r}{' (listed for review)' if shown else ''}")
+        # Pieces: a year or a number that stayed although the whole value is gone.
+        seen = " ".join(re.sub(r"\b[A-Z_]+_\d+\b", " ", visible(output)).split())
+        for piece in {p for _, v in item.values for p in re.findall(r"\d{4,}|\d{1,3}(?:[ ,]\d{3})+", v)}:
+            if re.search(rf"(?<![\w.]){re.escape(piece)}(?!\w)", seen) and not any(flat(v) in after and piece in v for _, v in item.values):
+                missed["piece"] += 1
+                examples.append(f"{item.path.name}: piece {piece!r}")
         kept = sum(flat(line).rstrip(".") in after for line in item.plain) if kind not in {"scan", "png"} else 0
         lines = len(item.plain) if kind not in {"scan", "png"} else 0
     return kind, planted, missed, examples, kept, lines

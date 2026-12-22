@@ -37,7 +37,41 @@ def pixels_only(image: Image.Image) -> Image.Image:
     return clean
 
 
+def _snap(grey, box) -> tuple[int, int, int, int]:
+    """Move the sides of a box to the nearest gap between words, so no sliver of a letter stays and no neighbour is cut."""
+    x0, y0, x1, y1 = max(0, box[0]), max(0, box[1]), min(grey.shape[1], box[2]), min(grey.shape[0], box[3])
+    tall = y1 - y0
+    reach, gap = int(tall * 0.6), max(3, int(tall * 0.12))
+    if tall < 8 or x1 - x0 < 4:
+        return x0, y0, x1, y1
+    trim = tall // 5  # the lines above and below can touch the box
+    left = max(0, x0 - reach * 2)
+    strip = grey[y0 + trim : y1 - trim, left : x1 + reach * 2]
+    blank = (np.abs(strip - int(np.median(strip))) < 60).all(axis=0)
+
+    def nearest(x: int) -> int:
+        best = None
+        start = None
+        for i, empty in enumerate([*blank, False]):
+            if empty and start is None:
+                start = i
+            elif not empty and start is not None:
+                if i - start >= gap:
+                    # The closest point of this gap, a pixel or two away from the letters.
+                    spot = min(max(x - left, start + 1), i - 2)
+                    if best is None or abs(spot - (x - left)) < abs(best - (x - left)):
+                        best = spot
+                start = None
+        return x if best is None or abs(best + left - x) > reach else best + left
+
+    a, b = nearest(x0), nearest(x1)
+    return (a, y0, b, y1) if b - a > (x1 - x0) * 0.6 else (x0, y0, x1, y1)
+
+
 def cover(image: Image.Image, boxes, fill=(0, 0, 0)) -> None:
+    if fill == (0, 0, 0) and boxes:
+        grey = np.asarray(image.convert("L")).astype(int)
+        boxes = [_snap(grey, box) for box in boxes]
     draw = ImageDraw.Draw(image)
     for x0, y0, x1, y1 in boxes:
         colour = fill if image.mode in {"RGB", "RGBA"} else (0 if fill == (0, 0, 0) else 1 if image.mode == "1" else 217)

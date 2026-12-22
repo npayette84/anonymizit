@@ -34,6 +34,8 @@ class Finder:
         self._lookup: dict = {}
         # Possible names left in, for the private review folder only.
         self.candidates: Counter = Counter()
+        # Words the document writes in small letters somewhere.
+        self._everyday: set[str] = set()
         self.uses_models = self._want_models()
         self._add_known()
 
@@ -88,7 +90,7 @@ class Finder:
             spans += patterns.details(text, block.context)
             spans += titles.titles(text)
         if self.uses_models:
-            spans += names.names(text, lang)
+            spans += names.names(text, lang, self._everyday) + names.unknown(text, self._everyday)
         if self.settings.hide_details:
             spans += titles.titles_near(text, [s for s in spans if s.kind == "PERSON"])
         return spans
@@ -96,6 +98,8 @@ class Finder:
     def learn(self, blocks: Iterable[Block]) -> None:
         blocks = [b for b in dict.fromkeys(blocks) if b.text.strip()]
         overall = names.language("\n".join(b.text for b in blocks))
+        for block in blocks:
+            self._everyday.update(re.findall(r"(?<![\w@./-])[a-zà-öø-ÿ][\w'’-]+(?![\w@/])", block.text))
         for block in blocks:
             if block in self._cache:
                 continue
@@ -114,7 +118,7 @@ class Finder:
                 if span.kind not in NAME_KINDS:
                     continue
                 kind = votes[plain(company_core(span.value))].most_common(1)[0][0]
-                label = self.labels.label(kind, span.value)
+                label = self.labels.label(kind, span.value, exact_case=" " not in span.value)
                 self._alias(kind, label, span.value)
                 if kind == "COMPANY":
                     defined = _DEFINED.match(block.text, span.end)
@@ -197,11 +201,11 @@ class Finder:
 
     def maybe_names(self, text: str, context: str = "") -> list[str]:
         """Capitalized words that stay in the text and could be a name nobody recognized."""
-        taken = [(s.start, s.end) for s in self.spans(text, context)]
+        rest = text
+        for s in self.spans(text, context):
+            rest = rest[: s.start] + "\0" * (s.end - s.start) + rest[s.end :]
         out = []
-        for m in _CAPITALS.finditer(text):
-            if any(a < m.end() and b > m.start() for a, b in taken):
-                continue
+        for m in _CAPITALS.finditer(rest):
             words = [w for w in m.group().split() if w.strip(".").casefold() not in names._NOT_NAMES and w.casefold() not in names._COUNTRIES]
             before = text[: m.start()].rstrip()
             opens = not before or before[-1] in ".!?:•\n\t"

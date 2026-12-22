@@ -59,7 +59,7 @@ PO_BOX = re.compile(r"\b(?:P\.?\s?O\.?\s?Box|C\.\s?P\.|Case postale)\s*\d+", re.
 # --- companies written with their legal form --------------------------------------------------
 
 _CWORD = rf"(?:[{UP}0-9][\w'’&.\-]*|&|and|et|of|de|du|des|la|le|les|d['’]\w+|l['’]\w+)"
-COMPANY = re.compile(rf"(?<![\w])[{UP}][\w'’&.\-]*(?:{SP}{_CWORD}){{0,6}},?{SP}(?i:{COMPANY_SUFFIXES})\b\.?")
+COMPANY = re.compile(rf"(?<![\w])[{UP}][\w'’&.\-]*(?:{SP}{_CWORD}){{0,6}}?(?:,?{SP}(?i:{COMPANY_SUFFIXES})\b\.?)+")
 COMPANY_FRENCH = re.compile(rf"(?<!\w)(?:Les{SP})?Entreprises{SP}[{UP}][\w'’&.-]*(?:{SP}[{UP}][\w'’&.-]*){{0,3}}")
 _NOT_COMPANY_START = re.compile(
     r"^(?:(?:The|This|Between|And|With|By|For|From|To|In|On|At|Of|Dear|Client|Supplier|Vendor|Customer|Company|Le|La|Les|L['’]|Entre|Et|Avec|Par|Pour|De|Du|À|Chez|Fournisseur|Société)\s+)+"
@@ -68,7 +68,7 @@ _NOT_COMPANY_START = re.compile(
 # --- traceable details (hide_details) ---------------------------------------------------------
 
 _NUM = rf"\d{{1,3}}(?:(?:,|{SP}|['’.])\d{{3}})+(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d+)?"
-_SCALE = rf"(?:{SP}?(?:k|K|M|MM|B|bn|thousand|million|billion|millions|milliards?|mille|M\$|k\$)\b)?"
+_SCALE = rf"(?:{SP}?(?:k|K|M|MM|B|G|bn|Bn|thousand|million|billion|millions|milliards?|mille|M\$|k\$)(?![\w]))?"
 _CUR = r"(?:CA\$|C\$|US\$|\$CA|\$US|[$€£¥])"
 _ISO = r"(?:CAD|USD|EUR|GBP|CHF|AUD)"
 AMOUNT = re.compile(
@@ -93,12 +93,14 @@ _MONTHS = (
 _DAYS = r"(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)"
 DATE = re.compile(
     rf"\b(?:{_DAYS},?{SP})?(?:{_MONTHS}){SP}\d{{1,2}}(?:st|nd|rd|th)?(?:,?{SP}\d{{4}})?\b"
-    rf"|\b(?:{_DAYS},?{SP}(?:the{SP}|le{SP})?)?(?:\d{{1,2}}(?:st|nd|rd|th|er)?{SP})(?:day of{SP})?(?:{_MONTHS})(?:,?{SP}\d{{4}})?\b"
+    rf"|(?<![\w.,])(?:{_DAYS},?{SP}(?:the{SP}|le{SP})?)?(?:\d{{1,2}}(?:st|nd|rd|th|er)?{SP})(?:(?:day{SP})?of{SP})?(?:{_MONTHS})(?:,?{SP}\d{{4}})?\b"
     rf"|\b(?:{_MONTHS}),?{SP}\d{{4}}\b"
     # Quarters, halves, seasons and fiscal years.
     rf"|\b(?:[QTHS][1-4]|(?:first|second|third|fourth){SP}(?:quarter|half)|(?:premier|première|deuxième|second|seconde|troisième|quatrième){SP}(?:trimestre|semestre)|spring|summer|fall|autumn|winter|printemps|été|automne|hiver|FY|EF|fiscal(?:{SP}year)?|exercice)(?:{SP}(?:of|de))?{SP}?(?:19|20)\d{{2}}(?:[-/–]\d{{2,4}})?\b"
     rf"|\b(?:[QTHS][1-4]{SP}?['’]?|FY['’]?{SP}?|EF{SP}?)\d{{2}}(?![\w.,-]*\d)\b"
     rf"|\b(?:19|20)\d{{2}}[{SP[1:-1]}-]?[QTHS][1-4]\b"
+    r"|(?<![\w/.-])\d{1,2}[-./ ](?:Jan|Feb|Fév|Mar|Apr|Avr|May|Mai|Jun|Jul|Aug|Aoû|Sep|Oct|Nov|Dec|Déc)[a-zéû]{0,2}\.?[-./ ](?:\d{4}|\d{2})(?!\w)"
+    r"|(?<![\w/.-])\d{1,2}(?:/\d{1,2}/|-\d{1,2}-|\.\d{1,2}\.)\d{2}(?![\w/-])"
     r"|(?<![\w/.-])(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})(?![\w/-])",
     re.I,
 )
@@ -107,7 +109,7 @@ _REF_WORD = (
     r"|contrat|entente|facture|bon de commande|commande|compte|dossier|police|projet|soumission|permis|référence|réf|employé|matricule"
 )
 REFERENCE_NAMED = re.compile(
-    rf"\b(?:{_REF_WORD})\b\.?{SP}*(?:number|num[ée]ro|no\.?|nº|n°|id|#)?{SP}*[:#]?{SP}*(?P<v>(?=[\w/.-]*\d)[A-Z0-9][\w/-]*(?:\.\d+)?[\w/-]*)",
+    rf"\b(?:{_REF_WORD})\b\.?{SP}*(?:number|num[ée]ro|no\.?|nº|n°|id|#)?{SP}*[:#]?{SP}*(?P<v>(?!\d{{1,2}}(?![\w/-]))(?=[\w/.-]*\d)[A-Z0-9][\w/-]*(?:\.\d+)?[\w/-]*)",
     re.I,
 )
 _NOT_REF = r"(?!(?:ISO|IEC|CSA|ANSI|ASTM|IFRS|IAS|COVID|UTF|SHA|AES|MP|USB|PDF|CO|H)[-/ ]?\d)"
@@ -123,6 +125,17 @@ _COUNTED = (
     r"|employés|employées|personnes|travailleurs|établissements|bureaux|succursales|usines|entrepôts|magasins|camions|véhicules|lits|étudiants|actions|parts|membres|pays|filiales"
 )
 TELLING = re.compile(rf"(?<![\w.,$-])(?:{_NUM}){SP}(?:[{LOW}-]+{SP}){{0,2}}(?:{_COUNTED})\b", re.I)
+TELLING_WORDS = re.compile(
+    rf"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:a|two|several) dozen|hundreds of|thousands of|deux|trois|quatre|cinq|sept|huit|neuf|dix|onze|douze|une (?:douzaine|vingtaine|trentaine|quarantaine|cinquantaine|centaine) d[e'’]|des (?:centaines|milliers) d[e'’]){SP}?(?:[{LOW}-]+{SP}){{0,2}}(?:{_COUNTED}|factories|facilities|clinics|schools|tenants|nurses|drivers|mines|ships|planes|locataires|infirmi(?:ers|ères)|chauffeurs|écoles|cliniques|navires)\b", re.I
+)
+# Whatever number is still there. It goes, unless it plainly says nothing about anybody.
+ANY_NUMBER = re.compile(rf"(?<![\w.,/-])(?:[A-Za-z]{{1,8}}[-_/.]){{0,3}}(?:\d{{1,3}}(?:{SP}\d{{3}})+(?!\w)|\w*\d\w*)(?:[-_/.,]\w*\d\w*)*")
+_PLAIN_CODES = re.compile(r"(?:[A-Z]\d|\d[A-Z]|B2[BCG]|24/7|MP[34]|CO2|H2O|H1N1|COVID-?19|[45]G|v\d+(?:\.\d+)*|\d{1,2}(?:st|nd|rd|th|er|re|e|ère|ème)|1/2|1/4|3/4|\d{1,2}[hx]\d{0,2}|40[13])", re.I)
+_BEFORE_PLAIN = re.compile(r"\b(?:ISO|IEC|CSA|ANSI|ASTM|IFRS|IAS|RFC|SOC|PCI|Windows|Office|Python|Java|HTML|Level|Niveau|Phase|Option|Part|Partie|Type|Class|Classe|Item|Point|Note|Question|Rule|Règle|Volume|Tier|Stage)[ \u00a0-]*$", re.I)
+_AFTER_PLAIN = re.compile(
+    rf"{SP}?(?:%|°|(?:(?:business|calendar|working|consecutive|full|more|other|separate){SP}|-)?(?:days?|hours?|minutes?|seconds?|weeks?|months?|years?|copies|copy|pages?|steps?|parts?|times?|points?|items?|lines?|options?|sections?|paragraphs?|phases?|parties|sentences?|slides?|columns?|rows?|words?"
+    r"|jours?|heures?|secondes?|semaines?|mois|années?|ans?|exemplaires?|copies|étapes?|fois|lignes?|paragraphes?|annexes?|choses|colonnes?|mots?|diapositives?|kg|km|cm|mm|m|g|lbs?|h|px|pt|MB|GB|TB|Mo|Go|To|dpi|am|pm|a\.m\.|p\.m\.)(?!\w))", re.I
+)
 FOUNDED = re.compile(r"\b(?:founded|established|incorporated|since|fondée?|établie?|constituée?|depuis)\s+(?:in\s+|en\s+)?(?P<v>(?:1[6-9]|20)\d\d)\b", re.I)
 
 MONEY_CONTEXT = re.compile(
@@ -202,12 +215,36 @@ def details(text: str, context: str = "") -> list[Span]:
         out += _each(BARE_NUMBER, text, "AMOUNT", 40)
     elif MONEY_CONTEXT.search(text):
         out += _each(BIG_NUMBER, text, "AMOUNT", 40)
+    out += _each(TELLING_WORDS, text, "NUMBER", 60)
+    out += any_number(text)
     return [s for s in out if s.value.strip()]
+
+
+def any_number(text: str) -> list[Span]:
+    plain_places = [m.span() for m in _STRUCTURE.finditer(text)]
+    out = []
+    for m in ANY_NUMBER.finditer(text):
+        value = m.group().rstrip("_")
+        if any(a <= m.start() < b for a, b in plain_places) or _PLAIN_CODES.fullmatch(value) or _BEFORE_PLAIN.search(text[: m.start()]):
+            continue
+        if re.match(r"(?:ISO|IEC|COVID)\b", value) or (re.fullmatch(r"\d{1,3}(?:[.,]\d+)?", value) and _AFTER_PLAIN.match(text, m.end())):
+            continue
+        small = re.fullmatch(r"\d{1,2}(?:[.,]\d)?", value)
+        if small and not re.match(rf"{SP}(?:[{LOW}-]+{SP})?[{LOW}-]{{3,}}s\b", text[m.end() :]):
+            continue
+        if small:
+            kind = "NUMBER"
+        elif re.fullmatch(r"(?:19|20)\d\d", value):
+            kind = "DATE"
+        else:
+            kind = "REFERENCE" if re.search(r"[A-Za-z_/-]", value) or re.fullmatch(r"\d{3,}[.]\d{3,}", value) else "NUMBER"
+        out.append(Span(m.start(), m.start() + len(value), kind, 30, value))
+    return out
 
 
 _STRUCTURE = re.compile(
     rf"^\s*(?:\(?\d+(?:\.\d+)*[.)]?|\(?[a-z]\))(?=\s|$)"
-    rf"|\b(?:section|clause|article|page|chapter|figure|table|step|appendix|annex|schedule|slide|version|chapitre|tableau|étape|annexe|paragraphe|alinéa){SP}*\d+(?:\.\d+)*"
+    rf"|\b(?:section|clause|article|page|chapter|figure|table|step|appendix|annex|schedule|slide|version|chapitre|tableau|étape|annexe|articles|sections|clauses|pages|loi|paragraphe|alinéa){SP}*\d+(?:\.\d+)*"
     rf"|\b\d+{SP}?(?:/|of|de|sur){SP}?\d+\b",
     re.I,
 )

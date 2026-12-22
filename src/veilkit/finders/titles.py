@@ -67,7 +67,7 @@ _NOT_IN_TITLE = re.compile(
     r"\b(?:please|thank|thanks|who|which|that|is|are|was|were|will|has|have|had|can|may|must|shall|should|would|be|been|you|we|they|he|she|it|i|not|per|if|when|merci|qui|que|est|sont|était|sera|a|ont|avait|peut|doit|vous|nous|ils?|elles?|je|ne|pas|si|quand|regrets|absence|both|all|also|cc)\b",
     re.I,
 )
-AS_ROLE = re.compile(rf"(?:\b(?:joined|hired|appointed|named|promoted|serves?|served|works?|worked|acts?|acting)\b[^.;]{{0,60}}?\bas\s+(?:an?\s+|the\s+)?|\bà titre de\s+|\ben tant que\s+|\bposition of\s+|\brole of\s+|\bposte de\s+){_PHRASE}?(?=\s+(?:at|on|for|with|in|from|since|effective|starting|chez|le|dès|depuis|pour|au sein)\b|\s*[,.;(\n]|\s*$)", re.I)
+AS_ROLE = re.compile(rf"(?:\b(?:(?:joined|hired|appointed|named|promoted)\b[^.;]{{0,60}}?|(?:serves?|served|works?|worked|acts?|acting))\s+as\s+(?!of\b|part\b|if\b|whole\b|such\b|well\b|soon\b|long\b|set\b|an?\s+(?:whole|result|condition|reminder|guide|part|rule|precaution|group)\b|described|defined|required|evidence|security|consideration|addend)(?:an?\s+|the\s+)?|\bà titre de\s+|\ben tant que\s+|\bposition of\s+|\brole of\s+|\bposte de\s+){_PHRASE}?(?=\s+(?:at|on|for|with|in|from|since|effective|starting|chez|le|dès|depuis|pour|au sein)\b|\s*[,.;(\n]|\s*$)", re.I)
 _AFTER_PERSON = re.compile(rf"\s*(?:,|–|—|-|\(|\|)\s*{_PHRASE}(?=\s+(?:at|for|with|from|chez|pour)\b|\s*[,.;)\n|]|\s*$)")
 
 

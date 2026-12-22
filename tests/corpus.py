@@ -1,8 +1,8 @@
 """Invented documents with known values planted in them, to measure what is missed.
 
-"dev", "held", "fresh" and "final" were used while the rules were tuned. "proof" was written afterwards,
-with other names, titles, number styles and sentences. Nothing was tuned on it, so it gives the result to
-quote. Write a new set, and quote that one, after you change a rule because of "proof".
+Every set but the last was used while the rules were tuned. "unseen" was written afterwards, with other
+names, titles, number styles and sentences. Nothing was tuned on it, so it gives the result to quote.
+Write a new set, and quote that one, after you change a rule because of "unseen".
 """
 
 from __future__ import annotations
@@ -223,7 +223,58 @@ SETS["proof"] = {
         "{company} a acheté sa rivale {company2} pour {amount}",
     ],
 }
-SCENES = {"fresh": FRESH, "final": FINAL, "proof": PROOF}
+UNSEEN = {
+    "people": ["Theodora Blackwood", "Yannick Desruisseaux", "Amara Diallo", "Lorne Pickering", "Xavier Montpetit", "Harpreet Gill", "Ulrike Baumgartner", "Joséphine Lachance", "Dariusz Kowalczyk", "Candice Whitehorn", "Félicité Bérubé", "Tomás Rivera"],
+    "companies": ["Pemberline Group", "Oakhaven Legal", "Déneigement Boréalis", "Silver Heron Capital", "Crémerie du Coin", "Vantora", "Hudson & Pike Architects", "Imprimerie Sansregret", "Glasswing Software", "Les Fermes Valmont", "Tidewater Marine Ltd.", "Éditions Passerose"],
+    "titles_en": ["Chief of Surgery", "landlord's agent", "assistant superintendent", "data protection officer", "crane operator", "Head Librarian", "sales rep", "board treasurer", "interim CEO", "quality lead", "hospital orderly", "partner"],
+    "titles_fr": ["doyenne", "chef des achats", "aide-soignante", "opérateur de grue", "directrice adjointe", "agent de sécurité", "conseiller municipal", "responsable qualité", "stagiaire", "vice-doyen", "commis de bureau", "PDG par intérim"],
+    "street_en": ["2-88 Harbourfront Row", "RR 3, Site 12, Box 40", "9 1/2 Mill Street", "The Annex, 400 Kingsway Crt", "Level 7, 60 Pearl St. E."],
+    "street_fr": ["45, rue Sainte-Inventée Ouest, app. 12", "3, carré des Tilleuls", "1111, boul. du Faux-Pont, local 2", "27, croissant Bellevue", "case postale 455"],
+    "amount_en": ["$1,000,000.00", "$250/hour", "CAD$72,500", "1.5M USD", "$33.6K", "$2-3 million", "ninety dollars", "$120.50"],
+    "amount_fr": ["1 000 000,00 $", "250 $/h", "72 500 $CAD", "1,5 M$ US", "33,6 k$", "2 à 3 millions de dollars", "quatre-vingt-dix dollars", "120,50 $"],
+    "percent_en": ["2.75%", "30 percent", "150 bps", "8 1/2%", "110%"],
+    "percent_fr": ["2,75 %", "30 pour cent", "150 points de base", "8 ½ %", "110 %"],
+    "date_en": ["Dec. 1st, 2025", "1 December", "December 2025", "2025.12.01", "Monday the 1st of December", "FY2025-26", "12-01-2025", "winter 2025"],
+    "date_fr": ["le 1er décembre 2025", "1er déc.", "décembre 2025", "2025.12.01", "le lundi 1er décembre", "l'exercice 2025-2026", "01-12-2025", "l'hiver 2025"],
+    "ref": ["Matter 11-4820", "QC-2025-00417-B", "SN 4471-QX-09", "JIRA-8841", "PIN 04417-0092", "Case 3:24-cv-01187"],
+    "count_en": ["1,870 patients", "a crew of 9", "46 stores", "around 2,000 subscribers"],
+    "count_fr": ["1 870 patients", "une équipe de 9", "46 magasins", "environ 2 000 abonnés"],
+}
+SETS["unseen"] = {
+    "en": [
+        "Please welcome {person}, who starts as {title} at {company} on {date}.",
+        "{company2} disputes the charge of {amount} under {ref}.",
+        "We met {person2} at the {city} office to talk about the {amount} shortfall.",
+        "According to {person}, sales at {company} dropped {percent} in one season.",
+        "Deliver to {street}, {city}, {postal}, attention {person2}.",
+        "My lawyer, {person}, wrote to {company2} on {date} about {ref}.",
+        "The {title} earns {amount}; the previous one earned less.",
+        "{company} looks after {count} and wants to grow by {percent}.",
+        "{person2} (tel. {phone}, {email}) is away until {date}.",
+        "If the {title} is absent, {person} signs for {company}.",
+        "Interview with {person2}, {title}, {company2}",
+        "Loan of {amount} at {percent}, secured by the building at {street}.",
+        "{company}, {company2} and the City of {city} share the cost.",
+        "P.S. {person} says hello.",
+    ],
+    "fr": [
+        "Souhaitez la bienvenue à {person}, qui devient {title} chez {company}, {date}.",
+        "{company2} conteste les frais de {amount} au titre de {ref}.",
+        "Nous avons vu {person2} au bureau de {city} pour parler du manque à gagner de {amount}.",
+        "Selon {person}, les ventes de {company} ont chuté de {percent} en une saison.",
+        "Livrez au {street}, {city}, {postal}, à l'attention de {person2}.",
+        "Mon avocat, {person}, a écrit à {company2} au sujet de {ref}, {date}.",
+        "Le poste de {title} est payé {amount}; c'est plus qu'avant.",
+        "{company} s'occupe de {count} et veut croître de {percent}.",
+        "{person2} (tél. {phone}, {email}) est en congé.",
+        "En l'absence de {person2}, {person} signe pour {company}.",
+        "Entrevue avec {person2}, {title}, {company2}",
+        "Prêt de {amount} à {percent}, garanti par l'immeuble du {street}.",
+        "{company}, {company2} et la Ville de {city} partagent les coûts.",
+        "P.-S. {person} vous salue.",
+    ],
+}
+SCENES = {"fresh": FRESH, "final": FINAL, "proof": PROOF, "unseen": UNSEEN}
 PLAIN_FINAL = {
     "en": ["Rain delayed the concrete pour, so the schedule slipped a little.", "The Agreement renews every year unless a Party objects.", "Please read the Safety Manual before entering the plant.", "Customers told us the new portal is easier to use.", "Section 4 describes how changes are approved."],
     "fr": ["La pluie a retardé le coulage du béton, et le calendrier a glissé un peu.", "L'Entente se renouvelle chaque année, sauf si une Partie s'y oppose.", "Veuillez lire le Manuel de sécurité avant d'entrer dans l'usine.", "Les clients trouvent le nouveau portail plus facile à utiliser.", "La section 4 décrit comment les changements sont approuvés."],
@@ -232,7 +283,11 @@ PLAIN_PROOF = {
     "en": ["Snow removal is included from the first storm of the season.", "The Tenant repairs any damage it causes.", "Minor defects do not delay acceptance.", "All staff complete the First Aid course.", "Keep this letter with your records."],
     "fr": ["Le déneigement est inclus dès la première tempête.", "Le Locataire répare les dommages qu'il cause.", "Les défauts mineurs ne retardent pas l'acceptation.", "Tout le personnel suit le cours de Premiers soins.", "Conservez cette lettre dans vos dossiers."],
 }
-PLAINS = {"final": PLAIN_FINAL, "proof": PLAIN_PROOF}
+PLAIN_UNSEEN = {
+    "en": ["Late payments carry interest at the rate set out in Schedule A.", "Visitors sign in at the front desk and wear a badge.", "The Borrower gives notice before any early repayment.", "Our team tested the new process twice and found no problem.", "Remember to back up your files every Friday."],
+    "fr": ["Les paiements en retard portent intérêt au taux prévu à l'annexe A.", "Les visiteurs s'inscrivent à la réception et portent un insigne.", "L'Emprunteur donne un préavis avant tout remboursement anticipé.", "Notre équipe a essayé le nouveau processus deux fois sans problème.", "Pensez à sauvegarder vos fichiers chaque vendredi."],
+}
+PLAINS = {"final": PLAIN_FINAL, "proof": PLAIN_PROOF, "unseen": PLAIN_UNSEEN}
 PLAIN = {
     "en": ["The supplier shall deliver the work described below.", "Each party keeps the information it receives confidential.", "Next steps are listed at the end of this document.", "Quality checks happen before every delivery.", "Either party may end this agreement in writing."],
     "fr": ["Le fournisseur livre les travaux décrits ci-dessous.", "Chaque partie garde confidentielle l'information reçue.", "Les prochaines étapes figurent à la fin du document.", "Un contrôle de la qualité précède chaque livraison.", "Chaque partie peut mettre fin à l'entente par écrit."],

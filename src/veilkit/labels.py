@@ -19,7 +19,7 @@ _LEAD = re.compile(
 # Kinds that hide_details controls. All others always go.
 DETAIL_KINDS = {"JOB_TITLE", "AMOUNT", "PERCENT", "REFERENCE", "DATE", "NUMBER"}
 
-NAME_KINDS = ("COMPANY", "PERSON", "PLACE", "PRODUCT")
+NAME_KINDS = ("COMPANY", "PERSON", "PLACE", "PRODUCT", "NAME")
 
 
 def plain(value: str) -> str:
@@ -105,7 +105,7 @@ class Labels:
             return _date(value)
         return plain(value)
 
-    def label(self, kind: str, value: str) -> str:
+    def label(self, kind: str, value: str, exact_case: bool = False) -> str:
         """The label for a value, made on first use."""
         key = self._key(kind, value)
         found = self._labels.get((kind, key))
@@ -117,7 +117,7 @@ class Labels:
             self._counts[kind] = self._counts.get(kind, 0) + 1
             found = f"{kind}_{self._counts[kind]}"
             self._labels[(kind, key)] = found
-        self.remember(kind, found, value)
+        self.remember(kind, found, value, exact_case)
         return found
 
     def alias(self, kind: str, label: str, value: str, exact_case: bool = False) -> None:

@@ -31,6 +31,7 @@ _EN_PAIRS = (
     r"|(?:executive|personal|administrative|legal|medical|dental|teaching|research|virtual|office|clinical)\s+assistant(?:\s+to\s+(?:the\s+)?[A-Za-z]+(?:\s+[A-Z][a-z]+)?)?"
     r"|(?:assistant|associate|adjunct|full|visiting|emeritus)\s+professor|(?:board|bank|city|town|county|court|deputy|law|night|desk|data\s+entry|file|payroll|stock)\s+(?:clerk|teller|councillor|councilor|manager|trustee)"
     r"|(?:commercial|residential|real\s+estate|insurance|leasing|travel|literary|talent|estate|customs|mortgage|freight|ticket|call\s+cent(?:er|re))\s+(?:agent|broker|adjuster|appraiser)"
+    r"|(?:grant|technical|copy|speech|staff|ghost|content|feature|script)\s+(?:writer|editor)|[a-z]{4,}\s+(?:liaison|ombudsman)"
     r"|(?:social|case|support|youth|outreach|personal\s+support|child\s*care|day\s*care|factory|construction|farm|postal|shift|road|line|sheet\s+metal)\s+worker"
     r"|(?:machine|crane|forklift|heavy\s+equipment|switchboard|control\s+room|camera|plant)\s+operator|(?:owner|sole)[- ](?:operator|proprietor)|(?:claims|insurance)\s+(?:adjuster|examiner|handler)"
     r"|(?:security|crossing|prison|night)\s+guard|(?:head|line|pastry|sous|executive)[- ]chef|(?:product|process|scrum|harbour|station|web|head|quarter|post)\s?master|(?:head|physical\s+education|school|music)\s+(?:teacher|coach|nurse|cook|waiter)"
@@ -45,7 +46,7 @@ fleuriste forgeron forgeronne formatrice formateur fossoyeur géographe géologu
 infographiste journaliste juge kinésiologue kinésithérapeute laborantine? libraire linguiste maçonne? magasinier magasinière magistrate? maire mairesse manutentionnaire maraîcher maraîchère mécanicien mécanicienne médecin menuisier menuisière métallurgiste
 météorologue mineuse? musicien musicienne naturopathe neurologue notaire nutritionniste oncologue ophtalmologiste opticien opticienne optométriste orthodontiste orthophoniste ostéopathe ouvrier ouvrière paramédic pâtissier pâtissière paysagiste pédiatre
 peintre pharmacien pharmacienne photographe physicien physicienne physiothérapeute pilote plombier plombière podiatre policier policière pompier pompière postier postière préfet préfète professeure? programmeur programmeuse psychiatre psychologue psychothérapeute
-puéricultrice radiologiste radiologue rédacteur rédactrice relationniste répartiteur répartitrice réviseure? secrétaire sculpteur sculptrice serrurier serrurière serveur serveuse sociologue sommelier sommelière soudeur soudeuse statisticien statisticienne
+puéricultrice radiologiste radiologue rédacteur rédactrice relationniste régisseure? répartiteur répartitrice réviseure? secrétaire sculpteur sculptrice serrurier serrurière serveur serveuse sociologue sommelier sommelière soudeur soudeuse statisticien statisticienne
 sténographe styliste surintendante? surveillante? syndic tailleur tailleuse technologue téléphoniste thérapeute toiletteur toiletteuse traducteur traductrice traiteur trésorier trésorière tuteur tutrice urbaniste urologue vendeur vendeuse vérificateur vérificatrice
 vétérinaire vidéaste vigile viticulteur viticultrice zoologiste PDG
 """
@@ -54,6 +55,7 @@ _EN_NOT_ALONE = {"judge", "pilot", "framer", "porter", "coach", "cook", "captain
 _FR_PAIRS = (
     r"(?:gérante?|adjointe?|agente?|conseill(?:er|ère)|associée?|cheffe?|chef|commis|courti(?:er|ère)|délégué(?:e)?|représentante?|inspect(?:eur|rice)|opérat(?:eur|rice)|infirmi(?:er|ère)|avocate?|ingénieure?|technicien(?:ne)?|travailleu(?:r|se)|enseignante?|médecin|professeure?|chargée? de cours)"
     r"[ -](?:de |d['’]|des |du |en |à la |à |au |aux )?(?!notre\b|votre\b|cette?\b|ce\b|la\b|le\b|les\b|l['’])[a-zà-öø-ÿ]{4,}(?:\s+(?:du|de la|des|de|en)\s+[a-zà-öø-ÿ]{4,})?"
+    r"|chargée? (?:de |d['’]|des )[a-zà-öø-ÿ]{4,}|mécanicien(?:ne)? de machines fixes"
     r"|(?:VP|V\.-P\.|vice-présidence|vice-présidente?)\s+(?:aux\s+|à la\s+|des\s+)?[A-ZÀ-Ý]?[a-zà-öø-ÿ]{4,}(?:\s+et\s+[A-ZÀ-Ý]?[a-zà-öø-ÿ]{4,})?"
 )
 

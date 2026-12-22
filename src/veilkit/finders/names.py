@@ -34,7 +34,14 @@ _NOT_NAMES = set(
     please customers clients rain following both under with your our their each either neither lunch dinner breakfast head net per
     veuillez merci prière voir selon depuis suite pour avec sans dans chaque chacune chacun toute tout toutes tous aucun aucune joignez joindre contactez appelez envoyez écrivez lisez notez signez remplissez cochez consultez
     remettez retournez postez textez livrez payez ajoutez vérifiez assurez rappel attention important pluie dîner souper déjeuner siège social toutefois cependant ainsi donc lorsque si quand comme votre notre nos vos leur leurs ce cette ces
-    manuel manual guide sécurité safety handbook procédure procedure règlement politique""".split()
+    manuel manual guide sécurité safety handbook procédure procedure règlement politique
+    intellectual property closing completion purchase selling fixed force majeure change order orders quarterly annual monthly weekly business review first aid marketing tenant landlord licensor licensee borrower lender guarantor
+    locataire locateur bailleur emprunteur prêteur propriété intellectuelle clôture premiers soins loi règle règles act law code rgpd gdpr pipeda hipaa
+    subject objective purpose results result recommendation recommendations findings executive legal human resources finance operations sales it plan strategy report data privacy phase option level stage tier iso/iec covid-19
+    master services sir madam severability counterparts notwithstanding governing entire consolidated balance sheet statement income cash flow equity shareholders assets liabilities receivable payable ebitda wi-fi workshop
+    kickoff meeting minutes attendees action items checklist plan market bilan consolidé actif passif capitaux propres trésorerie immobilisations écarts hypothèses analyse ordre compte rendu réunion livrable livrables échéancier
+    licence license licensed work works contribution contributor recipient entity territory premises property building goods warranty indemnity liability insurance acceptance defect defects specifications deliverable
+    locaux bâtiment biens garantie indemnité responsabilité acceptation défaut défauts devis spécifications""".split()
 )
 _PARTICLES = {"de", "du", "des", "la", "le", "les", "van", "von", "der", "den", "di", "da", "do", "dos", "el", "al", "bin", "ibn", "of", "and", "et", "y", "ter", "ten", "zu", "af"}
 # First names that are also everyday words. Alone, they are more often the word: "Bill to".
@@ -173,7 +180,86 @@ def _tidy(text: str, start: int, end: int) -> tuple[int, int] | None:
     return words[0][0], end
 
 
-def names(text: str, lang: str) -> list[Span]:
+@lru_cache(maxsize=1)
+def _dictionary() -> frozenset[str]:
+    """Ordinary English and French words, from the word lists that come with the language models."""
+    analyzer, languages = _analyzer()
+    words: set[str] = set()
+    for lang in languages:
+        nlp = analyzer.nlp_engine.nlp[lang]
+        words |= nlp.Defaults.stop_words
+        if "lemmatizer" not in nlp.pipe_names + nlp.disabled:
+            continue
+        lookups = nlp.get_pipe("lemmatizer").lookups
+        for table in ("lemma_index", "lemma_exc"):
+            if table in lookups.tables:
+                for group in lookups.get_table(table).values():
+                    words |= {nlp.vocab.strings[w] if isinstance(w, int) else w for w in group}
+    return frozenset(w.casefold().replace("’", "'") for w in words)
+
+
+_LITTLE_WORDS = set(
+    """this that these those here there where when while what which who whom whose why how whether because although though since until unless upon onto into toward towards within without
+    and but nor yet also then thus hence otherwise however moreover furthermore meanwhile instead yourself ourselves themselves itself himself herself someone anyone everyone nobody somebody
+    english french spanish german italian chinese japanese canadian american british european quebec québec ontario canada quebecer québécois québécoise français française anglais anglaise canadien canadienne américain américaine européen européenne
+    internet email online website ltd inc corp llc llp via etc cf vs re fw hello yours sincerely online offline onboarding kickoff startup startups app apps blog workflow workflows dashboard chatbot cybersecurity
+    celui celle ceux celles ceci cela lequel laquelle lesquels lesquelles puisque quoique afin auquel duquel desquels aujourd'hui jusqu'à jusqu'au lorsqu puisqu quelqu""".split()
+)
+_ENDINGS = (("", ""), ("s", ""), ("es", ""), ("ies", "y"), ("ed", ""), ("ed", "e"), ("ing", ""), ("ing", "e"), ("ly", ""), ("e", ""), ("es", "e"), ("er", ""), ("er", "e"), ("aux", "al"), ("x", ""), ("'s", ""), ("s'", "s"),
+    ("ez", "er"), ("ons", "er"), ("ent", "er"), ("ant", "er"), ("é", "er"), ("ée", "er"), ("és", "er"), ("ées", "er"), ("era", "er"), ("eront", "er"), ("issez", "ir"), ("issent", "ir"), ("issant", "ir"))
+_CAPITAL_WORD = re.compile(r"(?<![\w@./-])[A-ZÀ-ÖØ-Þ][^\W\d_]+(?:[-'’][^\W\d_]+)*(?![\w@/]|\.\w)")
+_BETWEEN = re.compile(r"[ \u00a0](?:(?:de|du|des|la|le|van|von|der|den|di|da|el|al|&)[ \u00a0]){0,2}")
+
+
+def ordinary(word: str) -> bool:
+    """A word that stands in a dictionary, or is known to be no name."""
+    word = word.casefold().replace("’", "'")
+    word = re.sub(r"^(?:l|d|j|m|n|s|t|c|qu|lorsqu|puisqu|quoiqu|jusqu)'|n't$|'(?:ll|re|ve|s)$", "", word)
+    if len(word) < 3 or word in _NOT_NAMES or word in _COUNTRIES or word in _LITTLE_WORDS:
+        return True
+    pieces = [p for p in word.split("-") if p]
+    if len(pieces) > 1:
+        return all(ordinary(p) for p in pieces)
+    listed = _dictionary()
+    if not listed:
+        return True
+    return any(word.endswith(a) and word[: len(word) - len(a)] + b in listed for a, b in _ENDINGS)
+
+
+def unknown(text: str, everyday: set[str] | frozenset[str] = frozenset()) -> list[Span]:
+    """Capitalized words that no dictionary has. They are nearly always the name of somebody or something.
+
+    everyday holds the words this document also writes in small letters: those are no names.
+    """
+    words = [(m.start(), m.end()) for m in _CAPITAL_WORD.finditer(text)]
+    out, i = [], 0
+    while i < len(words):
+        run = [words[i]]
+        while i + 1 < len(words) and _BETWEEN.fullmatch(text, run[-1][1], words[i + 1][0]):
+            i += 1
+            run.append(words[i])
+        i += 1
+        strange = [k for k, (a, b) in enumerate(run) if text[a:b].casefold() not in everyday and not ordinary(text[a:b]) and not (text[a:b].isupper() and b - a < 5)]
+        if not strange:
+            continue
+        # Capitalized neighbours belong to the name, except everyday ones like "Employee".
+        first, last = strange[0], strange[-1]
+        while first > 0 and text[run[first - 1][0] : run[first - 1][1]].casefold() not in _NOT_NAMES and _starts_inside(text, run[first - 1][0]):
+            first -= 1
+        while last + 1 < len(run) and text[run[last + 1][0] : run[last + 1][1]].casefold() not in _NOT_NAMES:
+            last += 1
+        start, end = run[first][0], run[last][1]
+        start += len(re.match(r"(?:[LDld]['’])?", text[start:end]).group())
+        out.append(Span(start, end, "NAME", 20, text[start:end]))
+    return out
+
+
+def _starts_inside(text: str, at: int) -> bool:
+    before = text[:at].rstrip()
+    return bool(before) and before[-1] not in ".!?:;•\n\t"
+
+
+def names(text: str, lang: str, everyday: set[str] | frozenset[str] = frozenset()) -> list[Span]:
     analyzer, languages = _analyzer()
     if not any(c.isupper() for c in text):
         return []
@@ -191,6 +277,15 @@ def names(text: str, lang: str) -> list[Span]:
         if len(letters) < 2 or not any(c.isupper() for c in letters):
             continue
         if unicodedata.normalize("NFC", value).casefold() in _COUNTRIES:
+            continue
+        # A name that this document also writes in small letters is a defined term, like "License" or "Derivative Works".
+        words = [w.strip(".,()'’\"").casefold() for w in value.split()]
+        if priority < 60 and all(w in everyday or w in _NOT_NAMES or w in _PARTICLES for w in words):
+            continue
+        if kind == "PLACE" and len(words) == 1 and ordinary(value):
+            continue  # real cities have their own list
+        # "The Tenant" and "Le Locataire" are parties to a contract, not places.
+        if " " not in value and re.search(r"\b(?:the|a|an|le|la|les|un|une|du|au|aux|des|each|any|chaque|tout)\s+$|\b[ld]['’]$", text[:start], re.I) and ordinary(value):
             continue
         if kind == "PERSON" and _ALL_FORBIDDEN.search(value):
             continue
