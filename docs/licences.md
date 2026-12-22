@@ -1,6 +1,6 @@
 # Licences of what anonymizit uses
 
-Nothing here is copied into this repository. `pip` installs each item from its own project.
+One item is copied into this repository: the face model, with its licence beside it. `pip` installs every other item from its own project.
 
 | Library | What for | Licence |
 |---|---|---|
@@ -15,9 +15,17 @@ Nothing here is copied into this repository. `pip` installs each item from its o
 | en_core_web_md | English model | MIT |
 | fr_core_news_md | French model | LGPL-LR |
 | RapidOCR (with PaddleOCR models) | Reading scans | Apache-2.0 |
-| ONNX Runtime | Running the OCR models | MIT |
+| ONNX Runtime | Running the OCR and face models | MIT |
+| CenterFace, `src/anonymizit/models/centerface.onnx` | Finding faces | MIT, as published with [deface](https://github.com/ORB-HD/deface) |
+| OpenCV | Following faces and text from frame to frame | Apache-2.0 |
+| PyAV | Reading and writing videos | BSD-3-Clause, but see below |
+| pyworld (with WORLD) | The voice mask | MIT (WORLD: BSD-3-Clause) |
 
 The French model has a licence for language resources (LGPL-LR). Using it is free, also at work. If you pass on a changed copy of the model itself, you share that copy under the same licence. Check this with a lawyer before you bundle the model in a product.
+
+**Video and the GPL.** PyAV's own code is BSD-3-Clause. The ready-made package `pip` installs also contains FFmpeg with x264 and x265, which are under the GPL-2.0 or later. Using it is free, also at work, and it does not change the licence of your own code on your own computer. If you pass on a product with that package inside, the GPL applies to what you pass on: build PyAV against an FFmpeg without those two, or ask a lawyer. H.264 can also be covered by patents in some countries.
+
+**The face model.** Its licence is MIT. Its project page gives results on WIDER FACE, a public set of photos, and does not say which photos it was trained on.
 
 Two packages carry parts under other terms, which do not reach your own code: Shapely (used by RapidOCR) includes GEOS under the LGPL-2.1, and pikepdf's ready-made builds include GCC runtime files under the GPL-3.0 with the GCC Runtime Library Exception.
 

@@ -11,6 +11,15 @@ from .report import Report
 from .settings import Settings
 
 
+VIDEOS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
+
+
+def result_suffix(source: Path) -> str:
+    """Videos come out as MP4, everything else as the type it was."""
+    suffix = source.suffix.lower()
+    return ".mp4" if suffix in VIDEOS else suffix
+
+
 @dataclass
 class Result:
     output: Path
@@ -38,11 +47,15 @@ def _engine(suffix: str):
         from .engines import text
 
         return text.run
+    if suffix in VIDEOS:
+        from .engines import video
+
+        return video.run
     raise Unsupported(f"{suffix or 'files with no extension'} cannot be anonymized yet")
 
 
 def anonymize(source: str | Path, output: str | Path | None = None, *, settings: Settings | None = None, finder: Finder | None = None, **options) -> Result:
-    """Write an anonymized copy of a document and say what was done.
+    """Write an anonymized copy of a document or a video and say what was done.
 
     Pass settings as keywords, or one Settings object. Pass the same Finder for several
     files to give a company the same label in all of them. The source is never changed.
@@ -59,24 +72,29 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
     finder = finder or Finder(settings)
     run = _engine(source.suffix.lower())
 
+    suffix = result_suffix(source)
     if output is None:
         # The file name can hold a name too, so it is not reused.
-        output = source.with_name(f"document-anonymized{source.suffix.lower()}")
+        output = source.with_name(f"{'video' if source.suffix.lower() in VIDEOS else 'document'}-anonymized{suffix}")
     output = Path(output)
     if output.resolve() == source.resolve():
         raise AnonymizitError("the output would replace the source")
-    if output.suffix.lower() != source.suffix.lower():
-        raise AnonymizitError(f"the output must end in {source.suffix.lower()}")
+    if output.suffix.lower() != suffix:
+        raise AnonymizitError(f"the output must end in {suffix}")
 
     report = Report(file_type=source.suffix.lower().lstrip("."))
     if not finder.uses_models:
         report.add(report.limits, "Names were found from your list and fixed patterns only. Names nobody listed can remain.")
     output.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(suffix=source.suffix.lower(), dir=output.parent)
+    handle, temporary = tempfile.mkstemp(suffix=suffix, dir=output.parent)
     os.close(handle)
     temporary = Path(temporary)
     try:
         run(source, temporary, finder, settings, report)
+        # A temporary file is private. The result gets the rights any new file gets.
+        mask = os.umask(0)
+        os.umask(mask)
+        temporary.chmod(0o666 & ~mask)
         os.replace(temporary, output)
     except LeakFound:
         raise

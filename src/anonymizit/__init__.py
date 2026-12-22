@@ -1,10 +1,10 @@
-"""anonymizit: anonymize documents on your own computer."""
+"""anonymizit: anonymize documents and videos on your own computer."""
 
 from .errors import LeakFound, NotBuiltYet, Unsupported, AnonymizitError
 from .pipeline import Result, anonymize
 from .settings import Settings
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = [
     "LeakFound",
     "NotBuiltYet",

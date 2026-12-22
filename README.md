@@ -1,8 +1,8 @@
 # Anonymizit
 
-Anonymize Word, PowerPoint, PDF, scanned and text files on your own computer. No account, no key, no cloud: once it is installed, it makes no network call.
+Anonymize Word, PowerPoint, PDF, scanned and text files, and videos, on your own computer. No account, no key, no cloud: once it is installed, it makes no network call.
 
-This is the documents part of a larger plan. Spreadsheets, videos and voices come later.
+This is a part of a larger plan. Documents and videos work today. Spreadsheets and full voice replacement come later.
 
 ## What it does
 
@@ -12,6 +12,10 @@ This is the documents part of a larger plan. Spreadsheets, videos and voices com
 | Job titles, amounts, percentages, dates, contract and file numbers, headcounts, any other number that could be traced | Replaced, unless you pass `--keep-details` |
 | Logos and other pictures | Always covered. A harmless picture can be kept after a person looks at it |
 | Author, comments, tracked changes, hidden text, attachments, links, GPS position and other hidden parts | Always removed |
+
+| Faces in a video | Always blurred, or covered with `--faces box` |
+| Names, amounts and the rest of this list on the screen of a video | Covered, with the same labels as in documents |
+| The sound of a video | Taken out, or masked with `--voice mask` |
 
 Word, PowerPoint and text files get labels (`COMPANY_1`, `AMOUNT_3`). The same name gets the same label everywhere, also across files done in one command. In PDFs the text is deleted from the file and a black box with the label takes its place. Scanned pages get solid boxes.
 
@@ -24,12 +28,12 @@ It needs Python 3.11 or newer. From this folder:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[names,ocr]"
+pip install -e ".[names,ocr,video]"
 python -m spacy download en_core_web_md
 python -m spacy download fr_core_news_md
 ```
 
-`names` finds names nobody listed, and `ocr` reads scans and pictures. Without them, anonymizit goes by your list and fixed patterns only, and says so in its report.
+`names` finds names nobody listed, `ocr` reads scans and pictures, and `video` adds videos. For the voice mask, also run `pip install -e ".[voice]"`. It is built on your computer, so it needs a C++ compiler. Without them, anonymizit goes by your list and fixed patterns only, and says so in its report.
 
 ## Use
 
@@ -42,6 +46,26 @@ anonymizit contract.docx -o out/contract-clean.docx --name "Boreal Freight Demo 
 3. **Look in the review folder.** `possible-names.txt` lists words that could still be names. Move the real ones to your list and run again. `pictures.html` shows the covered pictures with a code for each, for `--keep-picture CODE`. This folder shows originals, so keep it private and delete it afterwards.
 
 Several files at once go to a folder: `anonymizit *.pdf -o out/`. Results are named `document-1-anonymized.pdf`, because a file name can hold a name too.
+
+### Videos
+
+```bash
+anonymizit meeting.mov -o out/meeting-clean.mp4 --name "Boreal Freight Demo Inc." --logo logo.png --review private/
+```
+
+It takes MP4, MOV, M4V, MKV, WebM and AVI, and always writes MP4. Then watch the result once and fix what you see:
+
+- **A face, a logo or a sign it missed:** `--cover 900,40,200,120@0:05-0:12` covers that part of the picture for that time. Percentages work too.
+- **A name somebody says:** `--silence 0:12-0:15` takes the sound out there. Only needed with `--voice mask`.
+- **Spots it was not sure about:** `possible-faces.html` in the review folder shows them, each with the text to paste after `--cover`.
+
+The voice has three modes, picked on each run:
+
+| `--voice` | What you hear | How well it hides somebody |
+|---|---|---|
+| `mute` (default) | Nothing | Fully |
+| `mask` | The same words at the same moments, in a changed voice | Weakly. People who know the voice can recognize it, and the change can partly be undone |
+| `full` | A new voice | Not built yet |
 
 From Python:
 
@@ -59,6 +83,11 @@ print(result.report.as_text())
 | `text`: `label`, `remove` or `box` | `--text` | `label` |
 | `keep_pictures` | `--keep-picture` | none |
 | `review_folder` | `--review` | none |
+| `voice`: `mute` or `mask` | `--voice` | `mute` |
+| `faces`: `blur` or `box` | `--faces` | `blur` |
+| `logos` | `--logo` | none |
+| `cover` | `--cover` | none |
+| `silence` | `--silence` | none |
 | `find_names` | `--no-models` turns it off | on when installed |
 
 ## How well it works
@@ -80,6 +109,16 @@ Measured on invented English and French files, with one customer name on the lis
 
 The missed company names were listed for review. Expect the first column on your own files, with job titles as the weakest spot. Real documents are messier than invented ones, so try some of yours before you rely on it.
 
+Videos were measured on invented films, frame by frame: people who walk, turn and pass behind a post, video calls with names under the faces, and screen recordings that scroll. Each number counts one thing in one frame.
+
+| | 15 new films, first try | 15 more films, after fixing what was missed |
+|---|---|---|
+| Faces | 20 of 3,512 missed | 8 of 3,299 missed |
+| Names and amounts on the screen | 201 of 18,130 missed | 2 of 18,138 missed |
+| Logos shown with `--logo` | 0 of 500 missed | 0 of 500 missed |
+
+The missed faces were small, dark and seen from the side. **The people in these films are drawn, so these numbers say little about real faces.** The authors of the face model report an average precision of 87.5% to 93.5% on a public photo test (WIDER FACE), one picture at a time. Following faces from frame to frame closes many of those gaps, but not all.
+
 No tool finds everything. A person has to look at each result before it is shared.
 
 ## Limits
@@ -89,8 +128,18 @@ No tool finds everything. A person has to look at each result before it is share
 - **What the text tells:** "the largest port on the East Coast" still points to somebody. Hiding the industry is planned and has no code yet.
 - **Labels keep patterns:** a reader can still see that one company appears ten times, and how long a covered name was in a PDF.
 - **PDF:** digital signatures, bookmark actions and accessibility tags are dropped. A page that cannot be edited safely becomes a picture, and the report names it.
-- **Refused with a message:** password-protected files, macros, ActiveX, embedded video or sound, XFA forms, and other file types.
+- **Refused with a message:** password-protected files, macros, ActiveX, video or sound inside a document, XFA forms, and other file types.
 - **Languages:** English and French only.
+
+### Limits of videos
+
+- **Faces:** very small, very dark or half hidden faces can be missed. A face seen from behind is not looked for, but one that turns away stays covered for a second and a half.
+- **Logos:** only the ones you show with `--logo` are found, and names written in letters. There is no general logo finder yet.
+- **Everything else in the picture stays:** clothes, tattoos, number plates without a match, the room, the street.
+- **Text that shows for a blink:** what stays less than about a third of a second, while the rest of the picture moves too, can be missed.
+- **Lip movements** are blurred with the face, but the rest of somebody's body language is not.
+- **Speed:** about eight times the length of the film on a computer with four cores, more when a lot of text moves. There is no use of a graphics card yet.
+- **HDR and 10-bit** films come out in normal colours, and a film with several sound tracks keeps the first one.
 
 ## Check it yourself
 
@@ -98,10 +147,11 @@ No tool finds everything. A person has to look at each result before it is share
 pip install -e ".[dev]"
 pytest
 python tests/measure.py unseen 20
+python tests/measure_video.py 0 4
 ```
 
-All test files are invented by `tests/corpus.py`.
+All test files are invented by `tests/corpus.py` and `tests/films.py`. The people in the films are drawn, so nobody real is in this repository.
 
 ## Licence
 
-Apache-2.0. The libraries it uses have their own licences, listed in [docs/licences.md](docs/licences.md). None of them is under the GPL or AGPL.
+Apache-2.0. The libraries it uses have their own licences, listed in [docs/licences.md](docs/licences.md). None of them is under the AGPL. The ready-made video package contains two GPL parts, which matters when you pass on a product with it inside: the same page explains it.

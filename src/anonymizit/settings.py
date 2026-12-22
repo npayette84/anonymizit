@@ -6,6 +6,8 @@ from pathlib import Path
 from .errors import NotBuiltYet, AnonymizitError
 
 TEXT_MODES = ("label", "remove", "box")
+VOICE_MODES = ("mute", "mask", "full")
+FACE_MODES = ("blur", "box")
 
 
 @dataclass
@@ -30,12 +32,28 @@ class Settings:
     ocr: str | bool = "auto"
     # Ids of pictures a person looked at and wants to keep. Everything else is covered.
     keep_pictures: set[str] = field(default_factory=set)
+    # Video. "mute" takes the sound out, "mask" changes the voice, "full" is planned.
+    voice: str = "mute"
+    # What goes over a face: "blur" or a plain "box".
+    faces: str = "blur"
+    # Pictures of logos to look for on the screen. Files, any size.
+    logos: list[str | Path] = field(default_factory=list)
+    # Parts of the video that are always covered: "x,y,width,height" in pixels or percent, with "@0:05-0:12" for a part of the time.
+    cover: list[str] = field(default_factory=list)
+    # Times with no sound at all, for a name that is spoken: "0:12-0:15".
+    silence: list[str] = field(default_factory=list)
     # Folder for the thumbnails a person needs for that choice. Holds originals: keep it private.
     review_folder: Path | None = None
 
     def __post_init__(self) -> None:
         if self.text not in TEXT_MODES:
             raise AnonymizitError(f"text must be one of {', '.join(TEXT_MODES)}")
+        if self.voice not in VOICE_MODES:
+            raise AnonymizitError(f"voice must be one of {', '.join(VOICE_MODES)}")
+        if self.faces not in FACE_MODES:
+            raise AnonymizitError(f"faces must be one of {', '.join(FACE_MODES)}")
+        if self.voice == "full":
+            raise NotBuiltYet("voice='full' is planned and has no code yet. Use mute or mask")
         if self.hide_industry:
             raise NotBuiltYet("hide_industry is planned and has no code yet")
         self.keep_pictures = set(self.keep_pictures)
