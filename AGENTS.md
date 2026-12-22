@@ -1,0 +1,17 @@
+# For coding agents
+
+Follow [CONTRIBUTING.md](CONTRIBUTING.md), all of it. In short: raise a pull request once the work is ready to merge, stay with it, answer every review thread, resolve each one when it is fixed, and merge it yourself once every check and review is green.
+
+If you cannot do a step, such as resolving a thread or merging, say which one and stop there. Do not go around a rule or a check.
+
+- **Set up:** `pip install -e ".[names,ocr,video,voice,dev]" -c tests/constraints.txt`, and the language models from the README. Without them many tests are skipped, and skipped is not passed.
+- **Test:** `pytest`. For one type: `pytest tests/test_documents.py -k pdf`.
+- **Lint:** `ruff check .`
+
+## Where things are
+
+- `src/anonymizit/pipeline.py`: picks the engine for a file and checks the result.
+- `src/anonymizit/engines/`: one file per type, `office.py`, `pdf.py`, `image.py`, `text.py`, `video.py`.
+- `src/anonymizit/finders/`: what has to go. `engine.py` reads the whole document before it answers.
+- `src/anonymizit/screen.py`, `faces.py`, `tracks.py`, `sound.py`: the parts of the video engine.
+- `tests/documents.py`: makes the test documents and accepts new results.
