@@ -42,9 +42,9 @@ def results(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def second_run(tmp_path_factory):
-    """Everything again in another process, with another order for Python's sets."""
+    """Everything again in another process, with another order for Python's sets and, on Linux, other leftovers in memory."""
     folder = tmp_path_factory.mktemp("again")
-    subprocess.run([sys.executable, "-W", "ignore", documents.__file__, "results", str(folder)], check=True, env={**os.environ, "PYTHONHASHSEED": "7"})
+    subprocess.run([sys.executable, "-W", "ignore", documents.__file__, "results", str(folder)], check=True, env={**os.environ, "PYTHONHASHSEED": "7", "MALLOC_PERTURB_": "1"})
     return folder
 
 

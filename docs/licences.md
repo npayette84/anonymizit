@@ -8,6 +8,7 @@ One item is copied into this repository: the face model, with its licence beside
 | pikepdf (with qpdf) | Rewriting PDFs | MPL-2.0 (qpdf: Apache-2.0) |
 | pypdfium2 (with PDFium) | Drawing and reading PDF pages | Apache-2.0 or BSD-3-Clause |
 | pdfminer.six | Finding each letter in a PDF | MIT |
+| fontTools | Building PDF fonts again without the letters of removed names | MIT |
 | Pillow | Pictures | MIT-CMU |
 | NumPy | Pictures | BSD-3-Clause |
 | Presidio Analyzer | Running the name models | MIT |
@@ -17,13 +18,15 @@ One item is copied into this repository: the face model, with its licence beside
 | RapidOCR (with PaddleOCR models) | Reading scans | Apache-2.0 |
 | ONNX Runtime | Running the OCR and face models | MIT |
 | CenterFace, `src/anonymizit/models/centerface.onnx` | Finding faces | MIT, as published with [deface](https://github.com/ORB-HD/deface) |
-| OpenCV | Following faces and text from frame to frame | Apache-2.0 |
+| OpenCV | Following faces and text from frame to frame, finding QR codes | Apache-2.0, but see below |
 | PyAV | Reading and writing videos | BSD-3-Clause, but see below |
 | pyworld (with WORLD) | The voice mask | MIT (WORLD: BSD-3-Clause) |
 
 The French model has a licence for language resources (LGPL-LR). Using it is free, also at work. If you pass on a changed copy of the model itself, you share that copy under the same licence. Check this with a lawyer before you bundle the model in a product.
 
 **Video and the GPL.** PyAV's own code is BSD-3-Clause. The ready-made package `pip` installs also contains FFmpeg with x264 and x265, which are under the GPL-2.0 or later. Using it is free, also at work, and it does not change the licence of your own code on your own computer. If you pass on a product with that package inside, the GPL applies to what you pass on: build PyAV against an FFmpeg without those two, or ask a lawyer. H.264 can also be covered by patents in some countries.
+
+**OpenCV and the LGPL.** The ready-made package `pip` installs also contains FFmpeg, under the LGPL-2.1. Using it is free, also at work. If you pass on a product with that package inside, the LGPL applies to that part.
 
 **The face model.** Its licence is MIT. Its project page gives results on WIDER FACE, a public set of photos, and does not say which photos it was trained on.
 

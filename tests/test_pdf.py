@@ -87,12 +87,15 @@ def test_pdf(paper, tmp_path, options):
 def test_rest_of_the_page_does_not_move(paper, tmp_path, options):
     out = anonymize(paper, tmp_path / "out.pdf", **options).output
 
-    def place(path):
+    def place(path, words):
         page = pdfium.PdfDocument(path)[0].get_textpage()
-        at = page.get_text_range().index("by the team")
-        return page.get_charbox(at)
+        return page.get_charbox(page.get_text_range().index(words))
 
-    assert place(paper) == pytest.approx(place(out), abs=0.5)
+    assert place(paper, "This line must") == pytest.approx(place(out, "This line must"), abs=0.3)
+    assert place(paper, "Prepared for") == pytest.approx(place(out, "Prepared for"), abs=0.3)
+    # Behind a gap the line moves by up to a quarter of the letter size, so that nobody can measure the name.
+    old, new = place(paper, "by the team"), place(out, "by the team")
+    assert abs(old[0] - new[0]) <= 3 and old[1] == pytest.approx(new[1], abs=0.3)
 
 
 def test_turned_page_and_old_version(paper, tmp_path, options):

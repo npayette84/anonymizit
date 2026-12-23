@@ -1,4 +1,3 @@
-Check with PERSON_1 first.
 Working paper
 PERSON_1 (tel. PHONE_1, EMAIL_1) is away until DATE_1.
 My JOB_TITLE_1, PERSON_2, wrote to PERSON_3 on DATE_2 about Case REFERENCE_1.

@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
-from .. import ocr
-from ..errors import Unsupported, AnonymizitError
+from .. import codes, ocr
+from ..errors import AnonymizitError, Unsupported
 from ..finders import Block, Finder
 from ..pipeline import stop_on_leaks
 from ..report import Report
@@ -128,6 +128,15 @@ def find_boxes(image: Image.Image, finder: Finder, settings: Settings, report: R
     return boxes, lines, left
 
 
+def cover_all(image: Image.Image, boxes: list, report: Report, where: str, logos: list | None = None) -> None:
+    """Cover the text that goes, marks without text, and every QR code and barcode, whatever it says."""
+    squares = codes.find(image)  # first, because a row of black boxes looks like a barcode
+    cover(image, boxes)
+    cover(image, [*(logos or []), *squares], COVER)
+    if squares:
+        report.pictures_covered.append(f"{where}: {len(squares)} QR codes or barcodes")
+
+
 def check(image: Image.Image, finder: Finder, where: str) -> None:
     text = "\n".join(text for text, _ in join_lines(ocr.read(image)))
     stop_on_leaks(finder.leaks(text), where)
@@ -207,7 +216,7 @@ def clean_picture(data: bytes, finder: Finder, settings: Settings, report: Repor
         return None
     if ocr_on(settings):
         boxes, _, _ = find_boxes(image, finder, settings, report)
-        cover(image, boxes)
+        cover_all(image, boxes, report, "a picture somebody chose to keep")
         check(image, finder, "a picture")
     out = io.BytesIO()
     image.convert("RGB").save(out, "JPEG", quality=92) if kind == "JPEG" else image.save(out, kind)
@@ -224,15 +233,14 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
                 opened.seek(number)
                 frames.append(pixels_only(opened))
     except (OSError, ValueError) as error:
-        raise Unsupported(f"this picture cannot be opened: {error}") from error
+        raise Unsupported("this picture cannot be opened. It may be damaged") from error
     if len(frames) > 1 and target.suffix.lower() not in {".tif", ".tiff"}:
         raise Unsupported("moving pictures cannot be anonymized yet")
     left = marks = 0
     for frame in frames:
         boxes, lines, more = find_boxes(frame, finder, settings, report)
         logos = marks_without_text(frame, lines) if len(lines) >= 5 else []
-        cover(frame, boxes)
-        cover(frame, logos, COVER)
+        cover_all(frame, boxes, report, "the picture", logos)
         check(frame, finder, "the picture")
         left, marks = left + more, marks + len(logos)
     report.hidden_parts.append("Location, camera, date and every other metadata field")
@@ -241,7 +249,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     report.add(report.to_review, "Logos and faces inside a picture are not recognized yet. Look at the result before you share it.")
     if left:
         report.add(report.to_review, f"{left} numbers were left in the picture. Check that none points to a person or a deal.")
-    report.checked.append("The result was read again and searched for every original value")
+    report.checked.append("The result was read again and searched for what was found")
     kind = FORMATS[target.suffix.lower()]
     first = frames[0].convert("RGB") if kind in {"JPEG", "BMP"} else frames[0]
     if len(frames) > 1:

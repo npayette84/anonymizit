@@ -132,19 +132,3 @@ class Labels:
     def counts(self) -> dict[str, int]:
         return dict(sorted(self._counts.items()))
 
-
-def value_pattern(value: str) -> str:
-    """Find a value again when spaces, dashes or quotes are written another way."""
-    out = []
-    for piece in re.findall(r"\s+|[-‐‑–—]+|['’]|.", value, re.S):
-        if piece.isspace():
-            out.append(r"[\s\u00a0\u202f]+")
-        elif re.fullmatch(r"[-‐‑–—]+", piece):
-            out.append(r"[-‐‑–—\s]{1,3}")
-        elif piece in "'’":
-            out.append(r"['’]")
-        else:
-            out.append(re.escape(piece))
-    left = r"(?<![^\W_])" if value[:1].isalnum() else ""
-    right = r"(?![^\W_])" if value[-1:].isalnum() else ""
-    return left + "".join(out) + right
