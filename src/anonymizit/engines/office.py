@@ -107,6 +107,8 @@ _CODES = {
     "style", "path", "adj", "points", "coordsize", "coordorigin", "connectlocs", "connectangles", "textboxrect", "limo", "fmla", "formatCode", "typeface", "ascii",
     "hAnsi", "cs", "eastAsia", "Ignorable", "Requires", "ProcessContent", "sig", "panose", "panose1", "spans", "pts", "rAng", "filter", "action", "prst", "uri",
 }
+# These hold the short names that the file gives to its own namespaces, like Requires="wps".
+_PREFIXES = {"Requires", "Ignorable", "ProcessContent", "MustUnderstand"}
 # Always words of a person, whatever they look like.
 _WORDS = {"descr", "title", "alt", "string", "prompt"}
 # Elements whose value a person chose: the text in front of a list item, and the names of styles.
@@ -116,9 +118,10 @@ _CODE_ELEMENTS = {"attrName", "posOffset", "align", "instrText", "formatCode", "
 
 def is_code(element, key: str, value: str) -> bool:
     """A word of the file format, like wrap="square" or a table style that comes with Word. It is no name, also when a name reads the same."""
-    if value.startswith(("http://schemas.", "http://www.w3.org/", "urn:schemas", "{")):
+    short = key.rsplit("}", 1)[-1]
+    if short in _PREFIXES or value.startswith(("http://schemas.", "http://www.w3.org/", "urn:schemas", "{")):
         return True
-    if value in FORMAT_WORDS and local(element) not in _CHOSEN and key.rsplit("}", 1)[-1] != "styleId":
+    if value in FORMAT_WORDS and local(element) not in _CHOSEN and short != "styleId":
         return True
     return local(element) in {"name", "lsdException"} and bool(hidden.BUILT_IN_STYLE.fullmatch(value))
 

@@ -255,6 +255,12 @@ def test_words_of_the_file_format_stay(tmp_path):
     assert survivors(source, ['"single"', '"center"', '"darkGreen"'], known_names=known) == ['"single"', '"center"', '"darkGreen"']
 
 
+def test_a_modern_text_box_stays_one(tmp_path):
+    """Word asks for wps there. It is no company called WPS."""
+    box = '<w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="wps"><w:t>Hello</w:t></mc:Choice></mc:AlternateContent></w:r>'
+    assert survivors(word(tmp_path, box), ['Requires="wps"'], known_names=["WPS"]) == ['Requires="wps"']
+
+
 def test_the_kind_of_a_font_stays(tmp_path):
     """Word writes swiss for Arial and Calibri. With a customer called Swiss, the file would no longer open."""
     font = b'<w:font w:name="Arial"><w:family w:val="swiss"/><w:altName w:val="Swiss Sans"/></w:font></w:fonts>'
