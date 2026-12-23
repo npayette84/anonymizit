@@ -230,6 +230,42 @@ def test_names_in_settings_and_styles(tmp_path, part, end, inside):
     assert survivors(source, ["dupuis", "Dupuis"]) == []
 
 
+@pytest.mark.parametrize("inside", [
+    '<w:pPr><w:pStyle w:val="dupuis"/></w:pPr>',
+    '<w:pPr><w:framePr w:wrap="around"/></w:pPr><w:r><w:rPr><w:rStyle w:val="dupuis"/></w:rPr><w:t>Hello</w:t></w:r>',
+    '<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="dupuis" v:owner="dupuis" stroked="f"/></w:pict></w:r>',
+])
+def test_a_name_in_small_letters_in_an_attribute(tmp_path, inside):
+    """It looked like a word of the file format, so it was neither cleaned nor noticed by the last check."""
+    assert survivors(word(tmp_path, inside), ["dupuis"], known_names=["person: Jean Dupuis | Dupuis"]) == []
+
+
+def test_a_name_in_front_of_a_list_item(tmp_path):
+    level = b'<w:lvlText w:val="dupuis"/>'
+    source = rebuilt(word(tmp_path, run("Hello")), lambda held: held.update({"word/numbering.xml": re.sub(rb"<w:lvlText [^>]*/>", level, held["word/numbering.xml"], count=1)}))
+    assert level in parts(source)["word/numbering.xml"]
+    assert survivors(source, ["dupuis"], known_names=["Dupuis"]) == []
+
+
+def test_words_of_the_file_format_stay(tmp_path):
+    """A company called Square is no reason to break wrap="square"."""
+    source = word(tmp_path, '<w:pPr><w:pBdr><w:top w:val="single" w:sz="4"/></w:pBdr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:highlight w:val="darkGreen"/></w:rPr><w:t>Hello</w:t></w:r>')
+    known = ["Single", "Center", "person: Joe Green | Green"]
+    assert survivors(source, ['"single"', '"center"', '"darkGreen"'], known_names=known) == ['"single"', '"center"', '"darkGreen"']
+
+
+def test_a_drawing_part_with_another_ending(tmp_path):
+    drawing = b'<xml xmlns:v="urn:schemas-microsoft-com:vml"><v:shape alt="Jean Dupuis"><v:textbox><div>Jean Dupuis, a.b@demo.example</div></v:textbox></v:shape></xml>'
+
+    def change(held):
+        kind = "application/vnd.openxmlformats-officedocument.vmlDrawing"
+        add_part(held, "word/drawing.dat", drawing, kind, "word/document.xml", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing")
+
+    source = rebuilt(word(tmp_path, run("Hello")), change)
+    assert survivors(source, ["Dupuis", "a.b@demo"], known_names=["person: Jean Dupuis"]) == []
+    assert "word/drawing.dat" in parts(tmp_path / "out.docx")
+
+
 def test_a_font_with_the_name_of_the_company(tmp_path):
     source = word(tmp_path, '<w:r><w:rPr><w:rFonts w:ascii="BorealSans" w:hAnsi="boreal" w:cs="Borealsans" w:eastAsia="BOREALSans"/></w:rPr><w:t>Hello</w:t></w:r>')
     assert survivors(source, ["BorealSans", "boreal", "Borealsans", "BOREAL"], known_names=["Boreal"]) == []

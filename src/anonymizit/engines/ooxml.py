@@ -150,9 +150,12 @@ class Package:
             raise Unsupported("a part of this file cannot be read") from error
 
     def read_all(self) -> None:
-        for name in self.raw:
-            if name not in self.xml and (name.lower().endswith((".xml", ".rels", ".vml")) or self.type_of(name).endswith("xml")):
-                self._read(name)
+        """Every part that is no picture. A drawing can have any name, and what is not read here is not cleaned either."""
+        names = [n for n in self.raw if n not in self.xml and (n.lower().endswith((".xml", ".rels", ".vml")) or not is_picture(self, n))]
+        if sum(len(self.raw[name]) for name in names) > MAX_XML:
+            raise Unsupported(f"the text in this file unpacks to more than {MAX_XML // 1_000_000} MB")
+        for name in names:
+            self._read(name)
 
     def type_of(self, name: str) -> str:
         """The type a part is declared to have."""

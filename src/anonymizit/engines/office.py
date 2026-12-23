@@ -108,12 +108,41 @@ _CODES = {
 }
 # Always words of a person, whatever they look like.
 _WORDS = {"descr", "title", "alt", "string", "prompt"}
+# Elements whose value a person chose: the text in front of a list item, and the names of styles.
+_CHOSEN = {"lvlText", "pStyle", "rStyle", "tblStyle", "basedOn", "next", "link", "styleLink", "numStyleLink"}
+# The words that the file format itself uses as values, like wrap="square". Longer ones are made of these: "mediumDashDot".
+_FORMAT_WORDS = frozenset(
+    ("a above absolute accent across actual aesthetic after align all alpha always and angle animated annotation any apart appear arab arabic area arrow artistic asia at atomic auto autoredact b back background balance "
+    "balanced band bar base baseline before begin behind below bent best bevel bg bidi bidirectional big bitmap black blank blinds blink block blue body bold book bookmark border both bottom box break bright browse build "
+    "bullet button by c calc callout cap caption caps card cat categories category cell center chain change char character chart child circle classic clean clear click clip clockwise clr cluster clustered code col color "
+    "column comb combined comment common compact compatibility compress cone conference connector content continue continuous contrast contextual continuation copy core corner count cover cross ctr current curr curve custom "
+    "cyan cylinder d dark dash data date datetime day days db decimal deep default deg delay detail diagonal diagram diamond digital dir dirty discrete display dissolve distribute dk do document dollar dot dotted double down "
+    "draw drawing dropdown dt duo dxa e ea each east edge edit effect element ellipse else embedded emboss empty enable enclosed end engrave entity enter entr entrance entry equal even every exact exit exp explicit f fade "
+    "false far fast features few field figure file fill first fit fixed flash flat flip float floor fly fol folded followed font foot footer for foreground form format forms forward four fraction frame freeze freezing "
+    "friendly front ftr full function g gap general gradient graph graphic gray grayscale green grid group grouped guide gutter ha hair half hand hang hanging hard hash hatch hdr head header heading heavy hebrew height "
+    "hidden hide high hindi hlink hold hollow horizontal horz hour hyperlink icon id if image img in increase indefinite indent indents index inline inner ins inset inside insert int interval into invert isometric italic "
+    "japanese join justification justified justify k kashida kiosk korean l label landscape large last lateral layout left legacy legal length letter level lid light lighten line linear lines link list lng locked "
+    "long loop low lower lpstr lt ltr luminance m macro magenta main major manual map margin marker master mat max maximum med media medium menu merge metal middle min mini minimum minor minus minute mirror mixed "
+    "mode modern modulate mono month more motion mouse move multi multiple n name narrow native navy near negative new next nil no none normal north not note notes nothing nsi num number numbering o obj object odd off "
+    "office old on one only opaque open or ordinal original orthographic other out outer outline outset outside oval over overhead overlap override ovr p page paragraph parallel parent paper part pass password path pattern "
+    "percent perspective ph phone photo pic picture pie pitch place placeholder plain plastic plus point points polygon portrait pos position positive post pound powder pre present presentation preserve preset previous "
+    "print prior product program prompt property protected pt pull pure push px quarter quick r radar radial random read real rect rectangle red reduce relative remove rep repeat replace reset resize restart return "
+    "reverse review revision ridge right ring rmb roman rotate round rounded row rows rtl run s same saturated scale scatter schema scheme screen script scroll sec second section segment select sentence seq sequence "
+    "sepia separate series set shade shadow shape shift short show shrink side single size skip sld slide slidenum slow small smooth sng snap soft solid source space span speed spid spin split square stack stacked standard "
+    "start static stealth step sticky stock stop story straight stretch string stripe strips strong style sub summary sun sunken sup super surface sw swap symbol sys system t tab table tabs tail tall task tb tc text tbl "
+    "thai then thick thin this three thumbnail tight tile time timing tint title to toggle top toward track traditional transition transparent triangle triple true tw two tx type u ui un under underline unequal ungroup "
+    "unicode up upper url us use user val value variable variant vector vert vertical very vertex view visible volume w warm wash wave wavy wb wedge wheel white wide width window windows wipe with word words wrap write x "
+    "xml y year yellow yes z zero zig zag zoom bmp emf gif jpeg jpg png rels svg tif tiff wmf").split()
+)
 _CODE_ELEMENTS = {"attrName", "posOffset", "align", "instrText", "formatCode", "f"}
 
 
-def is_code(element, value: str) -> bool:
+def is_code(element, key: str, value: str) -> bool:
     """A word of the file format, like wrap="square" or a table style that comes with Word. It is no name, also when a name reads the same."""
-    if re.fullmatch(r"[a-z][A-Za-z0-9]*|[a-z]+:[a-z]+", value) or value.startswith(("http://schemas.", "http://www.w3.org/", "urn:schemas", "{")):
+    short = key.rsplit("}", 1)[-1]
+    if re.fullmatch(r"[a-z][A-Za-z0-9]*|[a-z]+:[a-z]+", value) and local(element) not in _CHOSEN and short != "styleId":
+        return short in _CODES or all(piece.lower() in _FORMAT_WORDS for piece in re.findall(r"[A-Z]?[a-z]+|[A-Z]+", value))
+    if value.startswith(("http://schemas.", "http://www.w3.org/", "urn:schemas", "{")):
         return True
     return local(element) in {"name", "lsdException"} and bool(hidden.BUILT_IN_STYLE.fullmatch(value))
 
@@ -130,6 +159,8 @@ def _holds_words(element, key: str, value: str) -> bool:
         return True
     if short in _CODES or key.startswith(f"{{{R}}}") or not any(c.isalpha() for c in value):
         return False
+    if local(element) == "lvlText":
+        return True  # "Article %1", and also "Article"
     if element.tag == f"{{{W}}}name" or local(element) in {"lsdException", "font", "mathFont"}:
         return False  # names of styles and fonts that come with the program
     return " " in value.strip() or "@" in value
@@ -313,7 +344,7 @@ def _sweep_codes(package: Package, finder: Finder) -> None:
                 if _is_font(element, key):
                     if finder.leaks(in_words(value)):
                         element.set(key, "Arial")
-                elif not key.startswith(f"{{{R}}}") and any(c.isalpha() for c in value) and not is_code(element, value):
+                elif not key.startswith(f"{{{R}}}") and any(c.isalpha() for c in value) and not is_code(element, key, value):
                     swept = finder.sweep(value)
                     if swept != value:
                         element.set(key, re.sub(r"\s", "_", swept) if " " not in value else swept)
@@ -446,7 +477,7 @@ def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
         for element in root.iter():
             texts += [t for t in (element.text, element.tail) if t and t.strip()]
             if isinstance(element.tag, str):
-                texts += [in_words(v) if _is_font(element, key) else v for key, v in element.attrib.items() if key in _WORDS or _is_font(element, key) or not is_code(element, v)]
+                texts += [in_words(v) if _is_font(element, key) else v for key, v in element.attrib.items() if key in _WORDS or _is_font(element, key) or not is_code(element, key, v)]
         # The sign keeps two texts apart. The words of two cells beside each other are no name.
         yield name, "\n\ufffc\n".join(texts)
 
