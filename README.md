@@ -129,16 +129,16 @@ Measured on invented English and French files, with one customer name on the lis
 
 The 141 were spread out: 80 of the 102 files had at least one. The missed company names were listed for review. Expect the first column on your own files, with job titles as the weakest spot. Real documents are messier than invented ones, so try some of yours before you rely on it.
 
-Workbooks were measured on 87 invented files of 29 kinds, from pay lists and cap tables to loans and bids, written by somebody who had not seen the code. The first column is again the honest one.
+Workbooks were measured on invented files of 29 kinds, from pay lists and cap tables to loans and bids, in English and French, written by somebody who had not seen the code. The first column is again the honest one.
 
-| | New files, first try | The same files, after fixing what was missed |
+| | 87 new files, first try | 87 more of the same kinds, after fixing what was missed |
 |---|---|---|
-| Files refused by mistake | 6 of 87 | 3 of 87 |
-| Gaps that stayed exact | 642 of 834 | 846 of 858 |
-| Gaps off by a few cents, from rounding | 45 | 10 |
-| Names that stayed | 12 of 956 | 2 |
-| Amounts that stayed real | 16 of 1,987 | 12 of 2,028 |
-| Ordinary words replaced | 39 of 1,529 | 18 of 1,588 |
+| Files refused by mistake | 6 | 2 |
+| Gaps that stayed exact | 642 of 834 | 856 of 873 |
+| Gaps off by a cent or two, from rounding | 45 | 13 |
+| Names that stayed | 12 of 956 | 5 of 1,005 |
+| Amounts that stayed real | 16 of 1,987 | 18 of 2,042 |
+| Ordinary words replaced | 39 of 1,529 | 0 of 1,601 |
 
 Every gap that was not exact was named in the report. The results were worked out again with LibreOffice, not with Excel itself.
 
