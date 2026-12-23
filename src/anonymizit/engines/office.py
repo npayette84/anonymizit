@@ -9,6 +9,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 
+from lxml import etree
 from PIL import Image
 
 from ..finders import Block, Finder
@@ -108,7 +109,11 @@ _CODES = {
     "hAnsi", "cs", "eastAsia", "Ignorable", "Requires", "ProcessContent", "sig", "panose", "panose1", "spans", "pts", "rAng", "filter", "action", "prst", "uri",
 }
 # These hold short names of namespaces, like Requires="wps".
-_KNOWN_ADDRESSES = ("http://schemas.", "http://www.w3.org/", "http://purl.org/", "urn:schemas", "{")
+# Addresses that the format itself uses, and its long random ids. Anybody can have an address elsewhere, also under http://schemas or purl.org.
+_FORMAT_ADDRESS = re.compile(
+    r"http://schemas\.(?:openxmlformats\.org|microsoft\.com|libreoffice\.org)/[\w./#-]*|http://www\.w3\.org/[\w./#-]*|http://purl\.org/dc/(?:terms|elements/1\.1|dcmitype)/"
+    r"|http://(?:customooxmlschemas\.google\.com|www\.wps\.cn/officeDocument)/[\w./#-]*|urn:schemas-microsoft-com(?::[a-z]+)*(?:#\w+)?|\{[0-9A-Fa-f-]{36}\}"
+)
 _PREFIX_LISTS = {"Requires", "Ignorable", "ProcessContent", "MustUnderstand"}
 # Always words of a person, whatever they look like.
 _WORDS = {"descr", "title", "alt", "string", "prompt"}
@@ -124,7 +129,7 @@ def _is_office_prefix(word: str) -> bool:
 def is_code(element, key: str, value: str) -> bool:
     """A word of the file format, like wrap="square" or a table style that comes with Word. It is no name, also when a name reads the same."""
     short = key.rsplit("}", 1)[-1]
-    if value.startswith(_KNOWN_ADDRESSES) or (short in _PREFIX_LISTS and all(map(_is_office_prefix, value.split()))):
+    if _FORMAT_ADDRESS.fullmatch(value) or (short in _PREFIX_LISTS and all(map(_is_office_prefix, value.split()))):
         return True
     if value in FORMAT_WORDS and local(element) not in _CHOSEN and short != "styleId":
         return True
@@ -461,7 +466,7 @@ def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
         for element in root.iter():
             texts += [t for t in (element.text, element.tail) if t and t.strip()]
             if isinstance(element.tag, str):
-                if not element.tag.startswith(("{http://schemas.", "{http://purl.org/", "{urn:schemas")):
+                if not _FORMAT_ADDRESS.fullmatch(etree.QName(element).namespace or ""):
                     texts.append(local(element))
                 texts += [in_words(v) if _is_font(element, key) else v for key, v in element.attrib.items() if key in _WORDS or _is_font(element, key) or not is_code(element, key, v)]
         # The sign keeps two texts apart. The words of two cells beside each other are no name.
@@ -471,7 +476,7 @@ def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
 def _own_namespaces(data: bytes) -> str:
     """The names that a program other than Office gives to its own kinds of elements. They cannot be changed, so a known name in them stops the file."""
     found = set(re.findall(r"""\sxmlns(?::([\w.-]+))?=["']([^"']*)""", data.decode("utf-8", "replace")))
-    return "\n\ufffc\n".join(sorted({p for p, _ in found if p and not _is_office_prefix(p)} | {uri for _, uri in found if not uri.startswith(_KNOWN_ADDRESSES)}))
+    return "\n\ufffc\n".join(sorted({p for p, _ in found if p and not _is_office_prefix(p)} | {uri for _, uri in found if not _FORMAT_ADDRESS.fullmatch(uri)}))
 
 
 def check(target: Path, finder: Finder, extension: str) -> None:

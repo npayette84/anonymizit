@@ -232,6 +232,7 @@ def test_names_in_settings_and_styles(tmp_path, part, end, inside):
 
 @pytest.mark.parametrize("inside", [
     '<w:pPr><w:pStyle w:val="dupuis"/></w:pPr>',
+    '<w:r xmlns:x="urn:x" x:schema="http://purl.org/dupuis/1" x:b="http://schemas.dupuis.example/1" x:c="urn:schemas-dupuis" x:d="{dupuis}"><w:t>Hello</w:t></w:r>',
     '<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" v:owner="dupuis"/></w:pict></w:r>',
     '<w:pPr><w:framePr w:wrap="around"/></w:pPr><w:r><w:rPr><w:rStyle w:val="dupuis"/></w:rPr><w:t>Hello</w:t></w:r>',
     '<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="dupuis" v:owner="dupuis" style="dupuis" stroked="f"/></w:pict></w:r>',
@@ -266,6 +267,8 @@ def test_a_modern_text_box_stays_one(tmp_path):
     '<w:r xmlns:dupuis="urn:x" dupuis:a="1"><w:t>Hello</w:t></w:r>',
     '<w:r xmlns:x="http://dupuis.example/x" x:a="1"><w:t>Hello</w:t></w:r>',
     '<w:r><dupuis xmlns="urn:x"/><w:t>Hello</w:t></w:r>',
+    '<w:r xmlns:x="http://purl.org/dupuis/1" x:a="1"><w:t>Hello</w:t></w:r>',
+    '<w:r xmlns:x="http://schemas.dupuis.example/1" x:a="1"><w:t>Hello</w:t></w:r>',
 ])
 def test_a_name_in_the_markup_itself(tmp_path, inside):
     """Such names cannot always be taken out, but the file may not be written with them."""
