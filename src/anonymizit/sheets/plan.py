@@ -611,6 +611,7 @@ class Planner:
         for cell in sorted(self.typed):
             by_group[groups[cell]].append(cell)
         scales = {group: self._scale(cells) for group, cells in by_group.items()}
+        lowest = {group: min(abs(self.typed[cell]) for cell in cells) for group, cells in by_group.items()}
         by_block: dict[tuple, list[Cell]] = defaultdict(list)
         for cell in free:
             by_block[(groups[cell], blocks.get(cell))].append(cell)
@@ -636,8 +637,8 @@ class Planner:
                         # What was 0 now shows the shift itself, so that shift counts for nothing else.
                         # And 3 trucks do not become 60,000 because they stand below the price of the trucks.
                         step = self._draw(*self._scale(members[cell]))
-                    if downward and step < 0.7 * min(sizes):
-                        step = -step
+                    if downward and step < 0.7 * (min(sizes) if tier == 2 else lowest[group]):
+                        step = -step  # all of a group go down together, or the gaps between them would go
                     chosen[cell] = step * self._sign(members[cell])
             moved = {cell: shifts.value(cell, chosen) for cell in self.typed}
             new = {cell: self._add(self.typed[cell], shift) for cell, shift in moved.items() if shift}

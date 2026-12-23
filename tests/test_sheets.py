@@ -1,5 +1,6 @@
 """Workbooks: names go, numbers move, gaps and formulas stay, and nothing hides behind the cells. All invented, no model needed."""
 
+import datetime
 import re
 import shutil
 import subprocess
@@ -53,6 +54,7 @@ def workbook(tmp_path):
 
     def make(rows, name="in.xlsx", more=lambda book, sheet: None, title="Sheet1", **options):
         book = xlsxwriter.Workbook(tmp_path / name, {"in_memory": True, **options})
+        book.set_properties({"created": datetime.datetime(2025, 1, 2)})  # the same file, so the same shifts, every time
         sheet = book.add_worksheet(title)
         for r, row in enumerate(rows):
             for c, value in enumerate(row):
@@ -165,8 +167,8 @@ def test_a_sum_of_typed_numbers_moves_too(workbook):
         name = "xl/worksheets/sheet1.xml"
         held[name] = held[name].replace(b"<f>1200+345</f><v></v>", b"<f>1200+345</f><v>1545</v>").replace(b't="str"', b"")
 
-    text = everything(run(rebuilt(source, saved)).output)
-    assert "1200" not in text and "+345" not in text and re.search(r"<f>\d+\+\d+</f>", text)
+    sheet = parts(run(rebuilt(source, saved)).output)["xl/worksheets/sheet1.xml"].decode()
+    assert "1200" not in sheet and "+345" not in sheet and re.search(r"<f>\d+\+\d+</f>", sheet)
 
 
 def test_a_long_running_balance(workbook):

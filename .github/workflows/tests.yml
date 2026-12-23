@@ -53,7 +53,7 @@ jobs:
       - name: Install LibreOffice
         run: |
           if [ "$RUNNER_OS" = macOS ]; then brew install --cask libreoffice
-          else sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libreoffice-writer libreoffice-impress; fi
+          else sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libreoffice-writer libreoffice-impress libreoffice-calc; fi
       - name: Install
         run: |
           pip install -e ".[names,ocr,video,voice,dev]" -c tests/constraints.txt
