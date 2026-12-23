@@ -14,7 +14,7 @@ import pytest
 from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls
 from pptx.chart.data import CategoryChartData, XyChartData
-from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.chart import XL_CHART_TYPE, XL_MARKER_STYLE
 from pptx.util import Inches
 
 from anonymizit import AnonymizitError, Unsupported, anonymize, cli, codes, ocr
@@ -233,7 +233,7 @@ def test_names_in_settings_and_styles(tmp_path, part, end, inside):
 @pytest.mark.parametrize("inside", [
     '<w:pPr><w:pStyle w:val="dupuis"/></w:pPr>',
     '<w:pPr><w:framePr w:wrap="around"/></w:pPr><w:r><w:rPr><w:rStyle w:val="dupuis"/></w:rPr><w:t>Hello</w:t></w:r>',
-    '<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="dupuis" v:owner="dupuis" stroked="f"/></w:pict></w:r>',
+    '<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="dupuis" v:owner="dupuis" style="dupuis" stroked="f"/></w:pict></w:r>',
 ])
 def test_a_name_in_small_letters_in_an_attribute(tmp_path, inside):
     """It looked like a word of the file format, so it was neither cleaned nor noticed by the last check."""
@@ -252,6 +252,24 @@ def test_words_of_the_file_format_stay(tmp_path):
     source = word(tmp_path, '<w:pPr><w:pBdr><w:top w:val="single" w:sz="4"/></w:pBdr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:highlight w:val="darkGreen"/></w:rPr><w:t>Hello</w:t></w:r>')
     known = ["Single", "Center", "person: Joe Green | Green"]
     assert survivors(source, ['"single"', '"center"', '"darkGreen"'], known_names=known) == ['"single"', '"center"', '"darkGreen"']
+
+
+def test_the_kind_of_a_font_stays(tmp_path):
+    """Word writes swiss for Arial and Calibri. With a customer called Swiss, the file would no longer open."""
+    font = b'<w:font w:name="Arial"><w:family w:val="swiss"/><w:altName w:val="Swiss Sans"/></w:font></w:fonts>'
+    source = rebuilt(word(tmp_path, run("Hello")), lambda held: held.update({"word/fontTable.xml": held["word/fontTable.xml"].replace(b"</w:fonts>", font)}))
+    assert survivors(source, ['"swiss"', "Swiss Sans"], known_names=["Swiss Life | Swiss"]) == ['"swiss"']
+
+
+def test_a_marker_in_a_chart_stays(slide):
+    def build(s):
+        data = CategoryChartData()
+        data.categories = ["A", "B"]
+        data.add_series("Sales", (1, 2))
+        chart = s.shapes.add_chart(XL_CHART_TYPE.LINE_MARKERS, 0, 0, Inches(4), Inches(3), data).chart
+        chart.plots[0].series[0].marker.style = XL_MARKER_STYLE.STAR
+
+    assert survivors(slide(build), ['val="star"'], known_names=["Star Inc."]) == ['val="star"']
 
 
 def test_a_drawing_part_with_another_ending(tmp_path):
