@@ -44,26 +44,31 @@ _GAP = rf"(?:[.\-\u2010-\u2015]|{_SPACE})"
 _NA_GAP = rf"(?:{_SPACE}?[.\-\u2010-\u2015\u00b7\u2022]{_SPACE}?|[/|]|{_SPACE})"
 _CALL = r"(?:t[ée]l(?:[ée]phoner?|[ée]copieur)?|t(?=[:.])|(?:tele)?phones?|cell(?:ulaire)?|mobile|fax|call(?: me)?(?: at)?|appele[zr](?:-moi)?(?: au)?|whatsapp|sms)"
 PHONE = re.compile(
-    rf"(?<![\w-])(?:\+?1{_GAP}?)?(?:\(\d{{3}}\){_SPACE}?|(?<![\d/|])\d{{3}}{_NA_GAP}?)\d{{3}}{_NA_GAP}?\d{{2}}(?:{_GAP}?)\d{{2}}(?:\s?(?:x|ext\.?|poste)\s?\d{{1,6}})?(?![\w/-])"
-    rf"|(?:(?<!\w)\+|(?<![\w.,-])00{_GAP}?(?=[1-9]))\d{{1,3}}(?:{_GAP}?\(?\d{{1,4}}\)?){{2,7}}(?![\w-])"
-    rf"|(?<![\w.,-])0[1-9](?:{_GAP}?\d{{2}}){{4}}(?![\w-])"  # 01 42 68 53 00
-    rf"|(?<![\w.,-])\(?0\d{{2,4}}\)?{_GAP}\d{{3,4}}{_GAP}?\d{{3,4}}(?![\w-])",  # 020 7946 0958
+    rf"(?<![\w-])(?:\+?1{_GAP}?)?(?:"
+    rf"\(\d{{3}}\){_SPACE}?[.\-\u2010-\u2015]?{_SPACE}?\d{{3}}{_NA_GAP}?\d{{4}}"  # (514) 555-0142
+    rf"|(?<![\d/|])\d{{3}}{_NA_GAP}\d{{3}}{_NA_GAP}\d{{4}}"  # 514-555-0142
+    rf"|(?<![\d/|])[2-9]\d{{2}}(?:{_NA_GAP}?[2-9]\d{{6}}|(?P<s>[ \-])[2-9]\d{{2}}[ \-]\d{{2}}[ \-]\d{{2}})"  # 5145550142 and 514 555-01-42
+    r")(?:\s?(?:x|ext\.?|poste)\s?\d{1,6})?(?![\w-]|:\d)"
+    rf"|(?:(?<!\w)\+|(?<![\w.,-])00{_GAP}?(?=[1-9]))\d{{1,3}}(?:(?:{_GAP}|/)?\(?\d{{1,4}}\)?){{2,7}}(?![\w-]|:\d)"
+    rf"|(?<![\w.,/-])0[1-9](?:(?:{_GAP}|/)?\d{{2}}){{4}}(?![\w/-]|:\d)"  # 01 42 68 53 00
+    rf"|(?<![\w.,-])\(?0\d{{2,4}}\)?{_GAP}\d{{3,4}}{_GAP}?\d{{3,4}}(?![\w-]|:\d)",  # 020 7946 0958
     re.I,
 )
 # Any long enough number behind a word like "Tel.".
 PHONE_NAMED = re.compile(rf"(?<!\w){_CALL}\.?\s?(?:no\.?|n[°º]|#)?\s?[:.]?\s{{0,2}}(?P<v>(?:\+|\()?\d(?:[ \u00a0\u2007\u2009\u202f().\-\u2010-\u2015\u00b7/]{{0,3}}\d){{6,14}})(?![\w-])", re.I)
-_NO_PHONE = re.compile(r"\d{4}-\d\d-\d\d|\d\d?[./-]\d\d?[./-]\d{4}|\d{1,3}(?:[ .\u00a0\u202f]\d{3})+")  # dates and amounts
+# Dates, years and amounts behind such a word.
+_NO_PHONE = re.compile(r"(?:\d{4}-\d\d-\d\d|\d\d?[./-]\d\d?[./-]\d{4})(?!\d)|(?:(?:19|20)\d\d\D{1,3})+(?:19|20)\d\d$|(?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+(?:\s|$))+$")
+# Ten digits in one piece behind one of these are something else.
+_NO_CALL = re.compile(r"\b(?:parts?|pièces?|items?|articles?|ref(?:erence)?|réf(?:érence)?|sku|orders?|commandes?|invoices?|factures?|accounts?|comptes?|lots?|serial|série|codes?|ids?|isbn|tickets?|dossiers?|files?|case)\b[^\d\n]{0,12}$", re.I)
 
 
 def _phones(text: str) -> list[Span]:
     out = []
     for m in PHONE.finditer(text):
-        digits = re.sub(r"\D", "", m.group())
-        # Ten digits in one piece are more often the number of a part or an account.
-        if len(digits) == 10 and digits == m.group() and digits[0] != "0":
+        if re.fullmatch(r"\d{10}", m.group()) and _NO_CALL.search(text, max(0, m.start() - 30), m.start()):
             continue
         out.append(Span(m.start(), m.end(), "PHONE", 85, m.group()))
-    return out + [span for span in _each(PHONE_NAMED, text, "PHONE", 85) if not _NO_PHONE.fullmatch(span.value)]
+    return out + [span for span in _each(PHONE_NAMED, text, "PHONE", 85) if not _NO_PHONE.match(span.value)]
 
 
 CARD = re.compile(r"(?<![\w-])(?:\d[ \u00a0\u202f\-\u2012-\u2015]?){13,19}(?![\w-])")
@@ -178,7 +183,7 @@ REFERENCE_NAMED = re.compile(
     re.I,
 )
 _NOT_REF = r"(?!(?:ISO|IEC|CSA|ANSI|ASTM|IFRS|IAS|COVID|UTF|SHA|AES|MP|USB|PDF|CO|H)[-/ ]?\d)"
-REFERENCE_CODE = re.compile(_NOT_REF + r"(?<![\w-])(?=[A-Z0-9-/]*\d)[A-Z]{2,8}(?:[-/][A-Z0-9]{1,40}){1,12}(?![\w-])|(?<![\w-])[A-Z]{1,5}\d{5,}(?![\w-])")
+REFERENCE_CODE = re.compile(_NOT_REF + r"(?<![\w-])(?=[A-Z0-9-/]{0,80}\d)[A-Z]{2,8}(?:[-/][A-Z0-9]{1,40}){1,12}(?![\w-])|(?<![\w-])[A-Z]{1,5}\d{5,}(?![\w-])")
 # "RFP 2025-17", "C.A. 2024-311", "Lot 7-A": capitals, then a number that has a second part or many digits.
 REFERENCE_SPACED = re.compile(
     rf"(?<![\w.-])(?!(?:{_ISO}|FY|EF|ISO|IEC|CSA|IFRS|IAS|GAAP|COVID|PDF|USB|HTTP)\b)(?:[A-Z]{{2,8}}|(?:[A-Z]\.){{2,5}}){SP}?(?:\d{{2,}}[-/]\d[\w/-]*|\d{{5,}}|\d+-[A-Z0-9]+)(?![\w-])"
@@ -361,7 +366,7 @@ def numbers_left(text: str, spans: list[Span]) -> int:
 _LOOKS_LIKE = {
     "an e-mail address": re.compile(r"[^\s@<>\"']@[^\W\d_][^\s@<>\"']*\.[^\W\d_]{2,}"),
     # Three numbers with only spaces between them can be a row of a table.
-    "a phone number": re.compile(r"(?<![\d.,/|-])(?:\([2-9]\d{2}\) ?|[2-9]\d{2} ?[.\-\u2010-\u2015\u00b7\u2022] ?|[2-9]\d{2}/)\d{3} ?[ .\-\u00a0\u2010-\u2015\u00b7\u2022] ?\d{4}(?![\d.,/|-]*\d)"),
+    "a phone number": re.compile(r"(?<![\d.,/|-])(?:\([2-9]\d{2}\) ?[.\-\u2010-\u2015]? ?|[2-9]\d{2} ?[.\-\u2010-\u2015\u00b7\u2022] ?|[2-9]\d{2}/)\d{3} ?[ .\-\u00a0\u2010-\u2015\u00b7\u2022] ?\d{4}(?![\d.,-]*\d)"),
 }
 
 

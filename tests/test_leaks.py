@@ -231,8 +231,8 @@ def test_names_in_settings_and_styles(tmp_path, part, end, inside):
 
 
 def test_a_font_with_the_name_of_the_company(tmp_path):
-    source = word(tmp_path, '<w:r><w:rPr><w:rFonts w:ascii="BorealSans" w:hAnsi="boreal"/></w:rPr><w:t>Hello</w:t></w:r>')
-    assert survivors(source, ["BorealSans", "boreal"], known_names=["Boreal"]) == []
+    source = word(tmp_path, '<w:r><w:rPr><w:rFonts w:ascii="BorealSans" w:hAnsi="boreal" w:cs="Borealsans" w:eastAsia="BOREALSans"/></w:rPr><w:t>Hello</w:t></w:r>')
+    assert survivors(source, ["BorealSans", "boreal", "Borealsans", "BOREAL"], known_names=["Boreal"]) == []
 
 
 def test_words_in_neighbouring_cells_are_no_name(tmp_path):
@@ -328,6 +328,9 @@ def test_slide_comment_date(slide):
     ("The offer of Zentri-\nxon was kept.", "xon"),
     ("Z E N T R I X O N", "Z E N"),
     ("Ze nt ri xon signs.", "nt ri"),
+    ("Zentrix on signs.", "Zentrix"),
+    ("The plant of Zentrix\non closes.", "Zentrix"),
+    ("Boreal F reight signs.", "reight"),
     ("H.C.D. signs.", "H.C"),
     ("W E I ß M A N N signs.", "M A N N"),
     ("BorealFreight signs.", "Freight"),
@@ -343,11 +346,12 @@ def test_listed_name_written_another_way(tmp_path, text, secret):
 @pytest.mark.parametrize("text", [
     "La structure du bois est solide.", "La marche à suivre est simple.", "Si mon équipe est prête, on part.", "Every work day counts.", "The report is open. Text follows.",
     "Meeting on 05/12/2024 at 10:30.", "Du 05/12/2024 - 12/12/2024.", "Rows 200 / 300 / 1000 are empty.", "From +10 / 15 / 20 degrees.", "Part 2145550142 is in stock.",
+    "Built 20241205 10:30.", "SMS 2024-12-05 10:30 sent.", "Mobile 1 200 1 350 1 500.", "Scores 120 130 14 15.", "La marche. Des jardins. The new man.",
 ])
 def test_ordinary_text_is_left_alone(tmp_path, text):
     """Fixes for the leaks above once took these for names and phone numbers."""
     (tmp_path / "in.txt").write_text(text, encoding="utf-8")
-    known = ["person: Marc Dubois", "person: Simon Lamarche", "Workday", "OpenText"]
+    known = ["person: Marc Dubois", "person: Simon Lamarche", "person: Anne Newman", "Workday", "OpenText", "Desjardins"]
     out = anonymize(tmp_path / "in.txt", tmp_path / "out.txt", known_names=known, hide_details=False, **OPTIONS).output
     assert out.read_text(encoding="utf-8") == text
 
@@ -382,6 +386,12 @@ def test_values_in_other_formats(tmp_path, text, secret):
     ("514 \u00b7 555 \u00b7 0142", "0142"),
     ("514 555-01-42", "01-42"),
     ("Phone 44 20 7946 0958", "0958"),
+    ("(514)-555-0142", "0142"),
+    ("(514) - 555-0142/cell", "0142"),
+    ("514-555-0142/0143", "0142"),
+    ("01/42/68/53/00", "68/53"),
+    ("Marie 5145550142", "5145550142"),
+    ("Phone (office): 5145550142", "5145550142"),
     ("Appelez le +33 (0)1 42 68 53 00.", "53 00"),
     ("Card 4111–1111–1111–1111", "1111"),
 ])
@@ -641,6 +651,44 @@ def test_a_name_across_the_page_covers_nothing_else(tmp_path):
     assert _text_of(out).count("ordinary") == 20 and "Boreal" not in _text_of(out)
     with pikepdf.open(out) as pdf:
         assert not [i for i in pikepdf.parse_content_stream(pdf.pages[0]) if str(i.operator) == "re"]
+
+
+def test_a_name_cut_by_a_line_with_wide_spaces(tmp_path):
+    """The words of a stretched line were read one by one, so the second half of the name stayed."""
+    def draw(page):
+        page.drawString(72, 700, "The goods of Zentrixon and of Boreal")
+        for x, piece in ((72, "Freight"), (150, "will"), (215, "deliver")):
+            page.drawString(x, 686, piece)
+
+    _drawn(tmp_path, draw)
+    out = anonymize(tmp_path / "in.pdf", tmp_path / "again.pdf", known_names=["Boreal Freight"], **OPTIONS).output
+    assert "Freight" not in _text_of(out) and "deliver" in _text_of(out)
+
+
+def test_a_font_outside_the_file_with_the_name_of_the_company(tmp_path):
+    import pikepdf
+
+    def change(pdf, page, font):
+        page.Resources.Font.F.BaseFont = pikepdf.Name("/BorealSans-Bold")
+
+    assert _inside_pdf(_pdf(tmp_path, b"BT /F 12 Tf 20 200 Td (Hello) Tj ET", change), ["Boreal"], known_names=["Boreal"]) == []
+
+
+def test_a_gradient_stays_inside_its_place(tmp_path):
+    """The place of a side column was as wide as the name in it, and without it the colour filled the page."""
+    pdfium = pytest.importorskip("pypdfium2")
+
+    def draw(page):
+        page.saveState()
+        path = page.beginPath()
+        path.rect(60, 100, 90, 650)
+        page.clipPath(path, stroke=0)
+        page.linearGradient(60, 100, 60, 750, ((1, 0, 0), (1, 0.5, 0)))
+        page.drawString(72, 700, "Of Boreal")
+        page.restoreState()
+
+    page = pdfium.PdfDocument(_drawn(tmp_path, draw))[0].render(scale=1).to_pil().convert("RGB")
+    assert page.getpixel((400, 400)) == (255, 255, 255) and page.getpixel((100, 600)) != (255, 255, 255)
 
 
 def test_spaced_letters_keep_their_words(tmp_path):

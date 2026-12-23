@@ -257,8 +257,8 @@ def _steps(chars: list) -> list[tuple[int, float, int]]:
     return steps
 
 
-def _rows(read: PageRead, labels: dict[Place, str]) -> list[_Row]:
-    """The lines of a page, cut between two columns."""
+def _rows(read: PageRead, labels: dict[Place, str], columns: bool = True) -> list[_Row]:
+    """The lines of a page, cut between two columns. Without columns they are only cut where the space is very wide."""
     lines = [(matrix, sorted(chars, key=lambda c: c.x0)) for matrix, chars in _baselines(read)]
     starts = _Starts()
     measured = []
@@ -282,10 +282,45 @@ def _rows(read: PageRead, labels: dict[Place, str]) -> list[_Row]:
             if off <= WIDE + 2 * row.tracking or (same_name and off <= 3):
                 continue
             alone = len(wide) < 2 and char.place[0] != before.place[0]  # one instruction seldom writes two columns
-            if off > 3 or off > 1.6 * usual or alone or spaces > 2 or (row.has_spaces and not spaces) or starts.shared(row.matrix, char.x0):
+            if off > 3 or not columns:
+                cut = off > 3
+            else:
+                cut = off > 1.6 * usual or alone or spaces > 2 or (row.has_spaces and not spaces) or starts.shared(row.matrix, char.x0)
+            if cut:
                 cuts.append(at)
         out += [replace(row, chars=row.chars[a:b]) for a, b in zip(cuts, [*cuts[1:], None])]
     return out
+
+
+def lines_in_pairs(read: PageRead) -> Iterator[tuple[str, list]]:
+    """Each line with the one below it, and the letter behind each sign. Wide spaces can hide from pdfminer which words follow each other."""
+    for columns in (True, False):
+        yield from _in_pairs([(row, *_words(row)) for row in _rows(read, {}, columns)])
+
+
+def _in_pairs(rows: list[tuple[_Row, str, list]]) -> Iterator[tuple[str, list]]:
+    for number, (row, text, chars) in enumerate(rows):
+        base = row.chars[0].matrix[5]
+        for below, more, others in rows[number + 1 :]:
+            down = base - below.chars[0].matrix[5]
+            if below.matrix != row.matrix or down > 2.2 * row.em:
+                break
+            if down > 0.5 * row.em and below.start < row.end and row.start < below.end:
+                yield f"{text} {more}", [*chars, None, *others]
+                break
+
+
+def _words(row: _Row) -> tuple[str, list]:
+    text, chars, spaces = "", [], {at for at, off, written in _steps(row.chars) if row.is_space(off * row.em, written)}
+    for at, char in enumerate(row.chars):
+        if char.get_text().isspace():
+            continue
+        if at in spaces:
+            text += " "
+            chars.append(None)
+        text += char.get_text()
+        chars += [char] * len(char.get_text())
+    return text, chars
 
 
 def plan_gaps(read: PageRead, plan: PagePlan) -> None:
@@ -317,15 +352,22 @@ def _plan_shapes(read: PageRead, plan: PagePlan, row: _Row, edges: list[tuple[fl
     def about_name(x0: float, x1: float, more: float) -> bool:
         return row.start - more * em <= x0 and x1 <= row.end + more * em and any(a < x1 and x0 < b for a, b in gone)
 
+    def wider(x0: float, y0: float, x1: float, y1: float) -> tuple:
+        step = STEP * em
+        names = {plan.labels[c.place] for c in row.chars if c.place in plan.labels}
+        return floor(x0 / step) * step - step, y0, ceil(x1 / step + 1 + len(names)) * step, y1
+
     for key, shape in read.shapes.items():
         way = there(shape)
         new = list(plan.shapes.get(key) or shape.parts)
         changed = False
         for at, part in enumerate(shape.parts):
             x0, y0, x1, y1 = _across(part, way)
-            if shape.clip and y0 < (low + high) / 2 < y1 and about_name(x0, x1, 3):
-                plan.shapes[key] = []  # the line can be a little longer now
-                break
+            if shape.clip:
+                # The line can be a little longer now. A taller place holds more than this line, and tells nothing about the name.
+                if y0 < (low + high) / 2 < y1 and y1 - y0 < high - low + 1.5 * em and about_name(x0, x1, 3):
+                    new[at], changed = _across(wider(x0, y0, x1, y1), inverse(way)), True
+                continue
             if low - 0.5 * em <= y0 and y1 <= high + 0.5 * em:
                 (from_left, left), (from_right, right) = (min(edges, key=lambda e: abs(e[0] - x)) for x in (x0, x1))
                 hugs = abs(from_left - x0) < 0.3 * em and abs(from_right - x1) < 0.3 * em  # it marks other words, and those can move too
@@ -334,14 +376,12 @@ def _plan_shapes(read: PageRead, plan: PagePlan, row: _Row, edges: list[tuple[fl
                 new[at] = _across((left, y0, max(left, right), y1), inverse(way))
                 changed = True
         if changed:
-            plan.shapes[key] = new if shape.plain else []
+            plan.shapes[key] = new if shape.plain or shape.clip else []
     for path, shape in read.frames.items():
         way = there(shape)
         x0, y0, x1, y1 = _across(shape.parts[0], way)
         if y0 < high + 0.5 * em and low - 0.5 * em < y1 and about_name(x0, x1, 3):
-            step = STEP * em
-            more = step * (1 + len(gone))
-            plan.frames[path] = _across((floor(x0 / step) * step - step, y0, ceil((x1 + more) / step) * step, y1), inverse(way))
+            plan.frames[path] = _across(wider(x0, y0, x1, y1), inverse(way))
 
 
 # --- writing the page again ----------------------------------------------------------------------------
@@ -440,12 +480,13 @@ def rewrite(holder, shows: dict[int, ShowText], gone: dict[int, set[int]], shift
         if operator in PAINT:
             corners, painted = shapes.get(painted), painted + 1
             if corners is not None:
+                clips = False
                 while out and out[-1][1] in PATH:
-                    out.pop()
-                if operator == "n":
-                    continue  # it only cut out the place of the name
+                    clips |= out.pop()[1] in {"W", "W*"}
                 out += [([_short(v) for v in (x0, y0, x1 - x0, y1 - y0)], "re") for x0, y0, x1, y1 in corners]
                 operator = operator if corners else "n"
+                if clips and corners:
+                    out.append(([], "W"))
         elif operator == "BT":
             pen.begin()
         elif operator == "q":

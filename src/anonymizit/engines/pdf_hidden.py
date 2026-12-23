@@ -15,6 +15,7 @@ from ..finders import Finder
 from ..finders.patterns import contact_left
 from ..pipeline import stop_on_leaks
 from ..report import Report
+from ..spelling import in_words
 from .pdf_text import SHOW
 
 KEEP_ROOT = {"/Type", "/Pages", "/PageMode", "/PageLayout", "/Lang", "/Outlines", "/ViewerPreferences", "/OCProperties", "/Version"}
@@ -208,6 +209,14 @@ def clean_outline(pdf: pikepdf.Pdf, finder: Finder) -> None:
                 del item[key]
         if isinstance(item.get("/Dest"), (pikepdf.String, pikepdf.Name)):
             del item["/Dest"]  # a name for a place, and the list of those names is gone
+
+
+def clean_font_names(pdf: pikepdf.Pdf, finder: Finder) -> None:
+    """A company can have a font of its own, with its name in it. What is not in the file is shown in another font anyway."""
+    for thing in everything(pdf):
+        for key in ("/BaseFont", "/FontName") if isinstance(thing, pikepdf.Dictionary) else ():
+            if isinstance(thing.get(key), pikepdf.Name) and finder.leaks(in_words(str(thing[key])[1:])):
+                thing[key] = pikepdf.Name.Helvetica
 
 
 # --- text in places that the page only points to --------------------------------------------------------

@@ -188,10 +188,13 @@ class Finder:
             text = text[: span.start] + self.replacement(span) + text[span.end :]
         return text
 
+    def known(self, text: str) -> list[Span]:
+        """Where values stand that were listed or found before."""
+        return merge(self._known(text)) if len(text) > 2 else []
+
     def sweep(self, text: str) -> str:
         """Replace known names only. For names of styles, bookmarks and other places nobody reads."""
-        spans = [s for s in merge(self._known(text))] if len(text) > 2 else []
-        for span in reversed(spans):
+        for span in reversed(self.known(text)):
             text = text[: span.start] + self.replacement(span) + text[span.end :]
         return text
 

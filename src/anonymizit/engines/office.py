@@ -17,6 +17,7 @@ from ..pictures import ReviewSheet, picture_id
 from ..pipeline import stop_on_leaks
 from ..report import Report
 from ..settings import Settings
+from ..spelling import in_words
 from . import image as pictures
 from . import office_hidden as hidden
 from .ooxml import CX, RECIPES, XML_SPACE, A, C, Package, R, W, drop, is_picture, link_kind, local, open_clean
@@ -121,11 +122,6 @@ def _is_font(element, key: str) -> bool:
     """A company can have a font of its own, with its name in it."""
     short = key.rsplit("}", 1)[-1]
     return short in {"typeface", "ascii", "hAnsi", "cs", "eastAsia"} or (local(element) == "font" and short == "name")
-
-
-def _in_words(value: str) -> str:
-    """BorealSans-Bold is "Boreal Sans-Bold"."""
-    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", value)
 
 
 def _holds_words(element, key: str, value: str) -> bool:
@@ -315,7 +311,7 @@ def _sweep_codes(package: Package, finder: Finder) -> None:
                 element.text = finder.sweep(element.text)
             for key, value in element.attrib.items():
                 if _is_font(element, key):
-                    if finder.leaks(_in_words(value)):
+                    if finder.leaks(in_words(value)):
                         element.set(key, "Arial")
                 elif not key.startswith(f"{{{R}}}") and any(c.isalpha() for c in value) and not is_code(element, value):
                     swept = finder.sweep(value)
@@ -450,7 +446,7 @@ def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
         for element in root.iter():
             texts += [t for t in (element.text, element.tail) if t and t.strip()]
             if isinstance(element.tag, str):
-                texts += [_in_words(v) if _is_font(element, key) else v for key, v in element.attrib.items() if key in _WORDS or _is_font(element, key) or not is_code(element, v)]
+                texts += [in_words(v) if _is_font(element, key) else v for key, v in element.attrib.items() if key in _WORDS or _is_font(element, key) or not is_code(element, v)]
         # The sign keeps two texts apart. The words of two cells beside each other are no name.
         yield name, "\n\ufffc\n".join(texts)
 

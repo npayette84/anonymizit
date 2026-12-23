@@ -28,9 +28,9 @@ from ..report import Report
 from ..settings import Settings
 from . import image as pictures
 from . import pdf_fonts
-from .pdf_hidden import check, clean_outline, leaking_pages, open_pdf, outline_titles, strip_hidden, text_in_patterns
+from .pdf_hidden import check, clean_font_names, clean_outline, leaking_pages, open_pdf, outline_titles, strip_hidden, text_in_patterns
 from .pdf_read import PageRead, read_pages
-from .pdf_text import Box, PagePlan, forms_of, inverse, plan_gaps, same_except, share_forms, used_letters, write_pages
+from .pdf_text import Box, PagePlan, forms_of, inverse, lines_in_pairs, plan_gaps, same_except, share_forms, used_letters, write_pages
 
 MARGIN = 0.15
 TILE = 8  # about one letter, where two pages are compared
@@ -298,6 +298,12 @@ class _Paper:
             maybe[number] += len(self.finder.maybe_names(block.text, block.context))
             if self.settings.hide_details:
                 left[number] += self.finder.numbers_left(block.text, block.context)
+        for text, chars in lines_in_pairs(self.reads[number]):
+            for span in self.finder.known(text):
+                left_over = [char for char in chars[span.start : span.end] if char is not None and char.place not in plan.labels]
+                report.replaced[span.kind] += bool(left_over)
+                for char in left_over:
+                    plan.labels[char.place] = self.finder.replacement(span) if self.settings.text == "label" else ""
         return plan
 
     def _fonts_at_risk(self, plans: dict[int, PagePlan]) -> set[int]:
@@ -369,6 +375,7 @@ class _Paper:
         for number in self.scans:
             left[number] += self._burn(pdf, number, report)
         clean_outline(pdf, self.finder)
+        clean_font_names(pdf, self.finder)
         pdf.remove_unreferenced_resources()
         out = io.BytesIO()
         pdf.save(out, object_stream_mode=pikepdf.ObjectStreamMode.generate, compress_streams=True, deterministic_id=True)
