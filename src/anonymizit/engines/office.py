@@ -116,10 +116,9 @@ _CODE_ELEMENTS = {"attrName", "posOffset", "align", "instrText", "formatCode", "
 
 def is_code(element, key: str, value: str) -> bool:
     """A word of the file format, like wrap="square" or a table style that comes with Word. It is no name, also when a name reads the same."""
-    short = key.rsplit("}", 1)[-1]
-    if re.fullmatch(r"[a-z][A-Za-z0-9]*|[a-z]+:[a-z]+", value) and local(element) not in _CHOSEN and short != "styleId":
-        return all(piece.lower() in FORMAT_WORDS for piece in re.findall(r"[A-Z]?[a-z]+|[A-Z]+", value))
     if value.startswith(("http://schemas.", "http://www.w3.org/", "urn:schemas", "{")):
+        return True
+    if value in FORMAT_WORDS and local(element) not in _CHOSEN and key.rsplit("}", 1)[-1] != "styleId":
         return True
     return local(element) in {"name", "lsdException"} and bool(hidden.BUILT_IN_STYLE.fullmatch(value))
 

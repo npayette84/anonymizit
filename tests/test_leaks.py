@@ -232,6 +232,7 @@ def test_names_in_settings_and_styles(tmp_path, part, end, inside):
 
 @pytest.mark.parametrize("inside", [
     '<w:pPr><w:pStyle w:val="dupuis"/></w:pPr>',
+    '<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" v:owner="dupuis"/></w:pict></w:r>',
     '<w:pPr><w:framePr w:wrap="around"/></w:pPr><w:r><w:rPr><w:rStyle w:val="dupuis"/></w:rPr><w:t>Hello</w:t></w:r>',
     '<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="dupuis" v:owner="dupuis" style="dupuis" stroked="f"/></w:pict></w:r>',
 ])
@@ -259,6 +260,13 @@ def test_the_kind_of_a_font_stays(tmp_path):
     font = b'<w:font w:name="Arial"><w:family w:val="swiss"/><w:altName w:val="Swiss Sans"/></w:font></w:fonts>'
     source = rebuilt(word(tmp_path, run("Hello")), lambda held: held.update({"word/fontTable.xml": held["word/fontTable.xml"].replace(b"</w:fonts>", font)}))
     assert survivors(source, ['"swiss"', "Swiss Sans"], known_names=["Swiss Life | Swiss"]) == ['"swiss"']
+
+
+def test_words_that_the_schemas_do_not_list_stay(slide, tmp_path):
+    timing = b'<p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:strVal val="visible"/><p:animEffect filter="dissolve"/></p:timing></p:sld>'
+    source = rebuilt(slide(), lambda held: held.update({"ppt/slides/slide1.xml": held["ppt/slides/slide1.xml"].replace(b"</p:sld>", timing)}))
+    assert survivors(source, ['"visible"', '"dissolve"'], known_names=["Visible", "Dissolve"]) == ['"visible"', '"dissolve"']
+    assert survivors(word(tmp_path, run("Hello")), ['"header"'], known_names=["Header"]) == ['"header"']
 
 
 def test_a_marker_in_a_chart_stays(slide):
