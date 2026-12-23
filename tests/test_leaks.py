@@ -399,6 +399,13 @@ def test_a_font_with_the_name_of_the_company(tmp_path):
     assert survivors(source, ["BorealSans", "boreal", "Borealsans", "BOREAL"], known_names=["Boreal"]) == []
 
 
+@pytest.mark.parametrize("font", ["Dupuis+Fils", "DupuisSans+Bold", "DUPUIS+Arial", "+33 6 12 34 56 78"])
+def test_a_font_name_with_a_plus_sign(tmp_path, font):
+    source = word(tmp_path, run("Call +33 6 12 34 56 78."), f'<w:r><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="+mn-lt"/></w:rPr><w:t>Hello</w:t></w:r>')
+    known = ["person: Jean Dupuis | Dupuis", "Dupuis+Fils"]
+    assert survivors(source, [font, "+mn-lt"], known_names=known) == ["+mn-lt"]
+
+
 def test_words_in_neighbouring_cells_are_no_name(tmp_path):
     """Each cell is harmless, and the file was refused because the two together read like a name."""
     d = docx.Document()

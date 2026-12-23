@@ -157,8 +157,10 @@ def _is_font(element, key: str) -> bool:
 
 
 def _font_words(name: str) -> str:
-    """In front of a plus sign stands no code in these files, as it does in a PDF."""
-    return " \ufffc ".join(in_words(piece) or piece * ("+" in name) for piece in name.split("+"))
+    """In front of a plus sign stands no code in these files, as it does in a PDF. So the name counts as a whole, and each piece of it too."""
+    if "+" not in name:
+        return in_words(name)
+    return " \ufffc ".join([name, *(in_words(piece) or piece for piece in name.split("+"))])
 
 
 def _holds_words(element, key: str, value: str) -> bool:
