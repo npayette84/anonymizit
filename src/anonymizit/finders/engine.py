@@ -9,7 +9,7 @@ from ..errors import AnonymizitError
 from ..labels import DETAIL_KINDS, NAME_KINDS, Known, Labels, company_core, plain
 from ..settings import Settings
 from ..spelling import Search, squashed, tidied
-from . import names, patterns, titles
+from . import cells, names, patterns, titles
 from .base import Block, Span, merge
 
 # (the "Client") names a role, ("BFI") names a company.
@@ -30,7 +30,7 @@ _PERIOD = re.compile(
 
 
 def all_ordinary(value: str) -> bool:
-    return all(names.ordinary(word) for word in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", value))
+    return all(word.casefold() in cells.ORDINARY or names.ordinary(word) for word in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", value))
 
 
 class Finder:
@@ -108,6 +108,8 @@ class Finder:
         if self.settings.hide_details:
             spans += patterns.details(text, block.context)
             spans += titles.titles(text)
+        if block.cell:
+            spans += cells.named(text)
         if self.uses_models:
             found = names.names(text, lang, self._everyday) + names.unknown(text, self._everyday)
             spans += [s for s in found if not (block.cell and all_ordinary(s.value))]

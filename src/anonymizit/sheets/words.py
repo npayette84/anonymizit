@@ -23,8 +23,8 @@ RESULT = _words(
     r"benefices?|marges?|resultats?|encaisse|tresorerie|cloture|excedent|pertes?|baiia|baii|valeur comptable|brute?|liquidites?|sous total",
 )
 QUANTITY = _words(
-    r"qty|quantit\w+|units?|hours?|hrs?|days|weeks|months|years|headcount|employees?|staff|fte|people|count|volume|weight|kg|km|miles|pieces|items|sq ft|sqft|sf|square feet|area|shares|seats|beds|nights|tonnes?|tons|litres?|gallons|lbs|life|term|nb|number of \w+|nbr",
-    r"qte|unites?|heures?|jours|semaines|nombre de mois|annees|ans|effectifs?|employes?|etp|personnes|nombre|poids|articles|pi2|superficie|actions|places|lits|nuits|duree|vie utile",
+    r"qty|quantit\w+|units?|hours?|hrs?|days|weeks|months|years|headcount|employees?|staff|fte|people|count|volume|weight|kg|km|miles|pieces|items|sq ft|sqft|sf|square feet|area|seats|beds|nights|tonnes?|tons|litres?|gallons|lbs|life|term|nb|number of \w+|nbr",
+    r"qte|unites?|heures?|jours|semaines|nombre de mois|annees|ans|effectifs?|employes?|etp|personnes|nombre|poids|articles|pi2|superficie|places|lits|nuits|duree|vie utile",
 )
 MONEY = _words(
     r"price|cost|costs|rate|amounts?|fees?|salar\w+|wages?|pay|revenues?|sales|budget|actual|forecast|spend|spent|expenses?|cad|usd|eur|dollars?|invoiced|paid|total|values?|balance|rent|due|costs?|budgeted|owing|bonus|commissions?",
@@ -49,18 +49,18 @@ NAME_HEADS = (
     ("PERSON", r"(?:full |first |last |family |sur)?name|(?:employee|staff|contact|(?:project |account |sales |site |office |general |product )?manager|owner|approver|preparer|consultant|associate|supervisor|rep|sales rep|driver|patient|tenant|resource|assignee|requester|buyer)(?: names?)?"
                r"|(?:approved|prepared|reviewed|requested|submitted|assigned|created|updated|entered) (?:by|to)|nom|prenom|nom complet|nom de famille|(?:employe|responsable|representant|(?:charge|chef|responsable|gestionnaire) de (?:projet|compte|produit)|gestionnaire|directeur|consultant|contact|titulaire|chauffeur|acheteur|demandeur)(?:e)?s?"
                r"|(?:approuve|prepare|revise|demande|soumis|assigne|cree) (?:par|a)|nom de l employee?"),
-    ("COMPANY", r"(?:client|customer|vendor|supplier|company|payee|payer|partner|subcontractor|contractor|manufacturer|carrier|counterparty|lender|landlord|insurer|competitor|bank|organi[sz]ation|firm|merchant|distributor)s?(?: names?)?"
-                r"|(?:client|fournisseur|entreprise|compagnie|societe|beneficiaire|partenaire|sous traitant|fabricant|transporteur|preteur|locateur|assureur|concurrent|banque|organisation|distributeur|marchand)s?|nom du (?:client|fournisseur)|legal entity|entity|entite|subsidiary|filiale"),
+    ("COMPANY", r"(?:client|customer|vendor|supplier|company|payee|payer|partner|subcontractor|contractor|manufacturer|carrier|counterparty|lender|borrower|funder|grantor|grantee|recipient|sponsor|donor|landlord|insurer|competitor|bank|organi[sz]ation|firm|merchant|distributor)s?(?: names?)?"
+                r"|(?:client|fournisseur|entreprise|compagnie|societe|beneficiaire|bailleur de fonds|subventionnaire|commanditaire|donateur|emprunteur|partenaire|sous traitant|fabricant|transporteur|preteur|locateur|assureur|concurrent|banque|organisation|distributeur|marchand)s?|nom du (?:client|fournisseur)|legal entity|entity|entite|subsidiary|filiale"),
     ("PRODUCT", r"(?:product|brand|product line|trade ?name)s?(?: names?)?|(?:produit|marque|gamme)s?|nom du produit"),
     ("PLACE", r"(?:site|territory|region|location|city|town|plant|branch|store|office|warehouse|facility|building|property|destination|origin)s?(?: names?)?|(?:ville|territoire|region|usine|succursale|magasin|bureau|entrepot|immeuble|emplacement|etablissement)s?"),
-    ("NAME", r"(?:project|program|initiative|campaign|deal|engagement|portfolio)s?(?: names?)?|(?:projet|programme|campagne|mandat|initiative)s?|nom du projet"),
+    ("NAME", r"(?:project|program|initiative|campaign|deal|engagement|mandate|matter|job|contract|portfolio)s?(?: names?)?|(?:projet|programme|campagne|mandat|initiative)s?|nom du projet"),
     ("ADDRESS", r"(?:street |mailing |billing |shipping )?address(?:es)?|adresses?"),
     ("JOB_TITLE", r"job titles?|titles?|positions?|roles?|job|occupation|poste (?:occupe|actuel)|titre(?: du poste| d emploi)?|fonctions?"),
 )
 _NAME_HEADS = [(kind, re.compile(shape)) for kind, shape in NAME_HEADS]
 # In such a column, these are no names.
 NO_NAME = re.compile(
-    r"(?:sub ?|grand )?totals?|sous total|total general|n a|na|none|other|others|various|misc(?:ellaneous)?|unknown|tbd|tbc|pending|vacant|all|average|new|yes|no|open|closed|aucune?|autres?|divers|inconnue?|vide|tous|toutes|moyenne|oui|non|a determiner|a combler|nouveau"
+    r"(?:allowance|provision|reserve|balance|discount|adjustment|rate|taux|percent|gap|variance|ecart|difference|credit|avoir|solde|rabais|check|controle|calculated|calcule|overall|autre)(?: .*)?|.* (?:rate|total)|(?:sub ?|grand )?totals?|sous total|total general|n a|na|none|other|others|various|misc(?:ellaneous)?|unknown|tbd|tbc|pending|vacant|all|average|new|yes|no|open|closed|aucune?|autres?|divers|inconnue?|vide|tous|toutes|moyenne|oui|non|a determiner|a combler|nouveau"
 )
 
 

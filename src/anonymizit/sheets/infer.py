@@ -7,6 +7,7 @@ parts and find out by how much they moved. So such a number is treated like the 
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from itertools import permutations
@@ -16,6 +17,7 @@ from .book import Book, Cell, Values
 from .formula import address
 
 _REACH = 14  # how far back a line looks for its parts
+_WORKED_OUT = re.compile(r"\b(?:totals?|subtotal|sum|net|profits?|sous total|benefices?|somme)\b")
 _TYPED_PLACES = 8  # somebody types 0.077, and only a program writes 0.0771457776
 _PAIRS = 6  # of these, two at a time
 _MOST_CELLS = 20_000
@@ -45,13 +47,13 @@ def _rounded(text: str, places: int) -> str:
 class Inferred:
     """formulas holds, for each typed number that follows from others, the formula it could have had."""
 
-    def __init__(self, book: Book, values: Values, typed: Iterable[Cell], ratios: Iterable[Cell], labels: words.Labels) -> None:
+    def __init__(self, book: Book, values: Values, typed: Iterable[Cell], ratios: Iterable[Cell], labels: words.Labels, fixed: set[Cell]) -> None:
         self._labels = labels
         self._numbers: dict[Cell, float] = {}
         for i, sheet in enumerate(book.sheets):
             for place in [*sheet.values, *sheet.formulas]:
                 known, value = values.known((i, *place))
-                if known and _is_number(value):
+                if known and _is_number(value) and (i, *place) not in fixed:
                     self._numbers[(i, *place)] = float(value)
         self.formulas: dict[Cell, str] = {}
         typed, ratios = sorted(typed)[:_MOST_CELLS], sorted(ratios)[:_MOST_CELLS]
@@ -82,7 +84,7 @@ class Inferred:
 
     def _is_named(self, cell: Cell, rule: str) -> bool:
         texts = self._labels.above(cell), self._labels.left(cell)
-        return any(words.says(words.GAP, text) or words.says(words.RESULT, text) or rule in {"ratio", "change"} and "%" in text for text in texts)
+        return any(words.says(words.GAP, text) or words.says(_WORKED_OUT, text) and rule != "times" or rule in {"ratio", "change"} and "%" in text for text in texts)
 
     def _amounts(self, cell: Cell, near: list) -> Iterator[tuple[tuple, str]]:
         value = self._numbers[cell]

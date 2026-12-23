@@ -11,6 +11,7 @@ from decimal import Decimal
 from lxml import etree
 
 from ..finders import Block, Finder, Span
+from ..finders.base import merge
 from ..finders.engine import all_ordinary
 from ..labels import NAME_KINDS, plain
 from ..report import Report
@@ -32,6 +33,8 @@ _SIGN = re.compile(r"<=|>=|<>|[=<>]")
 _NUMBER = re.compile(r"[\s\d.,-]*")
 _AMOUNT_AS_TEXT = re.compile(r"(?P<a>\s*[$€£]?\s?-?)(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?|\d+\.\d+)(?P<z>\s*[$€£]?\s*)", re.ASCII)
 _LONGEST_NAME = 80
+_DAYS_LATE = re.compile(r"(?:0|1|31|61|91|121|181) ?(?:-|–|to|à) ?\d{2,3}(?: (?:days|jours|d|j))?|(?:over|plus de|>) ?\d{1,3}(?: (?:days|jours))?|\d{1,3} ?\+(?: (?:days|jours))?", re.I)
+_LABELLED = re.compile(r"(?P<head>[^:\n]{2,40}?)\s?:\s+(?P<v>[^\n]{2,80})")
 # What Excel itself calls things.
 _DEFAULT = re.compile(r"(?:sheet|feuil|feuille|table|tableau|chart|graph(?:ique)?|column|colonne|name|print[ _]area|zone[ _]d[ _]impression|print[ _]titles)[ _]?\d{0,4}", re.I)
 
@@ -41,8 +44,8 @@ def looks_like_format(text: str) -> bool:
 
 
 def says_nothing(text: str) -> bool:
-    """"Client" and "Project manager" above a column, or "Sheet1"."""
-    return bool(name_head(text) or _DEFAULT.fullmatch(text.strip()))
+    """"Client" and "Project manager" above a column, "31-60" above what is that many days late, or "Sheet1"."""
+    return bool(name_head(text) or _DAYS_LATE.fullmatch(text.strip()) or _DEFAULT.fullmatch(text.strip()))
 
 
 def _is_a_title(value: str) -> bool:
@@ -68,11 +71,15 @@ class Names:
                     current = {}  # an empty row ends a list
                 last = row
                 kind = name_head(value)
-                if kind and by_row[row] >= 2:
+                if kind and by_row[row] >= 2 and not value.rstrip().endswith(":"):
                     current[column] = row, kind
                     continue
                 if column in current and current[column][0] < row:
                     self._note(value, current[column][1])
+                    continue
+                both = _LABELLED.fullmatch(value.strip())  # "Engagement: Harbour Gate Tower" in one cell
+                if both and name_head(both["head"]):
+                    self._note(both["v"], name_head(both["head"]))
                     continue
                 before = texts.get((row, column - 1), "")
                 if before.rstrip().endswith(":") or (filled[row] == 2 and before and not all_ordinary(value)):
@@ -98,7 +105,8 @@ class Texts:
             for (row, column), value in sheet.values.items():
                 if isinstance(value, str) and value.strip():
                     self._contexts[value].add(self._context(i, row, column))
-        for value in workbook.saved.values():
+        self._typed = list(self._contexts)
+        for value in workbook.saved.values():  # what formulas showed. It is worked out again, so nothing in it needs a label
             if isinstance(value, str) and value.strip():
                 self._contexts[value].add("")
         self._moved: set[str] = set()
@@ -155,6 +163,31 @@ class Texts:
                     found = [Span(start, end, kind, 95, text.strip(), label)]
             self._known[text] = found
         return self._known[text]
+
+    def settle(self, shown: list[str]) -> None:
+        """Half of a name can be learned from another cell, after this one was read. So every text is read once more, when all names are known."""
+        for text in self._typed:
+            self.spans(text)
+        for text in [*(part.name for part in self.workbook.parts), *(text for _, text in self._loose()), *shown]:
+            if not says_nothing(text):
+                self.finder.spans(text)
+        self._known.clear()
+        self._same = {key: text for key, text in self._same.items() if key in {moved.casefold() for moved in self._moved}}
+        for text in self._typed:
+            left = self._replaced(text, self.spans(text))
+            if self.finder.leaks(left):
+                self._known[text] = [*merge([*self.spans(text), *self.finder.known(text), *self._rest(text)])]
+
+    def _rest(self, text: str) -> list[Span]:
+        """Everything between the first and the last capital word that is still there: "Meubles NAME_1"."""
+        spans = self.spans(text)
+        words = [m for m in re.finditer(r"[^\W\d_][\w'’.-]*", text) if m[0][:1].isupper() and self.finder.leaks(m[0])]
+        if not words:
+            return []
+        near = [s for s in spans if s.start <= words[-1].end() + 1 and s.end >= words[0].start() - 1]
+        start, end = min([words[0].start(), *(s.start for s in near)]), max([words[-1].end(), *(s.end for s in near)])
+        value = text[start:end]
+        return [Span(start, end, "NAME", 99, value, self.finder.labels.label("NAME", value))]
 
     def clean(self, text: str) -> str:
         if not text.strip():

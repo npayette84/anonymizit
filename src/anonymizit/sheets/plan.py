@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import random
 import statistics
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -18,7 +18,7 @@ from fractions import Fraction
 from . import words
 from .book import Book, Cell, Formula, Problem, Sheet, Unknown, Values, number
 from .book import At as Position
-from .follow import STEADY, Follow, NotSteady
+from .follow import STEADY, STILL, Follow, NotSteady
 from .formula import Call, Node, NotReadable, Place, Several, Sign, Sum, Value, read
 from .functions import FUNCTIONS, branch, one
 from .infer import Inferred
@@ -71,6 +71,7 @@ class Plan:
     gaps: list[Gap] = field(default_factory=list)
     kept_real: list[Cell] = field(default_factory=list)  # a gap leaves them no room
     beside_zero: list[Cell] = field(default_factory=list)  # and here the gap to an empty or 0 cell is the number
+    same_results: list[Cell] = field(default_factory=list)  # results that could not move, whatever the numbers do
     left_alone: dict[str, list[Cell]] = field(default_factory=lambda: defaultdict(list))
     before: Values | None = None
     after: Values | None = None
@@ -178,7 +179,8 @@ class Planner:
         """Totals and differences that are typed get the formula they follow from, for the planning only."""
         self.before = Values(book, FUNCTIONS)
         self.before.run()
-        formulas = Inferred(book, self.before, self.typed, ratios, self.labels).formulas
+        fixed = {cell for why, cells in self.plan.left_alone.items() if why != "percentages and rates" for cell in cells}
+        formulas = Inferred(book, self.before, self.typed, ratios, self.labels, fixed).formulas
         for _ in range(3):
             if not formulas:
                 return book
@@ -241,6 +243,7 @@ class Planner:
             self._repair(shifts)
         if move:
             plan.beside_zero = self._beside_zero()
+            plan.same_results = self._same_results()
         for cell in self.inferred if move else ():
             known, value = plan.after.known(cell)
             if known and is_number(value) and not _close(value, self.before.cell(cell)):
@@ -252,6 +255,14 @@ class Planner:
     def _without_factors(self) -> Follow:
         """Where two typed numbers are multiplied, only one of them may move. Otherwise no gap could stay."""
         follow = Follow(self.before, self.typed)
+        self._products: Counter = Counter()
+        for node, at in self.trees.values():
+            for part in tree_nodes(node):
+                if isinstance(part, Sum) and part.sign == "*":
+                    for side in (part.left, part.right):
+                        cells = self._sources(side, at, follow) or set()
+                        if len(cells) == 1:
+                            self._products[next(iter(cells))] += 1
         for _ in range(4):
             factors: set[Cell] = set()
             for node, at in self.trees.values():
@@ -327,6 +338,10 @@ class Planner:
         if len(clear) < len(found):
             return set().union(*(cells for cells in clear if self._is_quantity(cells)))
         moving = max(clear, key=self._moneylike)
+        # One price for twelve months: when the price stays, gaps between the months can stay too.
+        used = [max(self._products[cell] for cell in cells) if len(cells) == 1 else 0 for cells in clear]
+        if len(clear) == 2 and len(clear[0]) == len(clear[1]) == 1 and max(used) > 1 and min(used) < max(used):
+            moving = clear[used.index(min(used))]
         return set().union(*(cells for cells in clear if cells is not moving)) - moving
 
     def _sources(self, node: Node | None, at: Position, follow: Follow) -> set[Cell] | None:
@@ -383,14 +398,18 @@ class Planner:
     def _gaps(self, cell: Cell) -> Iterator[Gap]:
         node, at = self.trees[cell]
         inside: set[int] = set()  # parts of a longer chain, like B2-C2 in B2-C2-D2
+        within: set[int] = set()  # parts of a product: the cost less the rest value, in (D5-E5)/F5
         for part in self._live(node, at):
+            if isinstance(part, Sum) and part.sign in "*/^":
+                within |= {id(inner) for inner in tree_nodes(part)}
             if isinstance(part, Sum) and part.sign in _COMPARE:
                 yield Gap(cell, at, (part.left,), (part.right,), LIKELY, rule=True)
             elif id(part) not in inside and (isinstance(part, Sum) and part.sign in "+-" or isinstance(part, Call) and part.name == "SUM"):
                 plus, minus, chain = _signed(part)
                 inside |= set(map(id, chain))
                 if plus and minus:
-                    yield Gap(cell, at, tuple(plus), tuple(minus), self._kind(cell, at, plus, minus))
+                    kind = self._kind(cell, at, plus, minus)
+                    yield Gap(cell, at, tuple(plus), tuple(minus), RESULT if kind == LIKELY and id(part) in within else kind)
 
     def _kind(self, cell: Cell, at: Position, plus: list[Node], minus: list[Node]) -> str:
         """Budget less actual is a gap. Sales less costs is a result: it says how much somebody earns."""
@@ -613,7 +632,7 @@ class Planner:
                     steps = {cell: self._draw(*self._scale(members[cell])) for cell in cells}
                 for cell, step in steps.items():
                     sizes = [abs(self.typed[other]) for other in members[cell]]
-                    if not all(sizes) or abs(step) > 1.5 * max(sizes):
+                    if not all(sizes) or abs(step) > 1.5 * statistics.median(sizes):
                         # What was 0 now shows the shift itself, so that shift counts for nothing else.
                         # And 3 trucks do not become 60,000 because they stand below the price of the trucks.
                         step = self._draw(*self._scale(members[cell]))
@@ -706,6 +725,17 @@ class Planner:
             was, now = gap.amount(self.plan.before), gap.amount(self.plan.after)
             if was and now is not None and _close(was, now) and any(Gap(gap.cell, gap.at, side, (), gap.kind).amount(self.plan.before) == 0 for side in (gap.left, gap.right)):
                 found.append(gap.cell)
+        return found
+
+    def _same_results(self) -> list[Cell]:
+        shown = {gap.cell for gap in self.plan.gaps if gap.kind != RESULT and not gap.rule}
+        found = []
+        for cell in self.trees:
+            if cell in shown or self.follow.state.get(cell, STILL) == STILL or self.shapes.get(cell) in {"percent", "date"}:
+                continue
+            (known, was), (still, now) = self.plan.before.known(cell), self.plan.after.known(cell)
+            if known and still and was and _close(was, now) and abs(was) >= 1:
+                found.append(cell)
         return found
 
     def _repair(self, shifts: Shifts) -> None:

@@ -228,6 +228,8 @@ def _report_left(workbook: Workbook, plan: Plan, places: _Places, report: Report
         cells = [cell for cell in cells if cell not in plan.new]
         if cells:
             report.add(report.to_review, f"Left as they were, {what}: {len(cells)}, in {places(cells)}.")
+    if plan.same_results:
+        report.add(report.to_review, f"Results that are still the real ones, because the differences around them are exact: {places(plan.same_results)}.")
     if plan.beside_zero:
         report.add(report.to_review, f"Real numbers that can still be read, because the other side of a difference is 0 or empty: {places(plan.beside_zero)}.")
     if plan.kept_real:
@@ -373,6 +375,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     shown = office.Texts(package, _is_sheet(package))
     texts.learn_names()
     finder.learn([*texts.blocks(), *shown.blocks()])
+    texts.settle([block.text for block in shown.blocks()])
     texts.rename()
 
     planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", hashlib.sha256(source.read_bytes()).digest())
