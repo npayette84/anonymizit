@@ -60,11 +60,12 @@ Names get labels, and each typed amount gets another amount in its place. The fo
 
 - **What stays exact:** gaps that the workbook works out, like budget less actual, this year less last year, or what remains of a budget. Rules like `=IF(D5>5000,"Over","OK")` decide the same way wherever that is possible.
 - **What moves:** every other amount, and with it the totals, profits, balances and percentages.
-- **What stays real:** dates, years, percentages and rates that somebody typed, and quantities or prices that amounts are multiplied by. The report lists each place.
+- **What stays real:** dates, years, percentages and rates that somebody typed, and quantities or prices that amounts are multiplied by. The report lists each place. Days of birth move.
+- **Totals, differences and shares that somebody typed** without a formula are recognized and worked out anew, so they fit the new amounts and do not give the real ones away.
 
 `--gaps all` also keeps the profits and balances. Then the real ones are in the file, and the report says so.
 
-A gap is a real number. Somebody who knows one real amount in a table can add the gaps to it and work out the others.
+A gap is a real number. Somebody who knows one real amount in a table can add the gaps to it and work out the others. And when a gap is the same share of every amount, like a raise of 3% for everybody, the gap alone gives the amounts away. The report warns about that.
 
 ### Videos
 
@@ -176,6 +177,7 @@ No tool finds everything. A person has to look at each result before it is share
 - **Refused with a message:** `.xls`, `.xlsm`, `.xlsb`, OpenDocument and Numbers files, and workbooks with macros. Save them as `.xlsx` without macros first.
 - **Amounts inside formulas,** like `=B2+5000` or `=IF(C2>100000,...)`, stay, because formulas are not changed. So do amounts in rules for colours and in lists to choose from. The report says where.
 - **A price that a gap hangs on:** twelve counted at one price, less ten in the books at the same price, only stays exact when the price stays real. Then the quantities move instead, and the report lists the price.
+- **Lists to choose from** that get longer than Excel allows (255 characters) with their labels are taken out.
 - **Results that cannot move:** when all the gaps around a result are exact, the result is the real one. The report lists these.
 - **Round numbers:** amounts in round thousands move by round thousands, so fewer shifts are possible. Do not share many cleaned versions of one workbook: together they say more than one.
 - **Labels in a sheet with one name to a cell** are found by the head of the column, like "Client" or "Fournisseur". Under a head nobody expects, a name of ordinary words can stay.
