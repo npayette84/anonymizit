@@ -293,6 +293,7 @@ HIDING_PLACES = """
 <x:a xmlns:x="urn:x"><?a dupuis?></x:a>
 <x:a xmlns:x="urn:x"><![CDATA[dupuis]]></x:a>
 <w:p><w:r><w:rPr><w:rFonts w:ascii="DUPUIS+Arial"/></w:rPr></w:r></w:p>
+<w:p><w:r><w:rPr><w:rFonts w:ascii="DupuisSans+Bold"/></w:rPr></w:r></w:p>
 """
 
 
@@ -308,6 +309,20 @@ def test_no_place_in_the_file_hides_a_name(tmp_path, part, inside):
 
     source = rebuilt(word(tmp_path, run("Hello")), change)
     assert survivors(source, ["dupuis", "Dupuis", "DUPUIS"], refusal_is_fine=True, known_names=["person: Jean Dupuis | Dupuis"]) == []
+
+
+@pytest.mark.parametrize("address, stays", [
+    ("http://www.w3.org/media", False),
+    ("http://purl.org/dc/media", False),
+    ("http://schemas.openxmlformats.org/media", False),
+    ("urn:schemas-microsoft-com:media", False),
+    ("http://www.w3.org/514-555-0134", False),
+    ("http://schemas.microsoft.com/2014/514-555-0134", False),
+    ("http://schemas.microsoft.com/office/2007/relationships/media", True),
+])
+def test_only_real_addresses_of_the_format_stay(tmp_path, address, stays):
+    source = word(tmp_path, run("Call 514-555-0134."), f'<w:r xmlns:x="urn:x" x:schema="{address}"><w:t>Hello</w:t></w:r>')
+    assert bool(survivors(source, [address], refusal_is_fine=True, known_names=["Media Ltd | Media"])) == stays
 
 
 @pytest.mark.parametrize("name", ["HTML Dupuis", "Medium List Dupuis"])

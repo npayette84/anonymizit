@@ -110,11 +110,16 @@ _CODES = {
     "hAnsi", "cs", "eastAsia", "Ignorable", "Requires", "ProcessContent", "sig", "panose", "panose1", "spans", "pts", "rAng", "filter", "action", "prst", "uri",
 }
 # These hold short names of namespaces, like Requires="wps".
-# Addresses that the format itself uses, and its long random ids. The part behind the host may only hold words that Office uses there.
-_FORMAT_ADDRESS = re.compile(
-    r"(?:http://schemas\.(?:openxmlformats\.org|microsoft\.com|libreoffice\.org)/|http://www\.w3\.org/|http://purl\.org/dc/|http://customooxmlschemas\.google\.com/|http://www\.wps\.cn/|urn:schemas-microsoft-com:)"
-    r"([\w./:#-]*)|\{[0-9A-Fa-f-]{36}\}"
-)
+# Addresses that the format itself uses, and its long random ids. Those of Office are built of its own words and a year, all others are written out here.
+_FORMAT_ADDRESSES = {
+    "http://schemas.microsoft.com/office/word", "http://www.w3.org/XML/1998/namespace", "http://www.w3.org/2001/XMLSchema", "http://www.w3.org/2001/XMLSchema-instance", "http://www.w3.org/1999/xlink", "http://www.w3.org/1999/xhtml",
+    "http://www.w3.org/1998/Math/MathML", "http://www.w3.org/2003/InkML", "http://www.w3.org/2000/svg", "http://www.w3.org/TR/REC-html40",
+    "http://purl.org/dc/elements/1.1/", "http://purl.org/dc/terms/", "http://purl.org/dc/dcmitype/",
+    "http://customooxmlschemas.google.com/", "http://www.wps.cn/officeDocument/2013/wpsCustomData", "urn:schemas-microsoft-com:vml", "urn:schemas-microsoft-com:mac:vml",
+    *(f"urn:schemas-microsoft-com:office:{program}" for program in ("office", "word", "excel", "powerpoint", "access", "activation", "smarttags")),
+}
+_OFFICE_ADDRESS = re.compile(r"http://schemas\.(?:openxmlformats\.org|microsoft\.com)/((?:[A-Za-z][A-Za-z-]*/)*(?:19|20)\d\d(?:/\d\d?){0,2}(?:/[A-Za-z][A-Za-z-]*)*)/?")
+_ID = re.compile(r"\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}")
 _OFFICE_NAMESPACES = ("http://schemas.openxmlformats.org/", "http://schemas.microsoft.com/", "urn:schemas-microsoft-com:")
 # Names from XML itself and from the properties of a file, like xml:space and dc:title. The same word in another namespace is somebody's own.
 _SHARED_NAMES = {
@@ -136,8 +141,10 @@ _CODE_ELEMENTS = {"attrName", "posOffset", "align", "instrText", "formatCode", "
 
 
 def _is_format_address(value: str) -> bool:
-    m = _FORMAT_ADDRESS.fullmatch(value)
-    return bool(m) and all(word.lower() in ADDRESS_WORDS for word in re.findall(r"[^\W\d_]+", m[1] or ""))
+    if value in _FORMAT_ADDRESSES or _ID.fullmatch(value):
+        return True
+    m = _OFFICE_ADDRESS.fullmatch(value)
+    return bool(m) and all(word.lower() in ADDRESS_WORDS for word in re.findall(r"[A-Za-z]+", m[1]))
 
 
 def _is_office_prefix(word: str) -> bool:
@@ -162,7 +169,7 @@ def _is_font(element, key: str) -> bool:
 
 def _font_words(name: str) -> str:
     """In front of a plus sign stands no code in these files, as it does in a PDF."""
-    return in_words(name) if "+" not in name else name.replace("+", " \ufffc ")
+    return " \ufffc ".join(in_words(piece) or piece * ("+" in name) for piece in name.split("+"))
 
 
 def _holds_words(element, key: str, value: str) -> bool:
