@@ -277,6 +277,15 @@ def test_a_name_in_the_markup_itself(tmp_path, inside):
     assert survivors(word(tmp_path, inside), ["dupuis"], refusal_is_fine=True, known_names=["person: Jean Dupuis | Dupuis"]) == []
 
 
+@pytest.mark.parametrize("name, inside", [("Lang", '<x:lang xmlns:x="urn:x"/>'), ("Title", '<w:r xmlns:x="urn:x" x:title="1"/>'), ("Space", '<space xmlns=""/>')])
+def test_a_name_that_is_also_a_word_of_xml(tmp_path, name, inside):
+    """xml:lang and dc:title are words of the format. The same words in a namespace of somebody's own are not."""
+    from anonymizit.errors import LeakFound
+
+    with pytest.raises(LeakFound):
+        survivors(word(tmp_path, inside), [], known_names=[f"person: {name}"])
+
+
 def test_the_kind_of_a_font_stays(tmp_path):
     """Word writes swiss for Arial and Calibri. With a customer called Swiss, the file would no longer open."""
     font = b'<w:font w:name="Arial"><w:family w:val="swiss"/><w:altName w:val="Swiss Sans"/></w:font></w:fonts>'

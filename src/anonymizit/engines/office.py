@@ -115,8 +115,17 @@ _FORMAT_ADDRESS = re.compile(
     r"|http://(?:customooxmlschemas\.google\.com|www\.wps\.cn/officeDocument)/[\w./#-]*|urn:schemas-microsoft-com(?::[a-z]+)*(?:#\w+)?|\{[0-9A-Fa-f-]{36}\}"
 )
 _OFFICE_NAMESPACES = ("http://schemas.openxmlformats.org/", "http://schemas.microsoft.com/", "urn:schemas-microsoft-com:")
-# Names from XML itself and from the properties of a file, like xml:space and dc:title.
-_SHARED_NAMES = {"space", "lang", "type", "schemaLocation", "title", "subject", "creator", "description", "identifier", "language", "created", "modified"}
+# Names from XML itself and from the properties of a file, like xml:space and dc:title. The same word in another namespace is somebody's own.
+_SHARED_NAMES = {
+    f"{{{space}}}{name}"
+    for space, names in {
+        "http://www.w3.org/XML/1998/namespace": "space lang id base",
+        "http://www.w3.org/2001/XMLSchema-instance": "type schemaLocation nil",
+        "http://purl.org/dc/elements/1.1/": "title subject creator description identifier language",
+        "http://purl.org/dc/terms/": "created modified",
+    }.items()
+    for name in names.split()
+}
 _PREFIX_LISTS = {"Requires", "Ignorable", "ProcessContent", "MustUnderstand"}
 # Always words of a person, whatever they look like.
 _WORDS = {"descr", "title", "alt", "string", "prompt"}
@@ -464,8 +473,8 @@ def drop_drawings(package: Package, report: Report) -> None:
 
 def _foreign_names(element) -> list[str]:
     """What the element and its attributes are called, if Office did not name them. Nothing here cleans such a name, so the last check has to see it."""
-    names = [etree.QName(tag) for tag in (element.tag, *(key for key in element.attrib if key[0] == "{"))]
-    return [n.localname for n in names if not (n.namespace or "").startswith(_OFFICE_NAMESPACES) and n.localname not in _SHARED_NAMES]
+    names = [etree.QName(tag) for tag in (element.tag, *(key for key in element.attrib if key[0] == "{")) if tag not in _SHARED_NAMES]
+    return [n.localname for n in names if not (n.namespace or "").startswith(_OFFICE_NAMESPACES)]
 
 
 def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
