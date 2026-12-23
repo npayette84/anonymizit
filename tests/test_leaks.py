@@ -232,7 +232,7 @@ def test_names_in_settings_and_styles(tmp_path, part, end, inside):
 
 @pytest.mark.parametrize("inside", [
     '<w:pPr><w:pStyle w:val="dupuis"/></w:pPr>',
-    '<w:r xmlns:x="urn:x" x:schema="http://purl.org/dupuis/1" x:b="http://schemas.dupuis.example/1" x:c="urn:schemas-dupuis" x:d="{dupuis}"><w:t>Hello</w:t></w:r>',
+    '<w:r xmlns:x="urn:x" x:schema="http://purl.org/dupuis/1" x:b="http://schemas.dupuis.example/1" x:c="urn:schemas-dupuis" x:e="http://www.w3.org/People/dupuis/" x:d="{dupuis}"><w:t>Hello</w:t></w:r>',
     '<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" v:owner="dupuis"/></w:pict></w:r>',
     '<w:pPr><w:framePr w:wrap="around"/></w:pPr><w:r><w:rPr><w:rStyle w:val="dupuis"/></w:rPr><w:t>Hello</w:t></w:r>',
     '<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="dupuis" v:owner="dupuis" style="dupuis" stroked="f"/></w:pict></w:r>',

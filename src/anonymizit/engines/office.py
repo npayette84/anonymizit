@@ -111,7 +111,7 @@ _CODES = {
 # These hold short names of namespaces, like Requires="wps".
 # Addresses that the format itself uses, and its long random ids. Anybody can have an address elsewhere, also under http://schemas or purl.org.
 _FORMAT_ADDRESS = re.compile(
-    r"http://schemas\.(?:openxmlformats\.org|microsoft\.com|libreoffice\.org)/[\w./#-]*|http://www\.w3\.org/[\w./#-]*|http://purl\.org/dc/(?:terms|elements/1\.1|dcmitype)/"
+    r"http://schemas\.(?:openxmlformats\.org|microsoft\.com|libreoffice\.org)/[\w./#-]*|http://www\.w3\.org/(?:XML/1998/namespace|TR/REC-html40|(?:19|20)\d\d/[\w./#-]*)|http://purl\.org/dc/(?:terms|elements/1\.1|dcmitype)/"
     r"|http://(?:customooxmlschemas\.google\.com|www\.wps\.cn/officeDocument)/[\w./#-]*|urn:schemas-microsoft-com(?::[a-z]+)*(?:#\w+)?|\{[0-9A-Fa-f-]{36}\}"
 )
 _PREFIX_LISTS = {"Requires", "Ignorable", "ProcessContent", "MustUnderstand"}
