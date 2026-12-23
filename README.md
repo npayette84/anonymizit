@@ -152,7 +152,7 @@ python -m spacy download fr_core_news_md
 pytest
 ```
 
-`tests/constraints.txt` holds the exact versions the expected results were made with. Without the language models or LibreOffice, some tests are skipped, and pytest says so. The same tests run on GitHub for every pull request, on Linux and on a Mac.
+`tests/constraints.txt` holds the exact versions the expected results were made with. Without the language models or LibreOffice, some tests are skipped, and pytest says so. The same tests run on GitHub for every pull request, on Linux, and on a Mac when GitHub has one free.
 
 **The test documents.** `tests/documents` holds files of every type that is read in its own way: contracts, slides, reports, scans, photos, notes and videos, in English and French, and a few with nothing to hide. For each one the tests check four things:
 

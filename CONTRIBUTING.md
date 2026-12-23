@@ -30,7 +30,7 @@ Fill in the template. `Checked commit:` names the commit the four steps were don
 
 Merge when all of this is true for the newest commit:
 
-- every check is green,
+- every check is green. Only the Mac run may be missing, when GitHub cancels it because no Mac is free. If it ran and failed, fix it,
 - every review that was asked for or started is finished and asks for nothing more,
 - every thread is resolved.
 

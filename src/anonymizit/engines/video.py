@@ -328,7 +328,9 @@ def _write(source: Path, target: Path, plan: _Plan, settings: Settings, heard, h
     clock = Fraction(1, 90000)
     width, height = plan.size[0] + plan.size[0] % 2, plan.size[1] + plan.size[1] % 2
     with av.open(str(target), "w", format="mp4", options={"movflags": "+faststart", "fflags": "+bitexact"}) as film:
-        picture = film.add_stream("libx264", rate=Fraction(rate).limit_denominator(1001), options={"crf": "18", "preset": "medium"})
+        # With several lookahead threads, x264 makes another file now and then. A fixed number of threads gives the same one on every computer.
+        fixed = {"threads": "4", "x264-params": "lookahead-threads=1"}
+        picture = film.add_stream("libx264", rate=Fraction(rate).limit_denominator(1001), options={"crf": "18", "preset": "medium", **fixed})
         picture.width, picture.height, picture.pix_fmt = width, height, "yuv420p"
         picture.codec_context.time_base = clock
         voice = film.add_stream("aac", rate=sound.RATE, layout="mono") if heard is not None else None
