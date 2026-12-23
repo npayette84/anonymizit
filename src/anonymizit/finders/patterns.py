@@ -83,7 +83,9 @@ def _is_phone(m: re.Match, text: str) -> bool:
         digits = digits[1:]
     sizes = [len(group) for group in groups]
     possible = digits[0] > "1" and digits[3] > "1"
-    if sizes in ([10], [3, 7], [6, 4]):
+    if sizes == [3, 7]:
+        return possible
+    if sizes in ([10], [6, 4]):
         other = _NO_CALL.search(text, max(0, m.start() - 30), m.start()) or _NO_CALL_BEHIND.match(text, m.end()) or _MONTH.match(number)
         return possible and (called or not other)
     gaps = set(re.findall(r"\D", number))
@@ -393,7 +395,7 @@ _LOOKS_LIKE = {
     "an e-mail address": re.compile(r"[^\s@<>\"']@[^\W\d_][^\s@<>\"']*\.[^\W\d_]{2,}"),
     # Three numbers with only spaces between them can be a row of a table.
     "a phone number": re.compile(
-        r"(?<![\d.,/|-])(?:\([2-9]\d{2}\) ?[.\-\u2010-\u2015]? ?|[2-9]\d{2} ?[.\-\u2010-\u2015\u00b7\u2022] ?|[2-9]\d{2}/)\d{3} ?[ .\-\u00a0\u2010-\u2015\u00b7\u2022] ?\d{4}(?![\d.,-]*\d)"
+        r"(?<![\d.,/|-])(?:\([2-9]\d{2}\) ?[.\-\u2010-\u2015]? ?|[2-9]\d{2} ?[.\-\u2010-\u2015\u00b7\u2022] ?|[2-9]\d{2}/(?=[2-9]))\d{3} ?[ .\-\u00a0\u2010-\u2015\u00b7\u2022] ?\d{4}(?![\d.,-]*\d)"
         r"|(?<![\w.,/|-])(?:\([2-9]\d{2}\) ?|[2-9]\d{2}[.\-\u2010-\u2015])\d{3}[ .\-\u2010-\u2015]\d{2}[ \-\u2010-\u2015]\d{2}(?![\w.,-]*\d)(?!\w)"
     ),
 }
