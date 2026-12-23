@@ -316,6 +316,7 @@ def test_no_place_in_the_file_hides_a_name(tmp_path, part, inside):
     ("http://purl.org/dc/media", False),
     ("http://schemas.openxmlformats.org/media", False),
     ("urn:schemas-microsoft-com:media", False),
+    ("http://schemas.openxmlformats.org/officeDocument/2006/media", False),
     ("http://www.w3.org/514-555-0134", False),
     ("http://schemas.microsoft.com/2014/514-555-0134", False),
     ("http://schemas.microsoft.com/office/2007/relationships/media", True),

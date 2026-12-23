@@ -1,6 +1,6 @@
 """The words that Word and PowerPoint files use as values, like wrap="square". None of them is a name, also when a name reads the same.
 
-FORMAT_NAMES holds what the format calls its elements and attributes. ADDRESS_WORDS holds the words in the addresses of its namespaces and relationships.
+FORMAT_NAMES holds what the format calls its elements and attributes. FORMAT_ADDRESSES holds the addresses of its namespaces and relationships.
 They come from the published schemas of the format (ECMA-376 and what Microsoft added later), and from values that Office writes where the schemas allow any text.
 """
 
@@ -296,18 +296,47 @@ FORMAT_NAMES = frozenset(
     """.split()
 )
 
-ADDRESS_WORDS = frozenset(
-    """
-    action actions activation app attachedtemplate audio basic bibliography canvas cex characteristics chart chartcolorstyle chartdrawing chartex charts chartstyle chartusershapes chartsheet cid
-    classificationlabels colorstyle comments commentsextended commentsextensible commentsids compatibility content contentapp core creationid custom customproperties customxml customxmlprops data dcmitype decorative
-    diagram diagramcolors diagramdata diagramdrawing diagramlayout diagramquickstyle diagramstyle digital docmetadata docpropsvtypes document drawing drawingml du elements embeddings endnotes excel ext extended extendedproperties
-    font fonttable footer footnotes glossarydocument handoutmaster hdphoto header hiddenline hyperlink hyperlinkcolor image ink inkaction inkml instance labelinfo layout livelayout lockedcanvas mac main markup math mathml media
-    metadata model namespace notesmaster notesslide numbering office officedocument oleobject package people person picture powerpoint presentation presentationml presprops printersettings properties rec relationship relationships roaming schema
-    schemalibrary sdtdatahash sdtformatlock sectionml settings shape sharedtypes signature slicer slide slidelayout slidemaster smarttags spreadsheetdrawing spreadsheetml styles styleswitheffects svg symex table tablestyles tags
-    taskpanes terms theme themefamily thememl themeoverride threadedcomments thumbnail tr transform transitional types uniqueid video viewprops visio vml vmldrawing webextension webextensions webextensiontaskpanes websettings word
-    wordml wordprocessingcanvas wordprocessingdrawing wordprocessinggroup wordprocessingink wordprocessingml wordprocessingshape xhtml xlink xml xmlschema xsl html
-    """.split()
-)
+_FAMILIES = {
+    "http://schemas.openxmlformats.org/package/2006/": """
+    content-types digital-signature metadata/core-properties relationships relationships/metadata/core-properties relationships/metadata/thumbnail relationships/digital-signature/certificate
+    relationships/digital-signature/origin relationships/digital-signature/signature""",
+    "http://schemas.openxmlformats.org/officeDocument/2006/": """
+    bibliography characteristics custom-properties customXml docPropsVTypes extended-properties math relationships sharedTypes""",
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/": """
+    aFChunk attachedTemplate audio chart chartUserShapes commentAuthors comments control custom-properties customXml customXmlProps diagramColors diagramData diagramLayout diagramQuickStyle endnotes
+    extended-properties externalLink font fontTable footer footnotes frame glossaryDocument handoutMaster header htmlPubSaveAs hyperlink image mailMergeHeaderSource mailMergeSource notesMaster notesSlide
+    numbering officeDocument oleObject package presProps printerSettings recipientData settings slide slideLayout slideMaster slideUpdateInfo styles subDocument tableStyles tags theme themeOverride transform
+    video viewProps vmlDrawing webSettings worksheet""",
+    "http://schemas.openxmlformats.org/": """
+    drawingml/2006/chart drawingml/2006/chartDrawing drawingml/2006/compatibility drawingml/2006/diagram drawingml/2006/lockedCanvas drawingml/2006/main drawingml/2006/picture
+    drawingml/2006/spreadsheetDrawing drawingml/2006/table drawingml/2006/wordprocessingDrawing markup-compatibility/2006 presentationml/2006/main presentationml/2006/ole schemaLibrary/2006/main
+    spreadsheetml/2006/main wordprocessingml/2006/main""",
+    "http://schemas.microsoft.com/office/word": """
+    /2003/auxHint /2003/wordml /2003/wordml/sp2 /2006/wordml /2010/wordml /2010/wordprocessingCanvas /2010/wordprocessingDrawing /2010/wordprocessingGroup /2010/wordprocessingInk
+    /2010/wordprocessingShape /2012/wordml /2012/wordprocessingDrawing /2015/wordml/symex /2016/wordml/cid /2018/wordml /2018/wordml/cex /2020/wordml/sdtdatahash /2023/wordml/word16du
+    /2024/wordml/sdtformatlock""",
+    "http://schemas.microsoft.com/office/drawing/": """
+    2007/8/2/chart 2008/diagram 2010/chartDrawing 2010/compatibility 2010/diagram 2010/main 2010/picture 2010/slicer 2012/chart 2012/chartStyle 2012/main 2012/timeslicer 2013/main/command 2014/chart
+    2014/chart/ac 2014/chartex 2014/main 2015/06/chart 2015/9/8/chartex 2015/10/21/chartex 2016/5/9/chartex 2016/5/10/chartex 2016/5/11/chartex 2016/5/12/chartex 2016/5/13/chartex 2016/5/14/chartex
+    2016/11/diagram 2016/11/main 2016/12/diagram 2016/SVG/main 2016/ink 2017/03/chart 2017/decorative 2017/model3d 2018/animation 2018/hyperlinkcolor 2018/sketchyshapes 2020/classificationShape
+    2021/oembed""",
+    "http://schemas.microsoft.com/office/powerpoint/": """
+    2010/main 2012/main 2012/roamingSettings 2013/main/command 2014/main 2015/09/main 2015/10/main 2015/main 2016/11/main 2018/8/main 2019/9/main/command 2020/02/main""",
+    "http://schemas.microsoft.com/office/": """
+    2006/metadata/contentType 2006/metadata/longProperties 2006/metadata/properties 2006/metadata/properties/metaAttributes 2006/documentManagement/types 2006/relationships/ui/extensibility
+    2007/relationships/diagramDrawing 2007/relationships/hdphoto 2007/relationships/media 2007/relationships/stylesWithEffects 2007/relationships/ui/extensibility 2011/relationships/chartColorStyle
+    2011/relationships/chartStyle 2011/relationships/commentsExtended 2011/relationships/people 2011/relationships/webextension 2011/relationships/webextensiontaskpanes 2014/relationships/chartEx
+    2015/10/relationships/revisionInfo 2016/09/relationships/commentsIds 2016/11/relationships/changesInfo 2017/06/relationships/model3d 2017/10/relationships/threadedComment
+    2018/08/relationships/commentsExtensible 2018/10/relationships/authors 2018/10/relationships/comments 2019/04/relationships/documenttasks 2019/extlst 2020/02/relationships/classificationlabels
+    2020/10/relationships/intelligence 2020/mipLabelMetadata mac/drawingml/2008/main mac/drawingml/2011/main mac/office/2008/main spreadsheetml/2009/9/main spreadsheetml/2010/11/main thememl/2012/main
+    webextensions/taskpanes/2010/11 webextensions/webextension/2010/11 word""",
+    "http://schemas.microsoft.com/ink/2010/": "main",
+    "http://www.w3.org/": "1998/Math/MathML 1999/xhtml 1999/xlink 2000/svg 2001/XMLSchema 2001/XMLSchema-instance 2003/InkML TR/REC-html40 XML/1998/namespace",
+    "http://purl.org/dc/": "dcmitype/ elements/1.1/ terms/",
+    "http://": "customooxmlschemas.google.com/ www.wps.cn/officeDocument/2013/wpsCustomData",
+    "urn:schemas-microsoft-com:": "mac:vml office:access office:activation office:excel office:office office:powerpoint office:smarttags office:word vml",
+}
+FORMAT_ADDRESSES = frozenset(start + end for start, ends in _FAMILIES.items() for end in ends.split())
 
 # The short names that Office gives to its own namespaces, as in Requires="wps". Those with a digit, like w14, need no list.
 OFFICE_PREFIXES = frozenset(
