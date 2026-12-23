@@ -262,7 +262,10 @@ class _Paper:
                     self.make_scan(number, why)
 
     def _open(self) -> pikepdf.Pdf:
-        return pikepdf.open(io.BytesIO(self.start))
+        pdf = pikepdf.open(io.BytesIO(self.start))
+        if "/ID" in pdf.trailer:
+            del pdf.trailer["/ID"]  # it would stay in the result, and it says something about the original
+        return pdf
 
     @cached_property
     def reader(self) -> bool:

@@ -100,7 +100,7 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
         raise
     except Exception as error:
         # A damaged file can break a reader in any way. The message of its error can quote the file, so it is not repeated.
-        raise Unsupported(f"this file could not be read to the end ({type(error).__name__}). It may be damaged. Nothing was written") from error
+        raise Unsupported(f"something went wrong with this file ({type(error).__name__}). It may be damaged. Nothing was written") from error
     finally:
         temporary.unlink(missing_ok=True)
     if settings.review_folder and finder.candidates:

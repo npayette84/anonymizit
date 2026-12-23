@@ -112,7 +112,7 @@ def _holds_words(element, key: str, value: str) -> bool:
         return True
     if short in _CODES or key.startswith(f"{{{R}}}") or not any(c.isalpha() for c in value):
         return False
-    if element.tag == f"{{{W}}}name" or local(element) in {"lsdException", "font"}:
+    if element.tag == f"{{{W}}}name" or local(element) in {"lsdException", "font", "mathFont"}:
         return False  # names of styles and fonts that come with the program
     return " " in value.strip() or "@" in value
 
