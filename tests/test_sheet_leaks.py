@@ -613,3 +613,31 @@ def test_a_typed_amount_is_exactly_its_quantity_times_its_price(go):
 def test_a_birthday_party_is_no_year_of_birth(go):
     now = go([["Item", "Budget", "Actual", "Variance"], ["Rent", 9005, 8900, "=C2-B2"], ["Birthday parties", 2000, 1950, "=C3-B3"], ["Travel", 7105, 7005, "=C4-B4"]]).grid()[1:]
     assert [row[3] for row in now] == [-105, -50, -100]
+
+
+def test_a_subtotal_of_two_single_cells_is_a_total(go):
+    now = [row[1] for row in go([["Item", "Amount"], ["a", 1207], ["b", 3308], ["Subtotal", "=B2+B3"], ["c", 2203], ["d", 2904], ["Subtotal", 5107], ["Total", 9622]]).grid()[1:]]
+    assert now[3] + now[4] == now[5] and now[2] + now[5] == now[6] and now[3] != 2203
+
+
+@pytest.mark.parametrize("growth", [0.2404, 0.24])
+@pytest.mark.parametrize("rows", [1, 2, 4])
+def test_equal_rows_with_a_growth_that_somebody_typed(go, growth, rows):
+    now = go([["Client", "Sales A", "Sales B", "Growth %"], *([f"c{i}", 5012, 6217, growth] for i in range(rows))]).grid()[1:]
+    assert all(abs(row[3] - (row[2] - row[1]) / row[1]) < 0.006 and row[3] != growth for row in now)
+
+
+def test_equal_rows_with_a_commission(go):
+    now = go([["Seller", "Sales", "Rate %", "Commission"], *([f"s{i}", 25012, 5, 1250.6] for i in range(4))]).grid()[1:]
+    assert all(abs(row[1] * row[2] / 100 - row[3]) < 0.01 and row[1] != 25012 for row in now)
+
+
+@pytest.mark.parametrize("head", ["DOB", "Naissance", "Année naissance", "Birthday", "Birthdate"])
+def test_a_column_with_only_the_year_of_birth(go, head):
+    real = [1985, 1972, 1990]
+    now = [row[1] for row in go([["Name", head, "Salary"], *([f"p{i}", year, 50123 + 731 * i] for i, year in enumerate(real))]).grid()[1:]]
+    assert all(a != b for a, b in zip(now, real))
+
+
+def test_a_typed_amount_that_was_rounded_down_to_hundreds(go):
+    go([["Item", "Qty", "Unit price", "Amount"], ["Desk", 602, 25, 15000], ["Sofa", 96, 250, 24000]])

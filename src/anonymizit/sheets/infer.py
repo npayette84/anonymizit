@@ -44,11 +44,15 @@ def _says_much(value: float) -> bool:
     return abs(value) >= 100 or value != int(value)
 
 
+def _digits(value: float) -> int:
+    return len(f"{abs(value):.10f}".replace(".", "").strip("0"))
+
+
 def _leftover(exact: float, value: float, places: int) -> str:
     """Half a dollar went the other way when somebody rounded it."""
     rounded = math.copysign(math.floor(abs(exact) * 10**places + 0.5) / 10**places, exact)
     gap = round(value - rounded, places)
-    return f"{gap:+.{places}f}" if gap else ""
+    return f"{gap:+.{max(places, 0)}f}" if gap else ""
 
 
 def _equal(a: float, b: float) -> bool:
@@ -124,14 +128,18 @@ class Inferred:
                     found[rule].append((cell, text, parts))
             for rule, hits in sorted(found.items(), key=lambda item: (-len(item[1]), item[0])):
                 hits = [hit for hit in hits if hit[0] not in self.formulas]
-                if (rule[0] in _SHARES or rule[-1] == 100) and len(hits) > 1 and len({tuple(self._numbers.get(part) for part in hit[2]) for hit in hits}) < 2:
+                if not hits:
+                    continue
+                named = self._is_named(hits[0][0], rule[0])
+                same = (rule[0] in _SHARES or rule[-1] == 100) and len({tuple(self._numbers.get(part) for part in hit[2]) for hit in hits}) < 2
+                if same and not named and _digits(self._numbers[hits[0][0]]) < 4:
                     continue  # six people with 8 hours, 20 days and a rate of 40 are one chance, and not six
                 clear = [hit[0] for hit in hits if _says_much(self._numbers[hit[0]])]
                 telling = [hit[0] for hit in hits if self._numbers[hit[0]]]
                 part = len(hits) / max(1, sum(c not in self.formulas for c in line))
                 sums = rule[0] == "sum" and rule[1] > 2  # four quarters that add up to the year are no chance
                 sure = (len(telling if sums else clear) >= 2 and part >= 0.6) or (len(telling) >= 4 and part >= 0.9)
-                if sure or (telling and self._is_named(telling[0], rule[0])):
+                if sure or (telling and named):
                     for hit in hits:
                         self._add(*hit)
 
@@ -139,8 +147,8 @@ class Inferred:
         """One hit is enough when the words beside it say the same. But 8 hours at 80 dollars and a rate of 0.1 can be chance."""
         texts = self._labels.above(cell), self._labels.left(cell)
         if rule in _SHARES:
-            digits = len(f"{abs(self._numbers[cell]):.10f}".replace(".", "").strip("0"))
-            return digits >= 3 and any("%" in text or words.says(words.GAP, text) for text in texts)
+            digits = _digits(self._numbers[cell])
+            return any((digits >= 3 and "%" in text) or (digits >= 2 and words.says(words.GAP, text)) for text in texts)
         return any(words.says(words.GAP, text) or words.says(_WORKED_OUT, text) and rule != "times" for text in texts)
 
     def _amounts(self, cell: Cell, near: list, turn: Callable) -> Iterator[Found]:
@@ -272,7 +280,7 @@ class Inferred:
             return sum(part[2] == cell[2] and part[0] == cell[0] for part in self._parts[cell]) > 1
         if cell[1:] not in self._values.book.sheets[cell[0]].formulas:
             return False
-        return any(area.sheet == cell[0] and area.height > 1 and area.width == 1 and area.column1 == cell[2] for area in self._values.areas_read(cell))
+        return sum(area.height for area in self._values.areas_read(cell) if area.sheet == cell[0] and area.column1 <= cell[2] <= area.column2) > 1
 
     def _is_sum(self, cell: Cell, rows: list[int]) -> bool:
         parts = tuple((cell[0], row, cell[2]) for row in sorted(rows))

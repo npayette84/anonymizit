@@ -61,13 +61,14 @@ def _birthdays(workbook: Workbook, texts: Texts, planner: Planner) -> dict[Cell,
             cell = (i, *place)
             if not is_number(value) or not 1 <= value <= 80_000:
                 continue
-            heads = texts.labels.above(cell), texts.labels.heading(cell), texts.labels.left(cell)
+            columns, line = (texts.labels.above(cell), texts.labels.heading(cell)), texts.labels.left(cell)
+            born = any(words.says(words.BIRTH, text) for text in columns)
             shape = workbook.shapes.get(cell, "plain")
             if shape == "plain" and 1900 <= value <= 2100 and value == int(value):
-                year = any(words.says(words.BIRTH_YEAR, text) for text in heads)
+                year = born or words.says(words.BIRTH_YEAR, line)  # a line of a budget can be called "Birthday parties"
             else:
                 year = False
-            if not year and not (shape == "date" and any(words.says(words.BIRTH, text) for text in heads)):
+            if not year and not (shape == "date" and (born or words.says(words.BIRTH, line))):
                 continue
             if value not in new:
                 new[value] = value + planner.random.choice((-1, 1)) * (planner.random.randint(1, 3) if year else planner.random.randint(30, 700))
@@ -228,7 +229,8 @@ def _report_gaps(planner: Planner, plan: Plan, places: _Places, report: Report) 
         same = abs(a - b) <= max(1e-6, 1e-9 * abs(a))
         exact += same
         if not same:
-            (results if gap.kind == RESULT or gap.cell in planner.inferred else moved).append(gap.cell)
+            typed = gap.cell in planner.inferred and not any(words.says(words.GAP, text) for text in (planner.labels.above(gap.cell), planner.labels.left(gap.cell)))
+            (results if gap.kind == RESULT or typed else moved).append(gap.cell)
     if exact:
         report.checked.append(f"{exact} differences that the workbook works out are exactly as they were")
     if moved:
