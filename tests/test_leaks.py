@@ -261,6 +261,17 @@ def test_a_modern_text_box_stays_one(tmp_path):
     assert survivors(word(tmp_path, box), ['Requires="wps"'], known_names=["WPS"]) == ['Requires="wps"']
 
 
+@pytest.mark.parametrize("inside", [
+    '<w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="dupuis"><w:t>Hello</w:t></mc:Choice></mc:AlternateContent></w:r>',
+    '<w:r xmlns:dupuis="urn:x" dupuis:a="1"><w:t>Hello</w:t></w:r>',
+    '<w:r xmlns:x="http://dupuis.example/x" x:a="1"><w:t>Hello</w:t></w:r>',
+    '<w:r><dupuis xmlns="urn:x"/><w:t>Hello</w:t></w:r>',
+])
+def test_a_name_in_the_markup_itself(tmp_path, inside):
+    """Such names cannot always be taken out, but the file may not be written with them."""
+    assert survivors(word(tmp_path, inside), ["dupuis"], refusal_is_fine=True, known_names=["person: Jean Dupuis | Dupuis"]) == []
+
+
 def test_the_kind_of_a_font_stays(tmp_path):
     """Word writes swiss for Arial and Calibri. With a customer called Swiss, the file would no longer open."""
     font = b'<w:font w:name="Arial"><w:family w:val="swiss"/><w:altName w:val="Swiss Sans"/></w:font></w:fonts>'

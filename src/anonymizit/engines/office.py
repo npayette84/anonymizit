@@ -20,7 +20,7 @@ from ..settings import Settings
 from ..spelling import in_words
 from . import image as pictures
 from . import office_hidden as hidden
-from .format_words import FORMAT_WORDS
+from .format_words import FORMAT_WORDS, OFFICE_PREFIXES
 from .ooxml import CX, RECIPES, XML_SPACE, A, C, Package, R, W, drop, is_picture, link_kind, local, open_clean
 
 VML = "{urn:schemas-microsoft-com:vml}"
@@ -107,8 +107,9 @@ _CODES = {
     "style", "path", "adj", "points", "coordsize", "coordorigin", "connectlocs", "connectangles", "textboxrect", "limo", "fmla", "formatCode", "typeface", "ascii",
     "hAnsi", "cs", "eastAsia", "Ignorable", "Requires", "ProcessContent", "sig", "panose", "panose1", "spans", "pts", "rAng", "filter", "action", "prst", "uri",
 }
-# These hold the short names that the file gives to its own namespaces, like Requires="wps".
-_PREFIXES = {"Requires", "Ignorable", "ProcessContent", "MustUnderstand"}
+# These hold short names of namespaces, like Requires="wps".
+_KNOWN_ADDRESSES = ("http://schemas.", "http://www.w3.org/", "http://purl.org/", "urn:schemas", "{")
+_PREFIX_LISTS = {"Requires", "Ignorable", "ProcessContent", "MustUnderstand"}
 # Always words of a person, whatever they look like.
 _WORDS = {"descr", "title", "alt", "string", "prompt"}
 # Elements whose value a person chose: the text in front of a list item, and the names of styles.
@@ -116,10 +117,14 @@ _CHOSEN = {"lvlText", "pStyle", "rStyle", "tblStyle", "basedOn", "next", "link",
 _CODE_ELEMENTS = {"attrName", "posOffset", "align", "instrText", "formatCode", "f"}
 
 
+def _is_office_prefix(word: str) -> bool:
+    return word in OFFICE_PREFIXES or bool(re.fullmatch(r"[a-z]{1,6}\d+[a-z]*\d*", word))
+
+
 def is_code(element, key: str, value: str) -> bool:
     """A word of the file format, like wrap="square" or a table style that comes with Word. It is no name, also when a name reads the same."""
     short = key.rsplit("}", 1)[-1]
-    if short in _PREFIXES or value.startswith(("http://schemas.", "http://www.w3.org/", "urn:schemas", "{")):
+    if value.startswith(_KNOWN_ADDRESSES) or (short in _PREFIX_LISTS and all(map(_is_office_prefix, value.split()))):
         return True
     if value in FORMAT_WORDS and local(element) not in _CHOSEN and short != "styleId":
         return True
@@ -456,9 +461,17 @@ def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
         for element in root.iter():
             texts += [t for t in (element.text, element.tail) if t and t.strip()]
             if isinstance(element.tag, str):
+                if not element.tag.startswith(("{http://schemas.", "{http://purl.org/", "{urn:schemas")):
+                    texts.append(local(element))
                 texts += [in_words(v) if _is_font(element, key) else v for key, v in element.attrib.items() if key in _WORDS or _is_font(element, key) or not is_code(element, key, v)]
         # The sign keeps two texts apart. The words of two cells beside each other are no name.
         yield name, "\n\ufffc\n".join(texts)
+
+
+def _own_namespaces(data: bytes) -> str:
+    """The names that a program other than Office gives to its own kinds of elements. They cannot be changed, so a known name in them stops the file."""
+    found = set(re.findall(r"""\sxmlns(?::([\w.-]+))?=["']([^"']*)""", data.decode("utf-8", "replace")))
+    return "\n\ufffc\n".join(sorted({p for p, _ in found if p and not _is_office_prefix(p)} | {uri for _, uri in found if not uri.startswith(_KNOWN_ADDRESSES)}))
 
 
 def check(target: Path, finder: Finder, extension: str) -> None:
@@ -466,6 +479,7 @@ def check(target: Path, finder: Finder, extension: str) -> None:
     again = open_clean(target, extension, Report())
     for name, text in everything_readable(again):
         stop_on_leaks(finder.leaks(text), _where(again, name))
+        stop_on_leaks(finder.leaks(_own_namespaces(again.raw[name])), _where(again, name))
         stop_on_leaks(contact_left(text.replace(hidden.DEAD_LINK, "")), _where(again, name))
     for name in again.raw:
         stop_on_leaks(finder.leaks(name), "the name of a part")

@@ -132,3 +132,8 @@ FORMAT_WORDS = frozenset(
     yellow yellowGreen zanyTriangles zero zigZag zigZagStitch
     """.split()
 )
+
+# The short names that Office gives to its own namespaces, as in Requires="wps". Those with a digit, like w14, need no list.
+OFFICE_PREFIXES = frozenset(
+    "w r a c p m o v x wp pic mc ve dc cp dcterms dcmitype xsi xsd xml vt ds dsp dgm wps wpg wpc wpi wne wx sl ma mo mv oel aink adec asvg cx iact psuz pslz psez pvml ax lc cdr ct sha emma inkml msink".split()
+)
