@@ -19,6 +19,9 @@ _LEAD = re.compile(
 # Kinds that hide_details controls. All others always go.
 DETAIL_KINDS = {"JOB_TITLE", "AMOUNT", "PERCENT", "REFERENCE", "DATE", "NUMBER"}
 
+# Two deals can share an amount or a date by chance. A title or a contract number is one thing.
+CHANCE_KINDS = DETAIL_KINDS - {"JOB_TITLE", "REFERENCE"}
+
 NAME_KINDS = ("COMPANY", "PERSON", "PLACE", "PRODUCT", "NAME")
 
 
@@ -93,6 +96,7 @@ class Labels:
         self._labels: dict[tuple[str, str], str] = {}
         self._counts: dict[str, int] = {}
         self.originals: dict[str, Known] = {}
+        self.names = 0  # how many of them are names, so that a search is only built again when it has to be
 
     def _key(self, kind: str, value: str) -> str:
         if kind == "COMPANY":
@@ -129,6 +133,7 @@ class Labels:
         value = re.sub(r"\s+", " ", value).strip()
         if value and value not in self.originals:
             self.originals[value] = Known(kind, label, value, exact_case)
+            self.names += kind not in CHANCE_KINDS
 
     def counts(self) -> dict[str, int]:
         return dict(sorted(self._counts.items()))

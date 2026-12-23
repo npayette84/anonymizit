@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from lxml import etree
 
 from ..report import Report
@@ -11,9 +13,11 @@ from ..sheets.formula import Error, NotReadable, read
 from ..sheets.plan import is_number
 from .office import hide_chart_numbers
 from .ooxml import CX, C, Package, drop, local
+from .sheet_read import reads_elsewhere
 from .sheet_text import Texts
 
 _COPIES = {"numCache", "strCache", "multiLvlStrCache"}
+_MAY_GO = {"tx", "cat", "val", "xVal", "yVal", "bubbleSize"}
 _MAX_POINTS = 50_000
 
 
@@ -69,6 +73,9 @@ def write_charts(package: Package, values: Values, texts: Texts, settings: Setti
             continue
         for formula in list(root.iter(f"{{{C}}}f", f"{{{CX}}}f")):
             holder = formula.getparent()
+            if reads_elsewhere(formula.text or "") and local(holder.getparent()) in _MAY_GO:
+                drop(holder.getparent())  # it shows cells of another file
+                continue
             try:
                 formula.text = texts.formula(formula.text or "")
                 cells = _cells(formula.text, values)
@@ -106,6 +113,13 @@ def _without_real_numbers(root, report: Report) -> None:
         if isinstance(element.tag, str) and element.tag.startswith(f"{{{CX}}}"):
             for key in ("max", "min", "majorUnit", "minorUnit", "underflow", "overflow"):
                 element.attrib.pop(key, None)
+    for element in root.iter():
+        for code in [element.get("formatCode")] if element.get("formatCode") else [element.text] if local(element) == "formatCode" else []:
+            if re.search(r"\"[^\"]*\w{2}[^\"]*\"|\\\w|\[[<>=]", code or ""):  # words or limits in it
+                if local(element) == "formatCode":
+                    element.text = "General"
+                else:
+                    element.set("formatCode", "General")
     for size in list(root.iter(f"{{{CX}}}binSize")):
         drop(size)
     for part in ("max", "min", "majorUnit", "minorUnit", "crossesAt", "intercept"):

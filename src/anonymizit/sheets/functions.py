@@ -198,7 +198,8 @@ def condition(wanted: object) -> Callable[[object], bool]:
         try:
             wanted = float(wanted.replace(",", ""))
         except ValueError:
-            pass
+            if re.search(r"\d", wanted) and re.fullmatch(r"[\d\s./:,%$€£-]+|.*\b(?:19|20)\d\d", wanted):
+                raise Unknown from None  # Excel reads a day, a percentage or an amount here, in the way of its own country
     if wanted is None:
         wanted = 0.0
     if isinstance(wanted, str):

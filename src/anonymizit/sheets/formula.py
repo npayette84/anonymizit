@@ -24,6 +24,11 @@ class Piece:
     kind: str
     text: str
 
+    @property
+    def function(self) -> str:
+        """SUM for "SUM(" and "_xlfn.SUM(", and nothing for other pieces."""
+        return re.sub(r"^(?:_XLFN\.|_XLWS\.)+", "", self.text.upper()).rstrip("( ") if self.kind == "function" else ""
+
 
 _CELL = r"\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6}"
 _PIECES = re.compile(

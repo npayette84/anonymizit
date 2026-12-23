@@ -13,25 +13,31 @@ from lxml import etree
 from ..finders import Block, Finder, Span
 from ..finders.base import merge
 from ..finders.engine import all_ordinary
+from ..finders.patterns import MONTHS
 from ..labels import NAME_KINDS, plain
 from ..report import Report
 from ..settings import Settings
 from ..sheets.book import Cell, Table, plain_column, table_column
-from ..sheets.formula import NotReadable, Piece, quote_sheet, rewrite, unquote_sheet
+from ..sheets.formula import NotReadable, Piece, pieces, quote_sheet, rewrite, unquote_sheet
 from ..sheets.functions import FUNCTIONS, wildcard
 from ..sheets.words import NO_NAME, Labels, name_head
 from ..spelling import in_words
 from .office import Paragraph
 from .ooxml import XML_SPACE, Package
 from .sheet_hidden import XM
-from .sheet_read import MAIN, Workbook, decoded, is_sheet_part, local, strings_part
+from .sheet_read import MAIN, Workbook, decoded, is_sheet_part, local, reads_elsewhere, strings_part
 
 _CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3}|[A-Za-z&])")
 # "#,##0.00" and "yyyy-mm-dd" say how a number looks. They stand in TEXT().
 _LOOK = re.compile(r"(?:[#0?.,%$€£ ()/:;_*+ymdhsYMDHS-]|AM/PM)+")
+# "3/15/2024", "15 mars 2024" and "12%". The dates and rates in the cells stay, so the ones in formulas have to stay too.
+_DAY = re.compile(rf"\d{{1,4}}[-/.]\d{{1,2}}[-/.]\d{{1,4}}(?:[ T]\d\d?:\d\d(?::\d\d)?)?|\d{{1,2}}[ -](?:{MONTHS})\.?[ -,]*(?:\d{{2,4}})?|(?:{MONTHS})\.? \d{{1,2}}(?:,? \d{{4}})?|(?:{MONTHS})\.?[ -]\d{{2,4}}|\d+(?:[.,]\d+)? ?%", re.I)
 _SIGN = re.compile(r"<=|>=|<>|[=<>]")
 _NUMBER = re.compile(r"[\s\d.,-]*")
 _AMOUNT_AS_TEXT = re.compile(r"(?P<a>\s*[$€£]?\s?-?)(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?|\d+\.\d+)(?P<z>\s*[$€£]?\s*)", re.ASCII)
+_LONGEST_LIST = 257  # with its quotes
+_LONGEST = {"promptTitle": 32, "errorTitle": 32, "error": 225}
+_COUNTS = {"<", ">", "<=", ">=", "+", "-", "*", "/", "^", "%"}
 _LONGEST_NAME = 80
 _DAYS_LATE = re.compile(r"(?:0|1|31|61|91|121|181) ?(?:-|–|to|à) ?\d{2,3}(?: (?:days|jours|d|j))?|(?:over|plus de|>) ?\d{1,3}(?: (?:days|jours))?|\d{1,3} ?\+(?: (?:days|jours))?", re.I)
 _LABELLED = re.compile(r"(?P<head>[^:\n]{2,40}?)\s?:\s+(?P<v>[^\n]{2,80})")
@@ -41,6 +47,27 @@ _DEFAULT = re.compile(r"(?:sheet|feuil|feuille|table|tableau|chart|graph(?:ique)
 
 def looks_like_format(text: str) -> bool:
     return bool(_LOOK.fullmatch(text)) and not text.strip(" .,-").isdigit()
+
+
+_LOOKS = {"VLOOKUP", "HLOOKUP", "XLOOKUP", "LOOKUP", "MATCH", "XMATCH", "SUMIF", "SUMIFS", "COUNTIF", "COUNTIFS", "AVERAGEIF", "AVERAGEIFS", "MAXIFS", "MINIFS", "FILTER"}
+
+
+def _looked_for(text: str) -> set[int]:
+    """Which numbers of a formula are looked for: MATCH(100202,...) or A2=100202. The 50000 of C2>50000 is a limit, also when an account has that number."""
+    found, around = set(), [""]
+    whole = pieces(text)
+    shown = [i for i, piece in enumerate(whole) if piece.kind != "space"]
+    for n, i in enumerate(shown):
+        piece = whole[i]
+        before = whole[shown[n - 1]].text if n else ""
+        after = whole[shown[n + 1]].text if n + 1 < len(shown) else ""
+        if piece.kind == "function" or piece.text == "(":
+            around.append(piece.function or around[-1])
+        elif piece.text == ")" and len(around) > 1:
+            around.pop()
+        elif piece.kind == "number" and before not in _COUNTS and after not in _COUNTS and ({before, after} & {"=", "<>"} or around[-1] in _LOOKS):
+            found.add(i)
+    return found
 
 
 def says_nothing(text: str) -> bool:
@@ -131,7 +158,8 @@ class Texts:
                 yield Block(text, cell=True)
 
     def _own_names(self) -> list[str]:
-        names = [name for _, name in self.workbook.book.names if not name.startswith("_xl")]
+        root = self.package.xml[self.workbook.main]
+        names = [name for e in root.iter(f"{MAIN}definedName") if not (name := e.get("name", "")).startswith("_xl")]
         return sorted({*names, *(table.name for _, table in self.workbook.tables)})
 
     def learn_names(self) -> None:
@@ -194,7 +222,10 @@ class Texts:
             return text
         key = text.casefold()
         if key not in self._same:
-            self._same[key] = self._replaced(text, self.spans(text))
+            new = self._replaced(text, self.spans(text))
+            if new == text:
+                return text  # "YES" and "Yes" stay two spellings
+            self._same[key] = new
         return self._same[key]
 
     def _replaced(self, text: str, spans: list[Span]) -> str:
@@ -252,7 +283,12 @@ class Texts:
     def formula(self, text: str, table: Table | None = None, as_list: bool = False) -> str:
         """The same formula, with the new names and words in it."""
 
+        looked_for = _looked_for(text) if self.codes else set()
+        at = -1
+
         def change(piece: Piece, before: Piece | None) -> str:
+            nonlocal at
+            at += 1
             if piece.kind == "string":
                 inside = piece.text[1:-1].replace('""', '"')
                 new = ",".join(self.word(part) for part in inside.split(",")) if as_list else self.word(inside)
@@ -262,12 +298,15 @@ class Texts:
                 if old.casefold() in self.sheets:
                     return self._sheet_in_front(piece.text, [old])
                 return self._sheet_in_front(piece.text, old.split(":"))
-            if piece.kind in {"name", "function"}:
+            if piece.kind == "name":
                 return self._name(piece.text)
+            if piece.kind == "function":
+                name = piece.text.rstrip("( ")
+                return (name if piece.function in FUNCTIONS else self._name(name)) + piece.text[len(name) :]
             if piece.kind == "table":
                 owner = before.text.casefold() if before and before.kind == "name" else table.name.casefold() if table else ""
                 return self._part_of_table(piece.text, self.columns.get(owner, {}))
-            if piece.kind == "number" and float(piece.text) in self.codes:
+            if piece.kind == "number" and at in looked_for and float(piece.text) in self.codes:
                 return str(int(self.codes[float(piece.text)]))
             return piece.text
 
@@ -281,7 +320,7 @@ class Texts:
         head, rest = text[:start], text[start:]
         if rest.casefold() in self.names:
             return head + self.names[rest.casefold()]
-        if text.upper() in FUNCTIONS or not (self.finder.known(rest) or self.finder.known(in_words(rest) or rest)):
+        if not (self.finder.known(rest) or self.finder.known(in_words(rest) or rest)):
             return text
         self.names[rest.casefold()] = _one_of_a_kind("Name_1", self._taken, 200, "_", always=True)
         return head + self.names[rest.casefold()]
@@ -304,7 +343,7 @@ class Texts:
             return self.clean(text)
         sign = _SIGN.match(text)
         head, rest = (sign.group(), text[sign.end() :]) if sign else ("", text)
-        if not rest.strip() or _NUMBER.fullmatch(rest) or _LOOK.fullmatch(rest):
+        if not rest.strip() or _NUMBER.fullmatch(rest) or _LOOK.fullmatch(rest) or _DAY.fullmatch(rest.strip()):
             return text
         return head + (self._wildcard(rest) if re.search(r"[*?]", rest) else self.clean(rest))
 
@@ -327,10 +366,10 @@ class Texts:
                 kind = local(element)
                 for key in {"dataValidation": ("prompt", "promptTitle", "error", "errorTitle"), "cfRule": ("text",), "filter": ("val",), "table": ("totalsRowLabel",), "tableColumn": ("totalsRowLabel",)}.get(kind, ()):
                     if element.get(key):
-                        yield (lambda new, e=element, k=key: e.set(k, new)), element.get(key)
+                        yield (lambda new, e=element, k=key: e.set(k, new[: _LONGEST.get(k, 255)])), element.get(key)
                 if kind == "numFmt" and element.get("formatCode"):
                     element.set("formatCode", re.sub(r"(?:\\.){2,}", lambda m: '"' + m[0][1::2].replace('"', "") + '"', element.get("formatCode")))
-                    for part in re.findall(r"\"([^\"]*[^\W\d_]{2}[^\"]*)\"|\[\$([^\]-]*[^\W\d_]{2}[^\]-]*)", element.get("formatCode")):
+                    for part in re.findall(r"\"([^\"]*(?:[^\W\d_]{2}|\d[\d ,.]*\d)[^\"]*)\"|\[\$([^\]-]*[^\W\d_]{2}[^\]-]*)", element.get("formatCode")):
                         text = part[0] or part[1]
                         yield (lambda new, e=element, old=text: e.set("formatCode", e.get("formatCode").replace(old, new.replace('"', "")))), text
                 if kind.endswith(("Header", "Footer")) and element.text:
@@ -345,6 +384,34 @@ class Texts:
                         text = "".join(pieces[i] for i in part)
                         if text.strip():
                             yield (lambda new, e=element, p=part: _put_header(e, p, new)), text
+
+    def outside(self) -> list[str]:
+        """Words that stand in no cell: messages, lists, rules, formulas, names of ranges and heads of tables. Read before anything is written."""
+        found = [text for _, text in self._loose()]
+        found += [in_words(name) or name for name in self._own_names()]
+        found += [column for _, table in self.workbook.tables for column in table.columns]
+        for text in self._formulas():
+            for piece in pieces(text):
+                if piece.kind == "string":
+                    found += re.split(r"[,;]", _SIGN.sub("", piece.text[1:-1]))
+        return [text for text in dict.fromkeys(found) if text.strip() and not says_nothing(text)]
+
+    def _formulas(self) -> Iterator[str]:
+        for sheet in self.workbook.book.sheets:
+            yield from dict.fromkeys(formula.text for formula in sheet.formulas.values())
+        for element, _ in formula_places(self.package):
+            try:
+                pieces(element.text)
+            except NotReadable:
+                continue
+            yield element.text
+
+    def is_half_a_name(self, text: str) -> bool:
+        """The Tremb of LEFT(A3,5)="Tremb" or "Tremb*"."""
+        part = text.strip("*?~ ").casefold()
+        if len(part) < 3 or self.spans(text) or all_ordinary(part):
+            return False
+        return any(part in known.value.casefold() for known in self.finder.labels.originals.values() if known.kind in NAME_KINDS)
 
     def clean_loose(self) -> None:
         for write, text in list(self._loose()):
@@ -487,7 +554,11 @@ def write_formulas(workbook: Workbook, texts: Texts) -> None:
     owners = {id(root): tables.get(name) for name, root in package.xml.items()}
     for element, as_list in list(formula_places(package)):
         try:
+            if reads_elsewhere(element.text):
+                raise NotReadable("another file")
             element.text = texts.formula(element.text, owners.get(id(element.getroottree().getroot())), as_list=as_list)
+            if as_list and element.text.startswith('"') and len(element.text) > _LONGEST_LIST:
+                raise NotReadable("Excel does not open a list that is this long")
         except NotReadable:
             holder = element.getparent()
             (holder if local(element) != "definedName" else element).getparent().remove(holder if local(element) != "definedName" else element)

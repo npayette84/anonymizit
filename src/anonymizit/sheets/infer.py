@@ -137,7 +137,8 @@ class Inferred:
     def _amounts(self, cell: Cell, near: list, turn: Callable) -> Iterator[tuple[tuple, str, tuple[Cell, ...]]]:
         value = self._numbers[cell]
         side_by_side = all(b[0] - a[0] == 1 for a, b in zip(near, near[1:]))
-        if value and len(near) >= 2 and side_by_side and _equal(sum(n for _, _, n in near), value):
+        a_gap = len(near) == 2 and any(words.says(words.GAP, self._labels.above(other)) for _, other, _ in near)  # then that one is worked out, and not this one
+        if value and len(near) >= 2 and side_by_side and not a_gap and _equal(sum(n for _, _, n in near), value):
             parts = tuple(other for _, other, _ in near)
             yield ("sum", len(near)), "+".join(map(_at, parts)), parts
         for (back, one, a), (other_back, other, b) in permutations(near[:_PAIRS], 2):

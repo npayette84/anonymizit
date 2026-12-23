@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 
 from ..errors import AnonymizitError
-from ..labels import DETAIL_KINDS, NAME_KINDS, Known, Labels, company_core, plain
+from ..labels import CHANCE_KINDS, NAME_KINDS, Known, Labels, company_core, plain
 from ..settings import Settings
 from ..spelling import Search, squashed, tidied
 from . import cells, names, patterns, titles
@@ -43,13 +43,14 @@ class Finder:
         self.settings = settings
         self.labels = labels or Labels()
         self._cache: dict[Block, list[Span]] = {}
-        self._search: tuple[Search, dict[str, Known]] | None = None  # the names to replace everywhere
+        self._search: tuple[int, Search, dict[str, Known]] | None = None  # the names to replace everywhere
         self._check: tuple[int, Search, dict[str, Known]] | None = None  # the values no result may hold
         # Possible names left in, for the private review folder only.
         self.candidates: Counter = Counter()
         # Words the document writes in small letters somewhere.
         self._everyday: set[str] = set()
         self.uses_models = self._want_models()
+        self._short: set[str] = set()  # listed names of two letters, like TD
         self._add_known()
 
     def _want_models(self) -> bool:
@@ -91,12 +92,13 @@ class Finder:
             single = " " not in short
             if single and not listed and short.casefold() in _COMMON_WORDS:
                 continue
+            if listed and len(short) == 2:
+                self._short.add(short)
             self.labels.alias(kind, label, short, exact_case=single and (len(short) < 4 or not listed))
 
     def teach(self, kind: str, value: str) -> None:
         """A name that is known from where it stands, like a list of customers in a workbook."""
         self._alias(kind, self.labels.label(kind, value, exact_case=" " not in value), value)
-        self._search = None
 
     # --- reading ---------------------------------------------------------------------------
 
@@ -149,7 +151,6 @@ class Finder:
                     defined = _DEFINED.match(block.text, span.end)
                     if defined and not self._role_word(defined.group("v")):
                         self._alias("COMPANY", label, defined.group("v"))
-        self._search = None
 
     @staticmethod
     def _role_word(value: str) -> bool:
@@ -164,11 +165,9 @@ class Finder:
         return search, {squashed(k.value): k for k in reversed(values)}
 
     def _known(self, text: str) -> list[Span]:
-        if self._search is None:
-            # Two deals can share an amount or a date by chance. A title or a contract number is one thing.
-            chance = DETAIL_KINDS - {"JOB_TITLE", "REFERENCE"}
-            self._search = self._searcher([k for k in self.labels.originals.values() if k.kind not in chance and len(k.value) >= 3])
-        search, lookup = self._search
+        if self._search is None or self._search[0] != self.labels.names:
+            self._search = self.labels.names, *self._searcher([k for k in self.labels.originals.values() if k.kind not in CHANCE_KINDS and (len(k.value) >= 3 or k.value in self._short)])
+        _, search, lookup = self._search
         out = []
         for start, end, key in search.find(text):
             known = lookup.get(key)
@@ -213,7 +212,7 @@ class Finder:
 
     def known(self, text: str) -> list[Span]:
         """Where values stand that were listed or found before."""
-        return merge(self._known(text)) if len(text) > 2 else []
+        return merge(self._known(text)) if len(text) > 1 else []
 
     def sweep(self, text: str) -> str:
         """Replace known names only. For names of styles, bookmarks and other places nobody reads."""
@@ -244,7 +243,7 @@ class Finder:
             return []
         if self._check is None or self._check[0] != len(self.labels.originals):
             # A bare "2024" was an amount in its own column. Elsewhere it is just a number.
-            values = [k for k in self.labels.originals.values() if k.kind != "NUMBER" and len(k.value) >= 3 and not re.fullmatch(r"\d{3,4}", k.value)]
+            values = [k for k in self.labels.originals.values() if k.kind != "NUMBER" and (len(k.value) >= 3 or k.value in self._short) and not re.fullmatch(r"\d{3,4}", k.value)]
             self._check = (len(self.labels.originals), *self._searcher(values))
         _, search, lookup = self._check
         return sorted({lookup[key].label for _, _, key in search.find(text) if key in lookup})

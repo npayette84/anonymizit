@@ -18,6 +18,7 @@ from ..finders.patterns import contact_left
 from ..pipeline import stop_on_leaks
 from ..report import Report
 from ..settings import Settings
+from ..sheets import words
 from ..sheets.book import Cell, Values
 from ..sheets.formula import Error, NotReadable, address, pieces
 from ..sheets.functions import FUNCTIONS
@@ -47,6 +48,17 @@ def _codes(workbook: Workbook, texts: Texts) -> dict[Cell, float]:
             cell = (i, row, column)
             if is_number(value) and value >= 10_000 and is_code(cell, value, workbook.shapes.get(cell, "plain"), texts.labels):
                 out[cell] = value
+    return out
+
+
+def _birthdays(workbook: Workbook, texts: Texts, planner: Planner) -> dict[Cell, float]:
+    """Other dates stay, because formulas count with them. A day of birth points to one person, so it moves by up to two years."""
+    out = {}
+    for i, sheet in enumerate(workbook.book.sheets):
+        for place, value in sheet.values.items():
+            cell = (i, *place)
+            if is_number(value) and workbook.shapes.get(cell) == "date" and any(words.says(words.BIRTH, text) for text in (texts.labels.heading(cell), texts.labels.left(cell))):
+                out[cell] = value + planner.random.choice((-1, 1)) * planner.random.randint(30, 700)
     return out
 
 
@@ -260,10 +272,17 @@ def _pieces(text: str) -> tuple:
 
 
 def _has_amount(text: str) -> bool:
-    """=B2+5000, =IF(C2>100000,...) and "<250000". 365 days and 1,000 for thousands say nothing."""
-    for piece in _pieces(text):
+    """=B2+5000, =IF(C2>100000,...) and "<250000". Dividing by 365 days or by 1,000 says nothing, and neither does a year."""
+    shown = [piece for piece in _pieces(text) if piece.kind != "space"]
+    days = any(p.function in {"DATE", "YEAR", "TODAY", "NOW", "EDATE", "EOMONTH", "YEARFRAC", "MONTH"} for p in shown)
+    for i, piece in enumerate(shown):
+        around = {shown[i - 1].text if i else "", shown[i + 1].text if i + 1 < len(shown) else ""}
+        if piece.kind == "number" and ((around & {"*", "/"} and float(piece.text) in _NO_AMOUNT) or (1900 <= float(piece.text) <= 2100 and (days or around & {"=", "<>"}))):
+            continue
+        if piece.kind == "number" and i and shown[i - 1].function in {"SUBTOTAL", "AGGREGATE"}:
+            continue
         numbers = [piece.text] if piece.kind == "number" else re.findall(r"\d+(?:\.\d+)?", piece.text.replace(",", "")) if piece.kind == "string" and not looks_like_format(piece.text[1:-1]) else []
-        if any(float(n) >= _AMOUNT and float(n) not in _NO_AMOUNT and not 1900 <= float(n) <= 2100 for n in numbers):
+        if any(float(n) >= _AMOUNT for n in numbers):
             return True
     return False
 
@@ -301,7 +320,7 @@ def _readable(package: Package) -> Iterator[tuple[str, str]]:
             kind = local(element)
             text = element.text or ""
             if kind in {"f", "formula", "formula1", "formula2", "definedName", "calculatedColumnFormula", "totalsRowFormula"}:
-                texts += [in_words(p.text) if p.kind in {"name", "table", "function"} else p.text for p in _pieces(text) if p.kind in {"string", "sheet", "name", "table"} or p.kind == "function" and p.text.upper() not in FUNCTIONS]
+                texts += [in_words(p.text) if p.kind in {"name", "table", "function"} else p.text for p in _pieces(text) if p.kind in {"string", "sheet", "name", "table"} or p.kind == "function" and p.function not in FUNCTIONS]
             elif kind == "si" or kind == "is":
                 texts.append("".join(t.text or "" for t in element.iter(f"{MAIN}t")))
             elif kind == "v" and element.getparent().get("t") == "str" or kind.endswith(("Header", "Footer")):
@@ -399,12 +418,16 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
         texts.move_numbers(planner.random)
     others = {cell: texts.codes[value] for cell, value in codes.items()}
     others.update(texts.new_numbers())
+    birthdays = _birthdays(workbook, texts, planner) if settings.hide_details else {}
+    others.update(birthdays)
     plan = planner.make(settings.hide_details, others)
     plan.new.update({cell: Decimal(int(texts.codes[value])) for cell, value in codes.items()})
+    plan.new.update({cell: Decimal(repr(value)) for cell, value in birthdays.items()})
     doubted = _doubted(workbook, planner.before)
 
     _write_numbers(workbook, plan, planner.random)
     write_texts(workbook, texts)
+    outside = texts.outside()
     texts.clean_loose()
     write_formulas(workbook, texts)
     _clean_links_of_shapes(package, texts)
@@ -417,6 +440,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     _recalculate_on_opening(package, workbook.main)
 
     _tell(workbook, planner, plan, values, texts, empty, codes, settings, report)
+    _tell_outside(texts, outside, settings, report)
     package.tidy()
     package.write(target)
     check(target, finder, plan)
@@ -454,7 +478,26 @@ def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, text
         report.add(report.to_review, f"Numbers left in texts: {office.places(numbers)}. Check that none points to a person or a deal.")
 
 
+def _tell_outside(texts: Texts, outside: list[str], settings: Settings, report: Report) -> None:
+    labels = texts.finder.labels
+    known = dict(labels.originals)
+    names = sum(len(texts.finder.maybe_names(text, cell=True)) for text in outside)
+    numbers = sum(texts.finder.numbers_left(text, cell=True) for text in outside) if settings.hide_details else 0
+    halves = sum(texts.is_half_a_name(text) for text in outside)
+    labels.originals = known  # looking is not finding: what is only counted here got no label in the file
+    if names:
+        report.add(report.to_review, f"Capitalized words that could be names, in formulas, lists, rules, messages or names of ranges: {names}. The review folder lists them.")
+    if numbers:
+        report.add(report.to_review, f"Numbers left in formulas, lists, rules or messages: {numbers}. Check that none points to a person or a deal.")
+    if halves:
+        report.add(report.to_review, f"{halves} words in formulas are a part of a name that was replaced, like the first letters of a customer.")
+
+
 def _differs(a: tuple[bool, object], b: tuple[bool, object]) -> bool:
-    if not a[0] or not b[0] or not is_number(a[1]):
+    if not a[0] or not b[0]:
+        return False
+    if isinstance(a[1], bool) or isinstance(b[1], bool):
+        return a[1] is not b[1]
+    if not is_number(a[1]):
         return False
     return isinstance(b[1], Error) or (is_number(b[1]) and not _alike(a[1], b[1]))

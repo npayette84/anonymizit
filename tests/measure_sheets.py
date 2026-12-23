@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import warnings
+import zipfile
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -27,11 +28,26 @@ from reading import flat, read_all  # noqa: E402
 warnings.filterwarnings("ignore")
 
 
+def _without_results(file: Path, folder: Path) -> Path:
+    """LibreOffice trusts the results saved in a file. Without them it has to work everything out."""
+    folder.mkdir(parents=True, exist_ok=True)
+    bare = folder / file.name
+    with zipfile.ZipFile(file) as old, zipfile.ZipFile(bare, "w", zipfile.ZIP_DEFLATED) as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name.startswith("xl/worksheets/sheet"):
+                data = re.sub(rb"(<c\b[^>]*?)( t=\"\w+\")?([^>]*>\s*<f\b(?:[^>]*/>|.*?</f>))\s*<v>[^<]*</v>", rb"\1\3", data, flags=re.S)
+            new.writestr(name, data)
+    return bare
+
+
 def worked_out(files: list[Path], folder: Path) -> dict[Path, openpyxl.Workbook]:
     """What LibreOffice shows in each file."""
     out = folder / "worked-out"
+    asked = files
+    files = [_without_results(file, folder / f"bare-{i}") for i, file in enumerate(files)]
     subprocess.run(["soffice", "--headless", "--convert-to", "xlsx:Calc MS Excel 2007 XML", "--outdir", str(out), *map(str, files)], check=True, capture_output=True, timeout=600)
-    return {file: openpyxl.load_workbook(out / file.name, data_only=True) for file in files}
+    return {file: openpyxl.load_workbook(out / file.name, data_only=True) for file in asked}
 
 
 def compare(made: workbooks.Made, result: Path, before, after) -> list[str]:

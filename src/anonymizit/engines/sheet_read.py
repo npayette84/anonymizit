@@ -19,6 +19,7 @@ DATA_TABLE = "ANONYMIZIT.DATATABLE()"  # a what-if table: its cells are worked o
 
 _LITERAL = re.compile(r"\s*[+-]?\s*\d+(?:\.\d*)?\s*(?:[+-]\s*\d+(?:\.\d*)?\s*)*")  # =1200+300 or =-1200
 
+_GONE = {"GETPIVOTDATA", "CUBEKPIMEMBER", "CUBEMEMBER", "CUBEMEMBERPROPERTY", "CUBERANKEDMEMBER", "CUBESET", "CUBESETCOUNT", "CUBEVALUE"}
 # Number formats that every program knows by their number.
 _DATES = {*range(14, 23), *range(27, 37), *range(45, 48), *range(50, 59)}
 _PERCENT, _MONEY, _PLAIN, _TEXT = {9, 10}, {5, 6, 7, 8, 37, 38, 39, 40, 41, 42, 43, 44}, {0, 1}, {49}
@@ -100,7 +101,7 @@ def _day(text: str, starts_1904: bool) -> float | str:
     return gone.days + gone.seconds / 86400
 
 
-def _reads_elsewhere(text: str) -> bool:
+def reads_elsewhere(text: str) -> bool:
     """A formula that looks into another file, or that is written in a way nobody here can change safely."""
     try:
         return any(piece.kind == "sheet" and "[" in piece.text or piece.kind == "other" and piece.text == "#" for piece in pieces(text) if piece.kind in {"sheet", "other"})
@@ -143,6 +144,7 @@ class Reader:
         self.strings = list(package.xml[part].iter(f"{MAIN}si")) if part else []
         self.shapes_of_styles = self._styles()
         self.turned = 0
+        self.gone: set[str] = set()  # names that stood for something in another file
         self.saved: dict[Cell, object] = {}
         self.shapes: dict[Cell, str] = {}
         self.literals: set[Cell] = set()
@@ -156,6 +158,7 @@ class Reader:
         return [shape_of(int(e.get("numFmtId", "0")), codes.get(e.get("numFmtId"))) for e in root.iterfind(f"{MAIN}cellXfs/{MAIN}xf")]
 
     def read(self) -> Workbook:
+        names = self._names()
         parts, sheets = [], []
         targets = {rel.get("Id"): self.package.resolve(owner, rel.get("Target", "")) for _, owner, rel in self.package.relationships() if owner == self.main}
         for element in self.package.xml[self.main].iterfind(f"{MAIN}sheets/{MAIN}sheet"):
@@ -167,7 +170,6 @@ class Reader:
             sheets.append(self._sheet(len(sheets), part))
         if not sheets:
             raise Unsupported("this workbook has no sheets")
-        names = self._names()
         tables = self._tables(parts)
         book = Book(sheets, names, [table for _, table in tables], self.starts_1904)
         return Workbook(self.package, self.main, book, parts, self.shapes, self.strings, self.saved, tables, self.literals, self.turned)
@@ -220,7 +222,7 @@ class Reader:
                 sheet.values[row, column] = value
             return
         formula = self._formula(written, row, column, shared, filled)
-        if formula is None:
+        if formula is None or self._needs_what_is_gone(formula.text):
             # What it showed becomes a typed value, and is then treated like one.
             cell.remove(written)
             self.turned += 1
@@ -228,12 +230,19 @@ class Reader:
                 sheet.values[row, column] = value
             return
         if _LITERAL.fullmatch(formula.text) and isinstance(value, float):
+            written.text = formula.text
+            for key in ("t", "si", "ref"):
+                written.attrib.pop(key, None)
             sheet.values[row, column] = value
             self.literals.add((number, row, column))
             return
         sheet.formulas[row, column] = formula
         if value is not None:
             self.saved[number, row, column] = value
+
+    def _needs_what_is_gone(self, text: str) -> bool:
+        """The name of a range in another file, a pivot table or a data cube. None of them is in the result."""
+        return any(p.kind in {"name", "function"} and (p.text.casefold().rstrip("( ") in self.gone or p.function in _GONE) for p in pieces(text))
 
     def _formula(self, written, row: int, column: int, shared: dict, filled: list) -> Formula | None:
         kind, text, area = written.get("t", "normal"), written.text or "", written.get("ref")
@@ -247,8 +256,8 @@ class Reader:
             elif key not in shared:
                 return None
             first_row, first_column, text = shared[key]
-            return None if _reads_elsewhere(text) else Formula(text, (row - first_row, column - first_column))
-        if not text or _reads_elsewhere(text):
+            return None if reads_elsewhere(text) else Formula(text, (row - first_row, column - first_column))
+        if not text or reads_elsewhere(text):
             return None
         if kind == "array" and area:
             fills = read_range(area)
@@ -264,8 +273,9 @@ class Reader:
         out: dict[tuple[int | None, str], str] = {}
         for element in list(self.package.xml[self.main].iterfind(f"{MAIN}definedNames/{MAIN}definedName")):
             text = element.text or ""
-            if not text or _reads_elsewhere(text):
+            if not text or reads_elsewhere(text):
                 element.getparent().remove(element)
+                self.gone.add(element.get("name", "").casefold())
                 continue
             sheet = element.get("localSheetId")
             out[int(sheet) if sheet else None, element.get("name", "")] = text
@@ -295,4 +305,4 @@ def is_sheet_part(package: Package, name: str) -> bool:
     return root is not None and isinstance(root.tag, str) and root.tag.startswith(MAIN)
 
 
-__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "by_kind", "decoded", "is_sheet_part", "local", "shape_of", "strings_part"]
+__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "by_kind", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "strings_part"]

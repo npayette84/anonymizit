@@ -314,3 +314,164 @@ def test_few_sums_over_a_long_range(go):
 def test_one_small_file_with_a_huge_array_formula(go):
     with pytest.raises(Unsupported, match="too many cells"):
         go(BASE, inject=swap("</sheetData>", '<row r="9"><c r="D9"><f t="array" ref="D9:D1000009">B2</f></c></row></sheetData>'))
+
+
+# --- what a second reader found --------------------------------------------------------------------------------------------
+
+SALES = [481230, 512870, 390410, 610233, 455120]
+
+
+def _line(xs, ys):
+    """The slope of a straight line through these points."""
+    x, y = sum(xs) / len(xs), sum(ys) / len(ys)
+    return sum((a - x) * (b - y) for a, b in zip(xs, ys)) / sum((a - x) ** 2 for a in xs)
+
+
+def test_a_typed_commission_does_not_give_the_sales_away(go):
+    rates = [0.05, 0.07, 0.04, 0.06, 0.05]
+    rows = [["Seller", "Sales", "Rate", "Commission"], *([f"s{i}", sale, rate, round(sale * rate, 2)] for i, (sale, rate) in enumerate(zip(SALES, rates)))]
+    now = go(rows).grid()[1:]
+    shift = -_line([row[2] for row in now], [row[3] - row[2] * row[1] for row in now])
+    assert abs(now[0][1] - shift - SALES[0]) > 1000
+
+
+def test_a_typed_share_of_the_total_moves_with_it(go):
+    rows = [["Region", "Sales", "Share of total"], *([f"r{i}", sale, round(sale / sum(SALES), 4)] for i, sale in enumerate(SALES)), ["Total", sum(SALES), None]]
+    now = go(rows).grid()[1:]
+    assert now[0][1] != SALES[0] and abs(now[0][2] - now[0][1] / now[-1][1]) < 0.0001 and now[-1][1] == sum(row[1] for row in now[:-1])
+
+
+def test_a_typed_total_above_its_parts(go):
+    now = [row[1] for row in go([["Cost", "Amount"], ["Total costs", sum(SALES)], *([f"c{i}", v] for i, v in enumerate(SALES))]).grid()[1:]]
+    assert now[0] == sum(now[1:]) and now[1] != SALES[0]
+
+
+def test_a_raise_of_the_same_part_for_everybody(go):
+    pay = [92767, 50312, 41809, 38718, 32597, 82637]
+    rows = [["Who", "Current salary", "New salary"], *([f"p{i}", v, round(v * 1.03)] for i, v in enumerate(pay))]
+    now = go(rows).grid()[1:]
+    assert all(abs((row[2] - row[1]) / 0.03 - v) > 1000 for row, v in zip(now, pay)) and all(row[2] > row[1] for row in now)
+    worked = go([["Who", "Salary", "New", "Increase"], *([f"p{i}", v, round(v * 1.03), f"=C{i + 2}-B{i + 2}"] for i, v in enumerate(pay))])
+    assert said(worked, "same share of every amount")
+
+
+def test_a_variance_in_front_of_its_two_sides(go):
+    now = go([["Item", "Variance", "Budget", "Actual"], ["a", 11199, 46963, 58162], ["b", 26814, 119279, 146093], ["c", 24255, 197139, 221394]]).grid()[1:]
+    assert [row[1] for row in now] == [11199, 26814, 24255] == [row[3] - row[2] for row in now] and now[0][2] != 46963
+
+
+def test_a_chart_and_a_list_from_another_workbook(go):
+    def more(book, sheet):
+        chart = book.add_chart({"type": "line"})
+        chart.add_series({"values": "=Sheet1!$B$2:$B$4", "name": "=Sheet1!$B$1"})
+        sheet.insert_chart("D2", chart)
+        sheet.data_validation("D1", {"validate": "list", "source": "=Sheet1!$A$2:$A$4"})
+
+    def inject(held):
+        name = "xl/charts/chart1.xml"
+        held[name] = held[name].replace(b"Sheet1!$B$2:$B$4", b"'[Harbo budget.xlsx]Vexa'!$B$2:$B$4")
+        held[SHEET] = held[SHEET].replace(b"Sheet1!$A$2:$A$4", b"'[1]Harbo rates'!$A$1:$A$4")
+
+    assert "Harbo" not in go(BASE, more, inject).text
+
+
+def test_words_that_could_be_names_outside_the_cells_are_reported(go):
+    def more(book, sheet):
+        sheet.data_validation("D1", {"validate": "list", "source": ["Silver Lake", "Harbour Gate"]})
+        sheet.write_formula("D2", '=IF(B2>0,"Stone Bridge Mill","")', None, "Stone Bridge Mill")
+
+    assert said(go(BASE, more), "could be names, in formulas")
+
+
+def test_the_first_letters_of_a_removed_name_are_reported(go):
+    assert said(go([["Client", "Amount"], ["Zentrix Corp", 5100], ["Quill Demo", 6100], [None, ('=IF(LEFT(A2,5)="Zentr",1,0)', 1)]]), "part of a name")
+
+
+@pytest.mark.parametrize("code", ['"648123 $"', '0" of 648 123 $"'])
+def test_amount_written_into_a_number_format(go, code):
+    out = go(BASE, lambda book, sheet: sheet.write(1, 1, 5100, book.add_format({"num_format": code})))
+    assert "648123" not in out.text.replace(" ", "")
+
+
+def test_format_of_the_numbers_in_a_chart(go):
+    def more(book, sheet):
+        chart = book.add_chart({"type": "line"})
+        chart.add_series({"values": "=Sheet1!$B$2:$B$4", "data_labels": {"value": True, "num_format": '[>=648123]0.0,"K";0" for Harbo"'}})
+        sheet.insert_chart("D2", chart)
+
+    assert not re.search("648123|Harbo", go(BASE, more).text)
+
+
+@pytest.mark.parametrize("formula,saved", [("=100000+498123", 598123), ("=B2+1000000", 1005100), ("=B2+2000", 7100), ("=IF(B3>1000000,1,2)", 2)])
+def test_round_amounts_in_formulas(go, formula, saved):
+    out = go([*BASE, ["d", (formula, saved)]])
+    assert not re.search(r"<f>[^<]*(?:100000|1000000|2000)\b", out.parts[SHEET].decode()) or said(out, "amount")
+
+
+def test_a_limit_that_is_also_an_account_number(go):
+    out = go([["Account no", "Spent", "Flag"], [50000, 48123, ('=IF(B2>50000,"Over","OK")', "OK")], [61234, 52123, ('=IF(B3>50000,"Over","OK")', "Over")]])
+    assert "B2>50000" in out.parts[SHEET].decode().replace("&gt;", ">") and "<v>50000</v>" not in out.text
+
+
+def test_days_and_percentages_in_formulas_stay_like_those_in_the_cells(go):
+    out = go([*BASE, ["d", ('=COUNTIF(A2:A5,"<3/15/2024")', 0)], ["e", ('=VALUE("12%")', 0.12)], ["f", ('=SUMIF(A2:A5,">=2024-02-15",B2:B5)', 7)]])
+    assert not re.search("DATE_|PERCENT_", out.text) and out.grid()[6][1] is None
+
+
+def test_a_name_that_stood_for_another_file(go):
+    def inject(held):
+        held["xl/workbook.xml"] = held["xl/workbook.xml"].replace(b"Sheet1!$A$2:$B$4", b"[1]Rates!$A$1:$B$9")
+
+    out = go([*BASE, ["d", ('=VLOOKUP("b",Rates,2,FALSE)', 6200)]], lambda book, sheet: book.define_name("Rates", "=Sheet1!$A$2:$B$4"), inject)
+    assert "Rates" not in out.text and isinstance(out.grid()[4][1], int | float)
+
+
+@pytest.mark.parametrize("name", ["Zentrix", "Sales_Zentrix", "ZentrixTotal"])
+def test_a_customer_in_the_name_of_a_range(go, name):
+    out = go([["Client", "Amount"], ["Zentrix", 5100], ["Quillon", 6100]], lambda book, sheet: book.define_name(name, "=Sheet1!$B$2"))
+    assert "entrix" not in out.text
+
+
+def test_a_shared_formula_of_typed_numbers(go):
+    def inject(held):
+        held[SHEET] = held[SHEET].replace(b"<f>1200+300</f>", b'<f t="shared" ref="B5:B6" si="0">1200+300</f>').replace(b"<f>1200+300+0</f>", b'<f t="shared" si="0"/>')
+
+    out = go([*BASE, ["d", ("=1200+300", 1500)], ["e", ("=1200+300+0", 1500)]], inject=inject)
+    assert "1200" not in out.parts[SHEET].decode()
+
+
+def test_a_long_list_and_a_short_title(go):
+    names = [f"Ox{chr(97 + i)}" for i in range(26)] + [f"Ub{chr(97 + i)}" for i in range(20)]
+
+    def more(book, sheet):
+        sheet.data_validation("D1", {"validate": "list", "source": names})
+        sheet.data_validation("D2", {"validate": "any", "input_title": "Ask Oxa, Oxb, Oxc or Oxd first"})
+
+    text = go(BASE, more, known_names=names).parts[SHEET].decode()
+    assert all(len(found) <= 257 for found in re.findall(r"<formula1>(.*?)</formula1>", text)) and len(re.search(r'promptTitle="([^"]*)"', text)[1]) <= 32
+
+
+def test_a_listed_name_of_two_letters(go):
+    assert not re.search(r"\bTD\b", go([["Item", "Amount"], ["Paid to TD", 5100], ["Rent", 700]], known_names=["TD"]).text)
+
+
+def test_two_spellings_of_one_word_stay_two(go):
+    out = go([*BASE, ["d", ('=IF(A2="YES",1,0)', 0)], ["e", ('=IF(A2="Yes",1,0)', 0)]])
+    assert '"YES"' in out.parts[SHEET].decode() and '"Yes"' in out.parts[SHEET].decode()
+
+
+def test_a_day_of_birth_moves_and_other_days_stay(go):
+    def more(book, sheet):
+        day = book.add_format({"num_format": "yyyy-mm-dd"})
+        for row, (born, hired) in enumerate([(29221, 45000), (31415, 45100)], 1):
+            sheet.write(row, 1, born, day)
+            sheet.write(row, 2, hired, day)
+
+    now = go([["Employee", "Date of birth", "Hired"], ["Zentrix"], ["Quillon"]], more).parts[SHEET].decode()
+    assert "29221" not in now and "31415" not in now and "45000" in now and "45100" in now
+
+
+def test_many_codes_do_not_take_minutes(go):
+    start = time.time()
+    go([["Item", "Amount"], *([f"p{1000 + i}", 1000 + i * 7] for i in range(1000))])
+    assert time.time() - start < 40
