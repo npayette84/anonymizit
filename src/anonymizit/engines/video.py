@@ -16,6 +16,7 @@ from ..report import Report
 from ..settings import Settings
 
 NEEDS = "video needs: pip install 'anonymizit[video]'"
+PAGES = 16  # covered frames that are read again
 FACE_MARGIN = 0.12  # added on each side of a face before the ellipse is drawn around it
 
 
@@ -55,7 +56,7 @@ def _open(path: Path):
     try:
         return av.open(str(path))
     except (av.error.FFmpegError, OSError, ValueError) as error:
-        raise Unsupported(f"this video cannot be opened: {error}") from error
+        raise Unsupported("this video cannot be opened. It may be damaged") from error
 
 
 def _frames(path: Path):
@@ -83,7 +84,7 @@ def _frames(path: Path):
                 yield number, time, np.ascontiguousarray(pixels)
                 number += 1
         except av.error.FFmpegError as error:
-            raise Unsupported(f"this video is damaged after {number} frames: {error}") from error
+            raise Unsupported(f"this video is damaged after {number} frames") from error
 
 
 class _Plan:
@@ -96,6 +97,9 @@ class _Plan:
         self.times: list[float] = []
         self.size = (0, 0)
         self.readings: list[int] = []
+
+    def frames(self, sighting) -> range:
+        return range(max(0, sighting.first), min(len(self.times) - 1, sighting.last) + 1)
 
 
 def _look(source: Path, settings: Settings, finder: Finder, report: Report, review: list) -> tuple[_Plan, float]:
@@ -164,60 +168,99 @@ def _picture(path):
         raise AnonymizitError(f"the logo {path} cannot be opened: {error}") from error
 
 
-def _text(plan: _Plan, sightings, finder: Finder, settings: Settings, report: Report) -> None:
-    from .image import join_lines
+class _Lines:
+    """The text of a film: which lines stood on the screen together, and what to cover in each."""
 
-    # Lines that stood on the screen together read on from one another.
-    lines = {id(s.line): s.line for s in sightings if s.line}
-    reach = {id(s.line): s.reach for s in sightings if s.line and s.reach}
-    groups = []
-    for reading in plan.readings:
-        now = {id(s.line): s.line for s in sightings if s.line and s.first <= reading <= s.last}
-        if now:
-            groups.append(join_lines(list(now.values())))
-    finder.learn(Block(text) for text in dict.fromkeys([t for group in groups for t, _ in group] + [line.text for line in lines.values()]))
-    boxes: dict[int, dict] = defaultdict(dict)
+    def __init__(self, plan: _Plan, sightings) -> None:
+        from .image import join_lines
+
+        self.lines = {id(s.line): s.line for s in sightings if s.line}
+        self.reach = {id(s.line): s.reach for s in sightings if s.line and s.reach}
+        self.boxes: dict[int, dict] = defaultdict(dict)
+        # Lines that stood on the screen together read on from one another.
+        self.texts = []
+        for reading in plan.readings:
+            now = {id(s.line): s.line for s in sightings if s.line and s.first <= reading <= s.last}
+            self.texts += join_lines(list(now.values()))
+        self.texts += [(line.text, [(0, line)]) for line in self.lines.values()]
+
+    def _box(self, line, start: int, end: int, box, is_name: bool):
+        x0, y0, x1, y1 = box
+        tall = y1 - y0
+        box = x0 - tall // 10, y0, x1 + tall // 10, y1
+        if not is_name or id(line) not in self.reach:
+            return box
+        # Unread letters right beside a name belong to it, also when the reader kept half of a first name.
+        from_x, to_x = self.reach[id(line)]
+        words = line.text.split()
+        first = 0 if line.box[0] - from_x < tall // 3 else len(words[0]) + 1
+        last = len(line.text) - (0 if to_x - line.box[2] < tall // 3 else len(words[-1]) + 1)
+        return min(box[0], from_x) if start <= first else box[0], y0, max(box[2], to_x) if end >= last else box[2], y1
+
+    def cover(self, span, places, label: str) -> None:
+        for offset, line in places:
+            start, end = max(0, span.start - offset), min(len(line.text), span.end - offset)
+            if start < end:
+                for box in ocr.boxes_for(line, start, end):
+                    self.boxes[id(line)][self._box(line, start, end, box, span.kind in NAME_KINDS)] = label
+
+
+def _text(plan: _Plan, sightings, finder: Finder, settings: Settings, report: Report) -> None:
+    lines = _Lines(plan, sightings)
+    finder.learn(Block(text) for text in dict.fromkeys(text for text, _ in lines.texts))
     counted, left = set(), {}
-    for group in [*groups, [(line.text, [(0, line)]) for line in lines.values()]]:
-        for text, places in group:
-            for span in finder.spans(text):
-                if (span.kind, span.label) not in counted:
-                    counted.add((span.kind, span.label))
-                    report.replaced[span.kind] += 1
-                for offset, line in places:
-                    start, end = span.start - offset, span.end - offset
-                    if start < len(line.text) and end > 0:
-                        for x0, y0, x1, y1 in ocr.boxes_for(line, max(0, start), min(len(line.text), end)):
-                            more = (y1 - y0) // 10
-                            box = x0 - more, y0, x1 + more, y1
-                            if span.kind in NAME_KINDS and id(line) in reach:
-                                # Unread letters right beside a name belong to it, also when the reader kept half of a first name.
-                                from_x, to_x = reach[id(line)]
-                                words = line.text.split()
-                                cut = (y1 - y0) // 3
-                                first = 0 if line.box[0] - from_x < cut else len(words[0]) + 1
-                                last = len(line.text) - (0 if to_x - line.box[2] < cut else len(words[-1]) + 1)
-                                box = min(box[0], from_x) if start <= first else box[0], y0, max(box[2], to_x) if end >= last else box[2], y1
-                            boxes[id(line)][box] = finder.replacement(span) if settings.text == "label" else ""
-            if settings.hide_details and finder.numbers_left(text):
-                left[text] = finder.numbers_left(text)
-            if finder.maybe_names(text):
-                report.add(report.to_review, "Words on the screen could be names nobody recognized. The review folder lists them.")
+    for text, places in lines.texts:
+        for span in finder.spans(text):
+            if (span.kind, span.label) not in counted:
+                counted.add((span.kind, span.label))
+                report.replaced[span.kind] += 1
+            lines.cover(span, places, finder.replacement(span) if settings.text == "label" else "")
+        if settings.hide_details and finder.numbers_left(text):
+            left[text] = finder.numbers_left(text)
+        if finder.maybe_names(text):
+            report.add(report.to_review, "Words on the screen could be names nobody recognized. The review folder lists them.")
     if left:
         report.add(report.to_review, f"{sum(left.values())} numbers were left on the screen. Check that none points to a person or a deal.")
-    seen_logos = set()
+    _place_text(plan, sightings, _typed(sightings, lines.boxes))
+    _place_logos(plan, sightings, settings, report)
+
+
+def _typed(sightings, boxes: dict[int, dict]) -> dict[int, dict]:
+    """While a name is typed, its first letters stand there alone. What goes from a line goes from the same line with fewer letters."""
+    before = {id(s.line): id(s.grew_from.line) for s in sightings if s.line and s.grew_from is not None}
+    families: dict[int, dict] = defaultdict(dict)
+    out = {}
+    for key in {id(s.line): None for s in sightings if s.line}:
+        first, seen = key, {key}
+        while before.get(first) is not None and before[first] not in seen:
+            first = before[first]
+            seen.add(first)
+        out[key] = families[first]
+        for box, label in boxes.get(key, {}).items():
+            families[first].setdefault(box, label)
+    return out
+
+
+def _place_text(plan: _Plan, sightings, boxes: dict[int, dict]) -> None:
     for sighting in sightings:
-        for frame in range(max(0, sighting.first), min(len(plan.times) - 1, sighting.last) + 1):
-            if sighting.logo:
-                plan.blocks[frame].append(sighting.place(frame, sighting.box))
-            else:
-                for box, label in boxes.get(id(sighting.line), {}).items():
-                    plan.text[frame].append((sighting.place(frame, box), label))
+        for box, label in boxes.get(id(sighting.line), {}).items() if sighting.line else ():
+            for frame in plan.frames(sighting):
+                plan.text[frame].append((sighting.place(frame, box), label))
+
+
+def _place_logos(plan: _Plan, sightings, settings: Settings, report: Report) -> None:
+    from ..screen import CODE
+
+    seen = {s.logo for s in sightings if s.logo}
+    for sighting in sightings:
         if sighting.logo:
-            seen_logos.add(sighting.logo)
-    if seen_logos:
-        report.replaced["LOGO"] += len(seen_logos)
-    missing = {Path(p).name for p in settings.logos} - seen_logos
+            for frame in plan.frames(sighting):
+                plan.blocks[frame].append(sighting.place(frame, sighting.box))
+    if CODE in seen:
+        report.pictures_covered.append("QR codes or barcodes on the screen")
+    if seen - {CODE}:
+        report.replaced["LOGO"] += len(seen - {CODE})
+    missing = {Path(p).name for p in settings.logos} - seen
     if missing:
         report.add(report.to_review, f"{len(missing)} of the logos you showed were not found in the video. Check that they are not there in another form.")
 
@@ -366,6 +409,12 @@ def _write(source: Path, target: Path, plan: _Plan, settings: Settings, heard, h
 # --- checking -------------------------------------------------------------------------------------
 
 
+def _spread(readings: list[int], most: int) -> list[int]:
+    """A sample over the whole film, with its last reading in it."""
+    step = max(1, -(-len(readings) // most))
+    return sorted(set(readings[::-step]))
+
+
 class _Inspector:
     """Looks at the covered frames with the same finders. What it still finds is covered in a second round."""
 
@@ -373,8 +422,7 @@ class _Inspector:
         self.plan, self.finder, self.read_text = plan, finder, read_text
         self.step = max(1, round(rate / 4))
         self.spread = self.step * 2
-        with_text = [r for r in plan.readings if plan.text.get(r)]
-        self.pages = set(with_text[:: max(1, -(-len(with_text) // 8))]) if read_text else set()
+        self.pages = _spread(plan.readings, PAGES) if read_text else []
         self.frames_seen = self.pages_read = self.left = 0
 
     def __call__(self, number: int, pixels: np.ndarray) -> None:
@@ -396,7 +444,10 @@ class _Inspector:
             for line in ocr.read(Image.fromarray(pixels[:, :, ::-1])):
                 if self.finder.leaks(line.text):
                     self.left += 1
-                    for n in near:
+                    # Nobody looked at the frames up to the pages before and after this one.
+                    at = self.pages.index(number)
+                    until = self.pages[at + 1] if at + 1 < len(self.pages) else last + 1
+                    for n in range(self.pages[at - 1] + 1 if at else 0, until):
                         self.plan.text[n].append((line.box, ""))
 
 
@@ -476,5 +527,5 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
             report.add(report.to_review, f"{spots} spots looked a little like a face and were left. possible-faces.html in the review folder shows them.")
     report.checked.append(f"{inspector.frames_seen} covered frames were searched again for faces")
     if inspector.pages_read:
-        report.checked.append(f"{inspector.pages_read} covered frames were read again and searched for every original value")
+        report.checked.append(f"{inspector.pages_read} covered frames, spread over the film, were read again and searched for what was found")
     report.checked.append("The result holds no other track and no metadata from the source")

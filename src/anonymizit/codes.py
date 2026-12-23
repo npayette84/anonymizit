@@ -32,20 +32,20 @@ def _corners(answer) -> list:
     return [] if not found or points is None else [np.asarray(p, float).reshape(-1, 2) for p in points]
 
 
-def find(image: Image.Image | np.ndarray) -> list[Boxed]:
+def find(image: Image.Image | np.ndarray, scales: tuple[float, ...] = (1, 2, 0.5)) -> list[Boxed]:
     """A box around every code, with its quiet edge."""
     if not available():
         return []
     import cv2
 
-    grey = np.ascontiguousarray(np.asarray(image.convert("L")) if isinstance(image, Image.Image) else cv2.cvtColor(image, cv2.COLOR_RGB2GRAY))
+    grey = np.ascontiguousarray(np.asarray(image.convert("L")) if isinstance(image, Image.Image) else cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_RGB2GRAY))
     height, width = grey.shape
     if min(grey.shape) < 21:  # the smallest QR code has 21 dots a side
         return []
     square, striped = _readers()
     boxes = []
     # The readers miss small codes and very large ones, so each size is tried.
-    for scale in (1, 2, 0.5):
+    for scale in scales:
         if max(grey.shape) * scale > MAX_SIDE or min(grey.shape) * scale < 21:
             continue
         shown = grey if scale == 1 else cv2.resize(grey, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
