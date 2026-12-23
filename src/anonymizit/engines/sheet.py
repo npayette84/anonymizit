@@ -98,11 +98,15 @@ def _put(cell, value: object) -> None:
 def _new_sum(text: str, total: Decimal, chance: random.Random) -> str:
     """=1200+300 with other numbers in it, and with the new total."""
     old = [Decimal(term.replace(" ", "")) for term in re.findall(r"[+-]?\s*[\d.]+", text)]
-    new = []
-    for term in old[:-1]:
-        grain = Decimal(1).scaleb(max(term.normalize().as_tuple().exponent, -2))
-        new.append((term * Decimal(repr(round(chance.uniform(0.5, 1.6), 3)))).quantize(grain) if grain < abs(term) else term)
-    new.append(total - sum(new))
+    for _ in range(20):
+        new = []
+        for term in old[:-1]:
+            size = term.normalize()
+            grain = Decimal(1).scaleb(max(min(size.as_tuple().exponent, size.adjusted() - 1), -2))  # 100,000 becomes 73,000, and not 100,000 again
+            new.append((term * Decimal(repr(round(chance.uniform(0.5, 1.6), 3)))).quantize(grain))
+        new.append(total - sum(new))
+        if not any(a == b and a for a, b in zip(old, new)) and (new[-1] < 0) == (old[-1] < 0):
+            break
     return "".join(("+" if i and term >= 0 else "") + _plain(term) for i, term in enumerate(new))
 
 
@@ -206,8 +210,8 @@ def _report_gaps(plan: Plan, places: _Places, report: Report) -> None:
         report.add(report.to_review, f"Differences that are not the same any more: {places(moved)}.")
     if results:
         report.add(report.to_review, f"Profits, balances and other results moved on purpose: {places(results)}. With --gaps all they stay, and then the real ones are in the file.")
-    if exact and plan.new:
-        report.add(report.limits, "Differences are real. Somebody who knows one real number of a table can work out the others in it.")
+    if plan.new:
+        report.add(report.limits, "Numbers that stand together move together, so differences between them are real. Somebody who knows one real number of a table can work out the others in it.")
 
 
 def _report_rules(planner: Planner, plan: Plan, places: _Places, report: Report) -> None:
@@ -228,6 +232,8 @@ def _report_left(workbook: Workbook, plan: Plan, places: _Places, report: Report
         cells = [cell for cell in cells if cell not in plan.new]
         if cells:
             report.add(report.to_review, f"Left as they were, {what}: {len(cells)}, in {places(cells)}.")
+    if plan.given_away:
+        report.add(report.to_review, f"Differences that are the same share of every amount, like a raise of 3% for everybody. From these the real amounts can be worked out: {places(plan.given_away)}.")
     if plan.same_results:
         report.add(report.to_review, f"Results that are still the real ones, because the differences around them are exact: {places(plan.same_results)}.")
     if plan.beside_zero:
@@ -357,6 +363,14 @@ def _clean_links_of_shapes(package: Package, texts: Texts) -> None:
             drop(anchor)
 
 
+def _seed(package: Package) -> bytes:
+    """The same workbook gets the same shifts, also when it was packed again at another time."""
+    found = hashlib.sha256()
+    for name in sorted(package.raw):
+        found.update(name.encode() + b"\0" + package.raw[name] + b"\0")
+    return found.digest()
+
+
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:
     package = open_clean(source, ".xlsx", report)
     hidden.clean_properties(package, report)
@@ -378,7 +392,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     texts.settle([block.text for block in shown.blocks()])
     texts.rename()
 
-    planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", hashlib.sha256(source.read_bytes()).digest())
+    planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", _seed(package))
     codes = _codes(workbook, texts)
     texts.codes = _new_codes(set(codes.values()), planner)
     if settings.hide_details:

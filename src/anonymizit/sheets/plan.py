@@ -71,6 +71,7 @@ class Plan:
     gaps: list[Gap] = field(default_factory=list)
     kept_real: list[Cell] = field(default_factory=list)  # a gap leaves them no room
     beside_zero: list[Cell] = field(default_factory=list)  # and here the gap to an empty or 0 cell is the number
+    given_away: list[Cell] = field(default_factory=list)  # gaps that are the same share of every amount
     same_results: list[Cell] = field(default_factory=list)  # results that could not move, whatever the numbers do
     left_alone: dict[str, list[Cell]] = field(default_factory=lambda: defaultdict(list))
     before: Values | None = None
@@ -149,6 +150,7 @@ class Planner:
         self._steps: dict[Cell, Fraction] = {}
         self._scales: dict[tuple[Cell, int], tuple[float, Fraction]] = {}
         self._turn = -1
+        self._pairs: list[tuple[Cell, Cell]] = []  # neighbours that move apart
         self.typed: dict[Cell, float] = {}
         ratios = []
         for i, sheet in enumerate(book.sheets):
@@ -244,6 +246,7 @@ class Planner:
         if move:
             plan.beside_zero = self._beside_zero()
             plan.same_results = self._same_results()
+            plan.given_away = self._given_away()
         for cell in self.inferred if move else ():
             known, value = plan.after.known(cell)
             if known and is_number(value) and not _close(value, self.before.cell(cell)):
@@ -580,11 +583,22 @@ class Planner:
             if family is not None:
                 join(family, cell)
         where = set(loose)
+        apart = self._in_proportion(where)
+        self._pairs = [(cell, other) for cell in sorted(where) for key, other in _neighbours(cell) if key in apart and other in where]
         for cell in sorted(loose):
-            for other in ((cell[0], cell[1], cell[2] - 1), (cell[0], cell[1] - 1, cell[2])):
-                if other in where and self.shapes.get(cell) == self.shapes.get(other) and self._near(cell, other) and self._about(cell)[0] == self._about(other)[0]:
+            for key, other in _neighbours(cell):
+                if other in where and key not in apart and self.shapes.get(cell) == self.shapes.get(other) and self._near(cell, other) and self._about(cell)[0] == self._about(other)[0]:
                     join(other, cell)
         return {cell: find(cell) for cell in self.typed}
+
+    def _in_proportion(self, cells: set[Cell]) -> set[tuple[int, int, int]]:
+        """New pay that is 3% above the old pay in every line. With one shift for both, 3% of the difference would give each salary away."""
+        shares: dict[tuple[int, int, int], list[float]] = defaultdict(list)
+        for sheet, row, column in cells:
+            for key, other in _neighbours((sheet, row, column)):
+                if other in cells and self.typed[other]:
+                    shares[key].append(self.typed[sheet, row, column] / self.typed[other])
+        return {key for key, found in shares.items() if len(found) >= 3 and _steady(found) and abs(statistics.median(found) - 1) > 0.002}
 
     def _near(self, a: Cell, b: Cell) -> bool:
         x, y = abs(self.typed[a]), abs(self.typed[b])
@@ -710,6 +724,9 @@ class Planner:
         after = self._work_out(new)
         real = sum(1 for cell, value in self.typed.items() if value and not moved[cell] and shifts.follows.get(cell) != {})
         turned = sum(1 for cell, value in new.items() if self.typed[cell] and (value < 0) != (self.typed[cell] < 0))
+        for cell, other in self._pairs:  # a raise does not become a cut
+            now = [float(new.get(one, self.typed[one])) for one in (cell, other)]
+            turned += (now[0] < now[1]) != (self.typed[cell] < self.typed[other])
         for cell in self._results():
             (known, a), (still_known, b) = self.before.known(cell), after.known(cell)
             if known and still_known and is_number(a) and is_number(b) and a:
@@ -727,6 +744,19 @@ class Planner:
             if was and now is not None and _close(was, now) and any(Gap(gap.cell, gap.at, side, (), gap.kind).amount(self.plan.before) == 0 for side in (gap.left, gap.right)):
                 found.append(gap.cell)
         return found
+
+    def _given_away(self) -> list[Cell]:
+        """A raise of 3% in every line: who sees the raise knows the salary."""
+        lines: dict[tuple, list[tuple[Cell, float]]] = defaultdict(list)
+        for gap in self.plan.gaps:
+            if gap.rule or gap.kind == RESULT or not gap.moves:
+                continue
+            was, now = gap.amount(self.plan.before), gap.amount(self.plan.after)
+            base = Gap(gap.cell, gap.at, gap.right, (), gap.kind).amount(self.plan.before)
+            if was and base and now is not None and _close(was, now):
+                for line in ((gap.cell[0], "column", gap.cell[2]), (gap.cell[0], "row", gap.cell[1])):
+                    lines[line].append((gap.cell, was / base))
+        return sorted({cell for found in lines.values() if len(found) >= 3 and _steady([share for _, share in found]) for cell, _ in found})
 
     def _same_results(self) -> list[Cell]:
         shown = {gap.cell for gap in self.plan.gaps if gap.kind != RESULT and not gap.rule}
@@ -796,6 +826,17 @@ def _close(a: object, b: object) -> bool:
 def _shared(a: Fraction, b: Fraction) -> Fraction:
     """The smallest number that both go into."""
     return Fraction(math.lcm(a.numerator * b.denominator, b.numerator * a.denominator), a.denominator * b.denominator)
+
+
+def _neighbours(cell: Cell) -> tuple[tuple[tuple[int, int, int], Cell], ...]:
+    """The cells to the left and above, each with the column or the line that the two belong to."""
+    sheet, row, column = cell
+    return ((sheet, 1, column), (sheet, row, column - 1)), ((sheet, 0, row), (sheet, row - 1, column))
+
+
+def _steady(shares: list[float]) -> bool:
+    middle = statistics.median(shares)
+    return bool(middle) and max(shares) - min(shares) <= 0.03 * abs(middle)
 
 
 def _is_typed(side: tuple[Node, ...]) -> bool:
