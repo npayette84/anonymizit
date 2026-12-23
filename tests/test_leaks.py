@@ -252,7 +252,7 @@ def test_a_name_in_front_of_a_list_item(tmp_path):
 def test_words_of_the_file_format_stay(tmp_path):
     """A company called Square is no reason to break wrap="square"."""
     source = word(tmp_path, '<w:pPr><w:pBdr><w:top w:val="single" w:sz="4"/></w:pBdr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:highlight w:val="darkGreen"/></w:rPr><w:t>Hello</w:t></w:r>')
-    known = ["Single", "Center", "person: Joe Green | Green"]
+    known = ["Single", "Center", "person: Joe Green | Green", "Space", "Creator", "Title", "Modified"]
     assert survivors(source, ['"single"', '"center"', '"darkGreen"'], known_names=known) == ['"single"', '"center"', '"darkGreen"']
 
 
@@ -267,6 +267,8 @@ def test_a_modern_text_box_stays_one(tmp_path):
     '<w:r xmlns:dupuis="urn:x" dupuis:a="1"><w:t>Hello</w:t></w:r>',
     '<w:r xmlns:x="http://dupuis.example/x" x:a="1"><w:t>Hello</w:t></w:r>',
     '<w:r><dupuis xmlns="urn:x"/><w:t>Hello</w:t></w:r>',
+    '<w:r><x:dupuis xmlns:x="http://www.w3.org/1999/xhtml"/><w:t>Hello</w:t></w:r>',
+    '<w:r xmlns:x="http://www.w3.org/1999/xhtml" x:dupuis="1"><w:t>Hello</w:t></w:r>',
     '<w:r xmlns:x="http://purl.org/dupuis/1" x:a="1"><w:t>Hello</w:t></w:r>',
     '<w:r xmlns:x="http://schemas.dupuis.example/1" x:a="1"><w:t>Hello</w:t></w:r>',
 ])

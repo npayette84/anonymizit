@@ -114,6 +114,9 @@ _FORMAT_ADDRESS = re.compile(
     r"http://schemas\.(?:openxmlformats\.org|microsoft\.com|libreoffice\.org)/[\w./#-]*|http://www\.w3\.org/(?:XML/1998/namespace|TR/REC-html40|(?:19|20)\d\d/[\w./#-]*)|http://purl\.org/dc/(?:terms|elements/1\.1|dcmitype)/"
     r"|http://(?:customooxmlschemas\.google\.com|www\.wps\.cn/officeDocument)/[\w./#-]*|urn:schemas-microsoft-com(?::[a-z]+)*(?:#\w+)?|\{[0-9A-Fa-f-]{36}\}"
 )
+_OFFICE_NAMESPACES = ("http://schemas.openxmlformats.org/", "http://schemas.microsoft.com/", "urn:schemas-microsoft-com:")
+# Names from XML itself and from the properties of a file, like xml:space and dc:title.
+_SHARED_NAMES = {"space", "lang", "type", "schemaLocation", "title", "subject", "creator", "description", "identifier", "language", "created", "modified"}
 _PREFIX_LISTS = {"Requires", "Ignorable", "ProcessContent", "MustUnderstand"}
 # Always words of a person, whatever they look like.
 _WORDS = {"descr", "title", "alt", "string", "prompt"}
@@ -459,6 +462,12 @@ def drop_drawings(package: Package, report: Report) -> None:
 # --- the whole file ------------------------------------------------------------------------------------
 
 
+def _foreign_names(element) -> list[str]:
+    """What the element and its attributes are called, if Office did not name them. Nothing here cleans such a name, so the last check has to see it."""
+    names = [etree.QName(tag) for tag in (element.tag, *(key for key in element.attrib if key[0] == "{"))]
+    return [n.localname for n in names if not (n.namespace or "").startswith(_OFFICE_NAMESPACES) and n.localname not in _SHARED_NAMES]
+
+
 def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
     """Every string a reader could pull out of the file, part by part."""
     for name, root in package.xml.items():
@@ -466,8 +475,7 @@ def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
         for element in root.iter():
             texts += [t for t in (element.text, element.tail) if t and t.strip()]
             if isinstance(element.tag, str):
-                if not _FORMAT_ADDRESS.fullmatch(etree.QName(element).namespace or ""):
-                    texts.append(local(element))
+                texts += _foreign_names(element)
                 texts += [in_words(v) if _is_font(element, key) else v for key, v in element.attrib.items() if key in _WORDS or _is_font(element, key) or not is_code(element, key, v)]
         # The sign keeps two texts apart. The words of two cells beside each other are no name.
         yield name, "\n\ufffc\n".join(texts)
