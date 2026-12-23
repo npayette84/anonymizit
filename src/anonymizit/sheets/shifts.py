@@ -77,6 +77,10 @@ class Shifts:
         for key in row:
             self._users.setdefault(key, set()).add(pivot)
 
+    def is_free(self, key: Key) -> bool:
+        """No other number goes along with this one."""
+        return key not in self.follows and not self._users.get(key)
+
     def family(self, key: Key) -> Key | None:
         """The free number that this one simply goes along with. None when it follows several, or cannot move."""
         row = self.follows.get(key)

@@ -166,7 +166,7 @@ def test_a_sum_of_typed_numbers_moves_too(workbook):
         held[name] = held[name].replace(b"<f>1200+345</f><v></v>", b"<f>1200+345</f><v>1545</v>").replace(b't="str"', b"")
 
     text = everything(run(rebuilt(source, saved)).output)
-    assert "1200+345" not in text and re.search(r"<f>\d+\+345</f>", text)
+    assert "1200" not in text and "+345" not in text and re.search(r"<f>\d+\+\d+</f>", text)
 
 
 def test_a_long_running_balance(workbook):

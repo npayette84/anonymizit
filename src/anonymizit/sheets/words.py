@@ -15,26 +15,31 @@ def _words(*lines: str) -> re.Pattern:
 
 # All of these are compared without accents and in small letters.
 GAP = _words(
-    r"varianc\w*|variation\w*|var|differences?|diff|gaps?|delta|change|vs|versus|against|over under|shortfall|increase|decrease|growth|deviation|savings?|δ|above|below|minus|less than|compared?",
-    r"ecarts?|differentiel|hausse|baisse|augmentation|diminution|croissance|evolution|contre|manque a gagner|economies?|par rapport|depassement|moins",
+    r"varianc\w*|variation\w*|var|differences?|diff|gaps?|delta|change|vs|versus|against|over under|shortfall|increase|decrease|growth|deviation|savings?|δ|above|below|minus|less than|compared?|headroom|remaining|left|available|unspent|to go",
+    r"ecarts?|differentiel|hausse|baisse|augmentation|diminution|croissance|evolution|contre|manque a gagner|economies?|par rapport|depassement|moins|marge de manoeuvre|reste|restante?s?|disponibles?",
 )
 RESULT = _words(
     r"profits?|margins?|net|incomes?|earnings|ebitd?a?|surplus|deficit|loss|cash|closing|ending|book value|equity|contribution|gross|subtotal|total",
     r"benefices?|marges?|resultats?|encaisse|tresorerie|cloture|excedent|pertes?|baiia|baii|valeur comptable|brute?|liquidites?|sous total",
 )
 QUANTITY = _words(
-    r"qty|quantit\w+|units?|hours?|hrs?|days|weeks|months|years|headcount|employees?|staff|fte|people|count|volume|weight|kg|km|miles|pieces|items|nb|number of \w+|nbr",
-    r"qte|unites?|heures?|jours|semaines|nombre de mois|annees|ans|effectifs?|employes?|etp|personnes|nombre|poids|articles",
+    r"qty|quantit\w+|units?|hours?|hrs?|days|weeks|months|years|headcount|employees?|staff|fte|people|count|volume|weight|kg|km|miles|pieces|items|sq ft|sqft|sf|square feet|area|shares|seats|beds|nights|tonnes?|tons|litres?|gallons|lbs|life|term|nb|number of \w+|nbr",
+    r"qte|unites?|heures?|jours|semaines|nombre de mois|annees|ans|effectifs?|employes?|etp|personnes|nombre|poids|articles|pi2|superficie|actions|places|lits|nuits|duree|vie utile",
 )
 MONEY = _words(
-    r"price|cost|costs|rate|amounts?|fees?|salar\w+|wages?|pay|revenues?|sales|budget|actual|forecast|spend|spent|expenses?|cad|usd|eur|dollars?|invoiced|paid|total",
-    r"prix|couts?|tarifs?|montants?|frais|honoraires|salaires?|revenus?|ventes|reel|previsions?|depenses?|paye",
+    r"price|cost|costs|rate|amounts?|fees?|salar\w+|wages?|pay|revenues?|sales|budget|actual|forecast|spend|spent|expenses?|cad|usd|eur|dollars?|invoiced|paid|total|values?|balance|rent|due|costs?|budgeted|owing|bonus|commissions?",
+    r"prix|couts?|tarifs?|montants?|frais|honoraires|salaires?|revenus?|ventes|reel|previsions?|depenses?|paye|valeurs?|soldes?|loyers?|du|primes?",
 )
-# Columns whose numbers name something instead of counting it.
-CODE = _words(
-    r"id|ids|code|number|no|num|ref|reference|account|acct|invoice|po|order|contract|gl|sku|phone|tel|mobile|fax|sin|ssn|employee id|client id|customer id|postal|zip|serial|card|claim|policy|file|ticket|project",
-    r"numero|n|compte|facture|commande|contrat|matricule|telephone|cellulaire|nas|dossier|carte|projet|police|serie",
+# Columns whose numbers name something instead of counting it: "Invoice no", "Compte", "ID". Not "Contract value".
+_NUMBERED = (
+    r"account|acct|invoice|bill|po|purchase order|order|contract|gl|gl account|sku|item|product|part|serial|phone|telephone|tel|mobile|cell|fax|sin|ssn|employee|client|customer|vendor|supplier|member|patient|student|card|claim|policy|file|case|ticket|project|job|cost cent(?:er|re)|unit"
+    r"|compte|facture|commande|bon de commande|contrat|client|fournisseur|employe|membre|patient|etudiant|carte|reclamation|police|dossier|projet|piece|produit|article|cellulaire|telecopieur|nas|centre de couts"
 )
+CODE = re.compile(
+    rf"(?:id|ids|code|codes|no|nos|num|number|numero|nbr|matricule|reference|ref|postal code|zip|zip code|account|acct|invoice|po|gl|sku|phone|telephone|tel|mobile|cell|fax|sin|ssn|serial|compte|facture|commande|cellulaire|telecopieur|nas|code postal|tracking)"
+    rf"|(?:{_NUMBERED}) (?:id|ids|code|codes|no|nos|num|number|numbers|nbr|n|ref|reference)|(?:id|no|n|num|numero|code|ref|reference|number) (?:(?:de|du|d|of|the|la|l) )*(?:{_NUMBERED})s?"
+)
+BIRTH = _words(r"birth ?(?:date|day)|date of birth|dob|born", r"naissance|ne le|ddn")
 RATE = _words(r"rate|share|percent|percentage|pct|factor|ratio|probability|discount|tax|margin|growth|taux|part|pourcentage|facteur|probabilite|rabais|taxe|marge|croissance")
 YEAR = _words(r"years?|fy|fiscal|annees?|ans?|exercices?|period|periode")
 INDEX = _words(r"line|row|item|rank|no|n|num|number|week|month|day|quarter|period|step|version|ligne|rang|semaine|mois|jour|trimestre|periode|etape")
@@ -47,7 +52,7 @@ NAME_HEADS = (
     ("COMPANY", r"(?:client|customer|vendor|supplier|company|payee|payer|partner|subcontractor|contractor|manufacturer|carrier|counterparty|lender|landlord|insurer|competitor|bank|organi[sz]ation|firm|merchant|distributor)s?(?: names?)?"
                 r"|(?:client|fournisseur|entreprise|compagnie|societe|beneficiaire|partenaire|sous traitant|fabricant|transporteur|preteur|locateur|assureur|concurrent|banque|organisation|distributeur|marchand)s?|nom du (?:client|fournisseur)|legal entity|entity|entite|subsidiary|filiale"),
     ("PRODUCT", r"(?:product|brand|product line|trade ?name)s?(?: names?)?|(?:produit|marque|gamme)s?|nom du produit"),
-    ("PLACE", r"(?:site|location|city|town|plant|branch|store|office|warehouse|facility|building|property|destination|origin)s?(?: names?)?|(?:ville|usine|succursale|magasin|bureau|entrepot|immeuble|emplacement|etablissement)s?"),
+    ("PLACE", r"(?:site|territory|region|location|city|town|plant|branch|store|office|warehouse|facility|building|property|destination|origin)s?(?: names?)?|(?:ville|territoire|region|usine|succursale|magasin|bureau|entrepot|immeuble|emplacement|etablissement)s?"),
     ("NAME", r"(?:project|program|initiative|campaign|deal|engagement|portfolio)s?(?: names?)?|(?:projet|programme|campagne|mandat|initiative)s?|nom du projet"),
     ("ADDRESS", r"(?:street |mailing |billing |shipping )?address(?:es)?|adresses?"),
     ("JOB_TITLE", r"job titles?|titles?|positions?|roles?|job|occupation|poste (?:occupe|actuel)|titre(?: du poste| d emploi)?|fonctions?"),
@@ -102,6 +107,10 @@ class Labels:
             if len(left[items[at][0]]) > 1:
                 return items[at][1]
         return ""
+
+
+def is_code(text: str) -> bool:
+    return bool(CODE.fullmatch(plain(text)))
 
 
 def says(shape: re.Pattern, text: str) -> bool:

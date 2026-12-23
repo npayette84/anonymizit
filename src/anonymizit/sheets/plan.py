@@ -6,6 +6,7 @@ Kept in this order: the gaps that the workbook works out, no real number left in
 
 from __future__ import annotations
 
+import math
 import random
 import statistics
 from collections import defaultdict
@@ -15,29 +16,53 @@ from decimal import Decimal
 from fractions import Fraction
 
 from . import words
-from .book import Book, Cell, Problem, Unknown, Values
+from .book import Book, Cell, Formula, Problem, Sheet, Unknown, Values, number
 from .book import At as Position
 from .follow import STEADY, Follow, NotSteady
-from .formula import Call, Node, NotReadable, Place, Rows, Several, Sign, Sum, Value, read
-from .functions import FUNCTIONS
+from .formula import Call, Node, NotReadable, Place, Several, Sign, Sum, Value, read
+from .functions import FUNCTIONS, branch, one
+from .infer import Inferred
 from .shifts import Shifts
 
 SURE, LIKELY, RESULT = "sure", "likely", "result"
 _COMPARE = {"<", ">", "<=", ">=", "=", "<>"}
-_MOST_TRIES, _LEAST_TRIES, _WORK = 40, 4, 100_000
+_MOST_TRIES, _WORK = 40, 25_000_000
 _MOST_RESULTS = 300
+_FEW = 12  # offers beside each other, and not a long list
+_ERRORS = (NotSteady, Unknown, Problem, NotReadable, ArithmeticError, ValueError, RecursionError)
+# The arguments that say which cell to take, or how many. A number typed for one of them is a choice, not an amount.
+_CHOOSES = {
+    "CHOOSE": (0,), "INDEX": (1, 2), "VLOOKUP": (0, 2), "HLOOKUP": (0, 2), "XLOOKUP": (0,), "MATCH": (0,), "XMATCH": (0,), "LOOKUP": (0,), "OFFSET": (1, 2, 3, 4), "SWITCH": (0,), "ROUND": (1,), "ROUNDUP": (1,), "ROUNDDOWN": (1,),
+    "EDATE": (1,), "EOMONTH": (1,), "DATE": (0, 1, 2), "LEFT": (1,), "RIGHT": (1,), "MID": (1, 2), "SUMIF": (1,), "COUNTIF": (1,), "AVERAGEIF": (1,), "SUMIFS": (2, 4, 6, 8, 10), "COUNTIFS": (1, 3, 5, 7, 9), "AVERAGEIFS": (2, 4, 6, 8),
+    "MAXIFS": (2, 4, 6), "MINIFS": (2, 4, 6), "LARGE": (1,), "SMALL": (1,), "PMT": (1,), "PV": (1,), "FV": (1,),
+}
+QUANTITIES = "quantities, prices and rates that amounts are multiplied by"
 
 
 @dataclass(frozen=True)
 class Gap:
-    """left - right, somewhere in the formula of a cell."""
+    """One or more parts less one or more others, somewhere in the formula of a cell."""
 
     cell: Cell
     at: Position
-    left: Node
-    right: Node
+    left: tuple[Node, ...]
+    right: tuple[Node, ...]
     kind: str
     rule: bool = False  # a comparison like B2>C2, which shows no gap itself
+
+    @property
+    def moves(self) -> bool:
+        """Not when one side is typed into the formula, like the 1 of 1-B2/C2."""
+        return not _is_typed(self.left) and not _is_typed(self.right)
+
+    def amount(self, values: Values) -> float | None:
+        try:
+            return sum(self._side(values, self.left)) - sum(self._side(values, self.right))
+        except _ERRORS:
+            return None
+
+    def _side(self, values: Values, side: tuple[Node, ...]) -> list[float]:
+        return [number(one(values, self.at, node)) for node in side]
 
 
 @dataclass
@@ -45,6 +70,7 @@ class Plan:
     new: dict[Cell, Decimal] = field(default_factory=dict)  # the numbers that change
     gaps: list[Gap] = field(default_factory=list)
     kept_real: list[Cell] = field(default_factory=list)  # a gap leaves them no room
+    beside_zero: list[Cell] = field(default_factory=list)  # and here the gap to an empty or 0 cell is the number
     left_alone: dict[str, list[Cell]] = field(default_factory=lambda: defaultdict(list))
     before: Values | None = None
     after: Values | None = None
@@ -70,9 +96,7 @@ def _sequence(book: Book, cell: Cell) -> bool:
 
 def is_code(cell: Cell, value: float, shape: str, labels: words.Labels) -> bool:
     """A number that names something, like an invoice number."""
-    if shape not in {"plain", "text"} or value != int(value) or value < 0:
-        return False
-    return words.says(words.CODE, labels.heading(cell)) and not words.says(words.MONEY, labels.heading(cell))
+    return shape in {"plain", "text"} and value == int(value) and value >= 0 and words.is_code(labels.heading(cell) or labels.left(cell))
 
 
 def why_left(book: Book, cell: Cell, shape: str, labels: words.Labels) -> str | None:
@@ -96,26 +120,26 @@ def why_left(book: Book, cell: Cell, shape: str, labels: words.Labels) -> str | 
     return None
 
 
-def tree_nodes(node: Node | None) -> Iterator[Node]:
-    if node is None:
-        return
-    yield node
-    parts: tuple = ()
+def direct_parts(node: Node) -> tuple[Node | None, ...]:
     if isinstance(node, Call):
-        parts = node.args
-    elif isinstance(node, Sum):
-        parts = node.left, node.right
-    elif isinstance(node, Sign):
-        parts = (node.inner,)
-    elif isinstance(node, Several):
-        parts = node.places
-    for part in parts:
-        yield from tree_nodes(part)
+        return node.args
+    if isinstance(node, Sum):
+        return node.left, node.right
+    if isinstance(node, Sign):
+        return (node.inner,)
+    return node.places if isinstance(node, Several) else ()
+
+
+def tree_nodes(node: Node | None) -> Iterator[Node]:
+    if node is not None:
+        yield node
+        for part in direct_parts(node):
+            yield from tree_nodes(part)
 
 
 class Planner:
     def __init__(self, book: Book, shapes: dict[Cell, str], everything: bool, seed: bytes) -> None:
-        self.book, self.shapes, self.everything = book, shapes, everything
+        self.shapes, self.everything = shapes, everything
         self.random = random.Random(seed)
         self.labels = words.Labels(book)
         self.plan = Plan()
@@ -124,14 +148,8 @@ class Planner:
         self._steps: dict[Cell, Fraction] = {}
         self._scales: dict[tuple[Cell, int], tuple[float, Fraction]] = {}
         self._turn = -1
-        self.trees: dict[Cell, tuple[Node, Position]] = {}
-        for i, sheet in enumerate(book.sheets):
-            for place, formula in sheet.formulas.items():
-                try:
-                    self.trees[(i, *place)] = read(formula.text), Position(i, *place, formula.moved)
-                except (NotReadable, RecursionError):
-                    pass
         self.typed: dict[Cell, float] = {}
+        ratios = []
         for i, sheet in enumerate(book.sheets):
             for place, value in sheet.values.items():
                 cell = (i, *place)
@@ -140,24 +158,93 @@ class Planner:
                 why = why_left(book, cell, shapes.get(cell, "plain"), self.labels)
                 if why:
                     self.plan.left_alone[why].append(cell)
+                    if why == "percentages and rates":
+                        ratios.append(cell)
                 else:
                     self.typed[cell] = float(value)
-        self.before = Values(book, FUNCTIONS)
-        self.before.run()
+        self.inferred: dict[Cell, str] = {}
+        self.book = self._with_typed_results(book, ratios)
+        self.trees: dict[Cell, tuple[Node, Position]] = {}
+        for i, sheet in enumerate(self.book.sheets):
+            for place, formula in sheet.formulas.items():
+                try:
+                    self.trees[(i, *place)] = read(formula.text), Position(i, *place, formula.moved)
+                except (NotReadable, RecursionError):
+                    pass
+        self._leave_choices()
         self.decisions = {cell: list(kept) for cell, kept in self.before.decisions.items()}
 
-    def make(self, move: bool = True) -> Plan:
-        """With move=False nothing moves, because the numbers may stay."""
+    def _with_typed_results(self, book: Book, ratios: list[Cell]) -> Book:
+        """Totals and differences that are typed get the formula they follow from, for the planning only."""
+        self.before = Values(book, FUNCTIONS)
+        self.before.run()
+        formulas = Inferred(book, self.before, self.typed, ratios, self.labels).formulas
+        for _ in range(3):
+            if not formulas:
+                return book
+            sheets = []
+            for i, sheet in enumerate(book.sheets):
+                mine = {cell[1:]: Formula(text) for cell, text in formulas.items() if cell[0] == i}
+                sheets.append(Sheet(sheet.name, {p: v for p, v in sheet.values.items() if p not in mine}, {**sheet.formulas, **mine}, sheet.hidden_rows))
+            new = Book(sheets, book.names, list(book.tables.values()), book.starts_1904)
+            values = Values(new, FUNCTIONS)
+            values.run()
+            # Two that follow from each other have no value now. Such a pair is left as it was typed.
+            wrong = [cell for cell in formulas if not values.known(cell)[0] or not _close(values.known(cell)[1], book.sheets[cell[0]].values[cell[1:]])]
+            if not wrong:
+                self.before, self.inferred = values, formulas
+                for cell in formulas:
+                    self.typed.pop(cell, None)
+                self.plan.left_alone["percentages and rates"] = [cell for cell in self.plan.left_alone["percentages and rates"] if cell not in formulas]
+                return new
+            formulas = {cell: text for cell, text in formulas.items() if cell not in wrong}
+        return book
+
+    def _leave_choices(self) -> None:
+        """The scenario that is chosen, the number of a month, how many digits to round to."""
+        found: set[Cell] = set()
+        for node, at in self.trees.values():
+            for part in tree_nodes(node):
+                places: list[Node | None] = []
+                if isinstance(part, Call):
+                    places = [part.args[i] for i in _CHOOSES.get(part.name, ()) if i < len(part.args)]
+                elif isinstance(part, Sum) and part.sign in {"=", "<>"}:
+                    places = [part.left, part.right]
+                for place in places:
+                    if isinstance(place, Place):
+                        for area in self.book.areas(place, at) if place.sheet is None or place.sheet.casefold() in self.book.by_name else []:
+                            found |= {cell for cell in self.book.cells(area) if area.height * area.width == 1 and cell in self.typed}
+        for cell in sorted(found):
+            value = self.typed[cell]
+            if value == int(value) and abs(value) < 1000 and self.shapes.get(cell, "plain") in {"plain", "text"}:
+                self.plan.left_alone["choices that formulas go by"].append(cell)
+                del self.typed[cell]
+
+    def make(self, move: bool = True, others: dict[Cell, object] | None = None) -> Plan:
+        """With move=False nothing moves, because the numbers may stay. others holds cells that change for another reason, like invoice numbers."""
         plan = self.plan
+        self._others = others or {}
+        for cell in self._others:
+            self.typed.pop(cell, None)
         plan.before = self.before
         if not move:
             self.typed = {}
         self.follow = self._without_factors()
         plan.gaps = [gap for cell in sorted(self.trees) for gap in self._gaps(cell)]
+        self._leave_other_side_of_quantities(plan.gaps)
         shifts = self._solve(plan.gaps)
+        self._whole = self._whole_steps(shifts)
         if self.typed:
             self._choose(shifts)
         plan.after = self._work_out(plan.new)
+        if self.typed:
+            self._repair(shifts)
+        if move:
+            plan.beside_zero = self._beside_zero()
+        for cell in self.inferred if move else ():
+            known, value = plan.after.known(cell)
+            if known and is_number(value) and not _close(value, self.before.cell(cell)):
+                plan.new[cell] = Decimal(repr(round(value, 10)))
         return plan
 
     # --- a price moves, a quantity stays ----------------------------------------------------------------------
@@ -174,10 +261,50 @@ class Planner:
             if not factors:
                 break
             for cell in sorted(factors):
-                self.plan.left_alone["quantities, prices and rates that amounts are multiplied by"].append(cell)
+                self.plan.left_alone[QUANTITIES].append(cell)
                 del self.typed[cell]
             follow = Follow(self.before, self.typed)
         return follow
+
+    def _leave_other_side_of_quantities(self, gaps: list[Gap]) -> None:
+        """Planned heads stay, because salaries are multiplied by them. Then the actual heads beside them stay too."""
+        kept = set(self.plan.left_alone.get(QUANTITIES, ()))
+        for _ in range(4):
+            more: set[Cell] = set()
+            for gap in gaps if kept else ():
+                if gap.kind == RESULT or gap.rule or not gap.moves:
+                    continue
+                sides = [set().union(*(self._sources(node, gap.at, self.follow) or set() for node in side)) for side in (gap.left, gap.right)]
+                for cells, other in (sides, sides[::-1]):
+                    if cells and not other and not self._speaks_of_money(cells) and self._reads(gap.right if cells is sides[0] else gap.left, gap.at) & kept:
+                        more |= cells
+            more &= set(self.typed)
+            if not more:
+                return
+            for cell in sorted(more):
+                self.plan.left_alone[QUANTITIES].append(cell)
+                del self.typed[cell]
+            kept |= more
+            self.follow = Follow(self.before, self.typed)
+
+    def _speaks_of_money(self, cells: set[Cell]) -> bool:
+        few = sorted(cells)[:50]
+        return any(self.typed.get(cell, 0.5) % 1 for cell in few) or sum(self._about(cell)[1] for cell in few) * 2 > len(few)
+
+    def _reads(self, side: tuple[Node, ...], at: Position) -> set[Cell]:
+        """The typed numbers behind one side, those that stay included."""
+        areas: list = []
+        for node in side:
+            self.before._areas(node, at, areas, 0)
+        found: set[Cell] = set()
+        waiting = [cell for area in areas for cell in self.book.cells(area)]
+        while waiting and len(found) < 2000:
+            cell = waiting.pop()
+            if cell not in found:
+                found.add(cell)
+                if cell[1:] in self.book.sheets[cell[0]].formulas:
+                    waiting += [other for area in self.before.areas_read(cell) for other in self.book.cells(area)]
+        return found
 
     def _factor(self, node: Node, at: Position, follow: Follow) -> set[Cell]:
         if isinstance(node, Sum) and node.sign in "*/^":
@@ -234,36 +361,57 @@ class Planner:
 
     # --- which gaps -----------------------------------------------------------------------------------------
 
+    def _live(self, node: Node | None, at: Position) -> Iterator[Node]:
+        """The parts of a formula that count now. In =IF(C2="","",B2-C2) there is no gap while C2 is empty."""
+        if node is None:
+            return
+        if isinstance(node, Call) and node.name in {"IF", "IFS", "IFERROR", "IFNA", "CHOOSE", "SWITCH"}:
+            try:
+                kept = self.before.decisions.get((at.sheet, at.row, at.column), [])[:]
+                taken = branch(self.before, at, node.name, node.args)
+                self.before.decisions[at.sheet, at.row, at.column] = kept
+            except _ERRORS:
+                taken = None
+            yield from self._live(node.args[0] if node.args else None, at)
+            if taken is not None and taken is not node.args[0]:
+                yield from self._live(taken, at)
+            return
+        yield node
+        for part in direct_parts(node):
+            yield from self._live(part, at)
+
     def _gaps(self, cell: Cell) -> Iterator[Gap]:
         node, at = self.trees[cell]
-        for part in tree_nodes(node):
+        inside: set[int] = set()  # parts of a longer chain, like B2-C2 in B2-C2-D2
+        for part in self._live(node, at):
             if isinstance(part, Sum) and part.sign in _COMPARE:
-                yield Gap(cell, at, part.left, part.right, LIKELY, rule=True)
-            elif isinstance(part, Sum) and part.sign == "-":
-                yield Gap(cell, at, part.left, part.right, self._kind(cell, at, part))
+                yield Gap(cell, at, (part.left,), (part.right,), LIKELY, rule=True)
+            elif id(part) not in inside and (isinstance(part, Sum) and part.sign in "+-" or isinstance(part, Call) and part.name == "SUM"):
+                plus, minus, chain = _signed(part)
+                inside |= set(map(id, chain))
+                if plus and minus:
+                    yield Gap(cell, at, tuple(plus), tuple(minus), self._kind(cell, at, plus, minus))
 
-    def _kind(self, cell: Cell, at: Position, node: Sum) -> str:
+    def _kind(self, cell: Cell, at: Position, plus: list[Node], minus: list[Node]) -> str:
         """Budget less actual is a gap. Sales less costs is a result: it says how much somebody earns."""
         if self.everything:
             return SURE
         head, line = self.labels.above(cell), self.labels.left(cell)
         if any(words.says(words.GAP, text) for text in (head, line)):
             return SURE
-        if self._goes_on(cell, node):
+        sides = [side for side in (*plus, *minus) if isinstance(side, Place)]
+        if len(plus) + len(minus) > 2 or self._goes_on(cell, sides):
             return RESULT
-        sides = [side for side in (node.left, node.right) if isinstance(side, Place)]
         same_row = len(sides) == 2 and all(side.row1 + at.moved[0] * (not side.fixed[0]) == cell[1] for side in sides)
         same_column = len(sides) == 2 and all(side.column1 + at.moved[1] * (not side.fixed[1]) == cell[2] for side in sides)
         texts = [head] if same_row else [line] if same_column else [head, line]
-        if any(words.says(words.RESULT, text) for text in texts) or self._has_minus(node.left) or self._has_minus(node.right) or self._has_plus(node.left) != self._has_plus(node.right):
-            return RESULT
-        return LIKELY
+        return RESULT if any(words.says(words.RESULT, text) for text in texts) else LIKELY
 
-    def _goes_on(self, cell: Cell, node: Sum) -> bool:
+    def _goes_on(self, cell: Cell, sides: list[Place]) -> bool:
         """A balance that is carried from line to line: =D2-C3 in D3."""
         formula = self.book.sheets[cell[0]].formulas[cell[1:]]
-        for side in tree_nodes(node):
-            if isinstance(side, Place) and side.sheet is None and side.row1 == side.row2 and side.column1 == side.column2:
+        for side in sides:
+            if side.sheet is None and side.row1 == side.row2 and side.column1 == side.column2:
                 row = side.row1 if side.fixed[0] else side.row1 + formula.moved[0]
                 column = side.column1 if side.fixed[1] else side.column1 + formula.moved[1]
                 if (row, column) in {(cell[1] - 1, cell[2]), (cell[1], cell[2] - 1)} and self._alike(cell, (cell[0], row, column)):
@@ -287,48 +435,105 @@ class Planner:
 
         return shape(a) == shape(b)
 
-    @staticmethod
-    def _has_minus(node: Node) -> bool:
-        return isinstance(node, Sum) and (node.sign == "-" or (node.sign == "+" and (Planner._has_minus(node.left) or Planner._has_minus(node.right))))
-
-    @staticmethod
-    def _has_plus(node: Node) -> bool:
-        return isinstance(node, Sum) and node.sign == "+"
-
     def difference(self, gap: Gap) -> dict[Cell, float]:
         """How the gap would move with each typed number."""
-        left, right = self.follow.of(gap.left, gap.at), self.follow.of(gap.right, gap.at)
-        both = dict(left)
-        for cell, factor in right.items():
-            both[cell] = both.get(cell, 0.0) - factor
+        both: dict[Cell, float] = {}
+        for side, sign in ((gap.left, 1.0), (gap.right, -1.0)):
+            for node in side:
+                for cell, factor in self.follow.of(node, gap.at).items():
+                    both[cell] = both.get(cell, 0.0) + sign * factor
         return self.follow.inputs(both)
 
     def _solve(self, gaps: list[Gap]) -> Shifts:
         shifts = Shifts({cell: abs(value) for cell, value in self.typed.items()})
         for kind in (SURE, LIKELY):
             for gap in gaps:
-                if gap.kind != kind or not self._two_numbers(gap):
+                if gap.kind != kind:
                     continue
                 try:
+                    moving = [any(self.follow.moves(self.follow.of(node, gap.at)) for node in side) for side in (gap.left, gap.right)]
+                    if any(_is_typed(side) for side in (gap.left, gap.right)) or not any(moving) or (not all(moving) and kind != SURE):
+                        continue
                     equation = self.difference(gap)
-                except (NotSteady, Unknown, Problem, NotReadable, ArithmeticError, ValueError, RecursionError):
+                except _ERRORS:
                     continue
+                # A number that is compared with nothing, or with one that has to stay, is as real as the gap itself.
+                # A gap between two numbers that both hang on one typed number is no such case: there the gap gives way.
                 if equation:
-                    shifts.add(equation, may_stop=kind == SURE)
+                    shifts.add(equation, may_stop=self.everything or not all(moving))
+        for best, others in self._chosen():
+            for other in others:
+                try:
+                    both = self.follow.inputs({best: 1.0, other: -1.0})
+                except _ERRORS:
+                    continue
+                if both:
+                    shifts.add(both, may_stop=False)
+        for twins in self._twins():
+            for other in twins[1:]:
+                shifts.add({twins[0]: 1.0, other: -1.0}, may_stop=False)
         return shifts
 
-    def _two_numbers(self, gap: Gap) -> bool:
-        """1-B2/C2 is no gap between two numbers, and neither is C2>100000: one side is a fixed number."""
-        for side in (gap.left, gap.right):
-            if isinstance(side, Value | Rows):
-                return False
-        moving = []
-        for side in (gap.left, gap.right):
+    def _chosen(self) -> Iterator[tuple[Cell, list[Cell]]]:
+        """The lowest of a few offers, as in MIN(E6,G6,I6). When all of them move alike, the same one stays the lowest."""
+        for node, at in self.trees.values():
+            for part in tree_nodes(node):
+                if isinstance(part, Call) and part.name in {"MIN", "MAX"}:
+                    try:
+                        areas = [self.before.value(arg, at) for arg in part.args]
+                        cells = [cell for cell, value in self.before.filled(areas) if cell and is_number(value) and not self.follow.is_still(cell)]
+                    except _ERRORS:
+                        continue
+                    if 2 <= len(cells) <= _FEW:
+                        yield cells[0], cells[1:]
+
+    def _whole_steps(self, shifts: Shifts) -> dict[Cell, Fraction]:
+        """5% tax on a shift of 40 is 2.00 more. On a shift of 37 it would be rounded, and gaps behind it would be off by a cent."""
+        out: dict[Cell, Fraction] = {}
+        for cell, terms in self.follow.terms.items():
+            if all(factor == int(factor) for factor in terms.values()) and cell not in self.trees:
+                continue
+            unit = self._rounded_to(cell)
+            if unit == Fraction(1, 100) and all(factor == int(factor) for factor in terms.values()):
+                continue
             try:
-                moving.append(self.follow.moves(self.follow.of(side, gap.at)))
-            except (NotSteady, Unknown, Problem, NotReadable, ArithmeticError, ValueError, RecursionError):
-                return False
-        return all(moving) or (gap.kind == SURE and any(moving))
+                inputs = self.follow.inputs(terms)
+            except _ERRORS:
+                continue
+            for typed, factor in inputs.items():
+                exact = Fraction(factor).limit_denominator(100_000)
+                if exact and abs(float(exact) - factor) <= 1e-12 * abs(factor):
+                    out[typed] = _shared(out.get(typed, Fraction(1, 100)), unit * exact.denominator)
+        for cell, row in shifts.follows.items():
+            for leader, by in row.items():
+                out[leader] = _shared(out.get(leader, Fraction(1, 100)), out.get(cell, Fraction(1, 100)) * by.denominator)
+        return out
+
+    def _rounded_to(self, cell: Cell) -> Fraction:
+        """The unit that a formula rounds to. Cents, when it does not say."""
+        node, at = self.trees.get(cell, (None, None))
+        for part in tree_nodes(node):
+            if isinstance(part, Call) and part.name in {"ROUND", "ROUNDUP", "ROUNDDOWN", "INT", "TRUNC"}:
+                try:
+                    digits = int(number(one(self.before, at, part.args[1]))) if len(part.args) > 1 else 0
+                except _ERRORS:
+                    digits = 0
+                return Fraction(10) ** -max(-6, min(digits, 6))
+        return Fraction(1, 100)
+
+    def _twins(self) -> list[list[Cell]]:
+        """25,000 in every week is one decision. It stays the same in every week."""
+        out = []
+        for down, right in ((0, 1), (1, 0)):
+            for cell, value in sorted(self.typed.items()):
+                if not value or self.typed.get((cell[0], cell[1] - down, cell[2] - right)) == value:
+                    continue
+                run = [cell]
+                while self.typed.get(following := (cell[0], cell[1] + down * len(run), cell[2] + right * len(run))) == value:
+                    run.append(following)
+                if len(run) >= 3:
+                    out.append(run)
+        return out
 
     # --- how far -------------------------------------------------------------------------------------------
 
@@ -391,11 +596,13 @@ class Planner:
         for cell in free:
             by_block[(groups[cell], blocks.get(cell))].append(cell)
 
-        tries = max(_LEAST_TRIES, min(_MOST_TRIES, _WORK // (len(self.trees) + 1)))
+        # Long workbooks get fewer tries. Counted in steps and not in seconds, so that every computer gets the same result.
+        tries = max(1, min(_MOST_TRIES, _WORK // (self.before.steps + 50 * len(self.trees) + 10 * len(self.typed) + 1)))
         best = None
         for turn in range(tries):
             tier = 0 if turn < tries / 4 else 1 if turn < tries * 3 / 4 else 2
             chosen: dict[Cell, Fraction] = {}
+            downward = self.random.random() < 0.4
             for (group, _), cells in by_block.items():
                 if tier == 0:
                     steps = dict.fromkeys(cells, self._step(group, scales, turn))
@@ -405,9 +612,13 @@ class Planner:
                 else:
                     steps = {cell: self._draw(*self._scale(members[cell])) for cell in cells}
                 for cell, step in steps.items():
-                    if any(not self.typed[other] for other in members[cell]):
-                        # What was 0 now shows the shift itself. So that shift counts for nothing else.
+                    sizes = [abs(self.typed[other]) for other in members[cell]]
+                    if not all(sizes) or abs(step) > 1.5 * max(sizes):
+                        # What was 0 now shows the shift itself, so that shift counts for nothing else.
+                        # And 3 trucks do not become 60,000 because they stand below the price of the trucks.
                         step = self._draw(*self._scale(members[cell]))
+                    if downward and step < 0.7 * min(sizes):
+                        step = -step
                     chosen[cell] = step * self._sign(members[cell])
             moved = {cell: shifts.value(cell, chosen) for cell in self.typed}
             new = {cell: self._add(self.typed[cell], shift) for cell, shift in moved.items() if shift}
@@ -427,8 +638,8 @@ class Planner:
         return self._steps[group]
 
     def _draw(self, middle: float, grain: Fraction) -> Fraction:
-        """Between 4% and 45% of the usual size, as round as the numbers themselves. A shift of 37,412 on round thousands would give itself away."""
-        count = max(1, round(middle * self.random.uniform(0.04, 0.45) / float(grain)))
+        """Up to the usual size itself, as round as the numbers are. A shift of 37,412 on round thousands would give itself away."""
+        count = max(1, round(middle * self.random.uniform(0.08, 1.0) / float(grain)))
         return grain * count
 
     def _scale(self, cells: list[Cell]) -> tuple[float, Fraction]:
@@ -448,6 +659,10 @@ class Planner:
             if step > middle * 0.3 or sum(value % step == 0 for value in exact) < 0.2 * len(exact):
                 break
             grain = step
+        for cell in cells[:5000]:
+            shared = _shared(grain, self._whole.get(cell, grain))
+            if shared <= middle * 0.5:
+                grain = shared
         if middle < 3 and all(value.denominator == 1 for value in exact):
             grain = Fraction(1)
         return middle, grain
@@ -466,7 +681,7 @@ class Planner:
         return (Decimal(total.numerator) / Decimal(total.denominator)).quantize(Decimal(1).scaleb(-10))
 
     def _work_out(self, new: dict[Cell, Decimal]) -> Values:
-        values = Values(self.book, FUNCTIONS, changed={cell: float(value) for cell, value in new.items()})
+        values = Values(self.book, FUNCTIONS, changed={**self._others, **{cell: float(value) for cell, value in new.items()}})
         values.run()
         return values
 
@@ -482,6 +697,47 @@ class Planner:
                 turned += (a < 0) != (b < 0)
         other_way = sum(1 for cell, kept in self.decisions.items() if after.decisions.get(cell) != kept)
         return real, turned * 2 + other_way * 2
+
+    def _beside_zero(self) -> list[Cell]:
+        found = []
+        for gap in self.plan.gaps:
+            if gap.rule or _is_typed(gap.left) or _is_typed(gap.right):
+                continue
+            was, now = gap.amount(self.plan.before), gap.amount(self.plan.after)
+            if was and now is not None and _close(was, now) and any(Gap(gap.cell, gap.at, side, (), gap.kind).amount(self.plan.before) == 0 for side in (gap.left, gap.right)):
+                found.append(gap.cell)
+        return found
+
+    def _repair(self, shifts: Shifts) -> None:
+        """Where rounding or a product stands between two sides, the typed number on one side can still be set so that the gap is right."""
+        plan = self.plan
+        alone = {cell for cell in self.typed if cell not in shifts.follows and shifts.is_free(cell)}
+        for _ in range(3):
+            changed = False
+            for gap in plan.gaps:
+                if gap.rule or gap.kind == RESULT or _is_typed(gap.left) or _is_typed(gap.right):
+                    continue
+                was, now = gap.amount(plan.before), gap.amount(plan.after)
+                if was is None or now is None or _close(was, now):
+                    continue
+                for side, sign in ((gap.right, 1), (gap.left, -1)):
+                    cell = self._single(side, gap.at)
+                    if cell in alone:
+                        value = float(plan.new.get(cell, Decimal(repr(self.typed[cell])))) + sign * (now - was)
+                        if (value < 0) == (self.typed[cell] < 0) and not _close(value, self.typed[cell]):
+                            plan.new[cell] = Decimal(repr(round(value, 6)))
+                            alone.discard(cell)
+                            changed = True
+                            break
+            if not changed:
+                return
+            plan.after = self._work_out(plan.new)
+
+    def _single(self, side: tuple[Node, ...], at: Position) -> Cell | None:
+        if len(side) != 1 or not isinstance(side[0], Place):
+            return None
+        area = self.before.value(side[0], at)
+        return (area.sheet, area.row1, area.column1) if getattr(area, "height", 0) == getattr(area, "width", 0) == 1 else None
 
     def _can_move(self, cell: Cell, shifts: Shifts) -> bool:
         if cell not in self._movable:
@@ -500,3 +756,35 @@ class Planner:
             step = max(1, len(steady) * 2 // _MOST_RESULTS)
             self._looked_at = sorted({*last, *steady[::step]})
         return self._looked_at
+
+
+def _close(a: object, b: object) -> bool:
+    return is_number(a) and is_number(b) and abs(a - b) <= max(1e-6, 1e-9 * max(abs(a), abs(b)))
+
+
+def _shared(a: Fraction, b: Fraction) -> Fraction:
+    """The smallest number that both go into."""
+    return Fraction(math.lcm(a.numerator * b.denominator, b.numerator * a.denominator), a.denominator * b.denominator)
+
+
+def _is_typed(side: tuple[Node, ...]) -> bool:
+    """Only numbers in the formula itself, like the 1 of 1-B2/C2."""
+    return all(isinstance(node, Value) for node in side)
+
+
+def _signed(node: Node) -> tuple[list[Node], list[Node], list[Node]]:
+    """What is added and what is taken away in B2+C2-D2, B2+(-C2) and SUM(B2,-C2). The third list holds the signs in between."""
+    plus, minus, chain = [], [], []
+    waiting = [(node, True)]
+    while waiting:
+        part, positive = waiting.pop()
+        if isinstance(part, Sum) and part.sign in "+-":
+            chain.append(part)
+            waiting += [(part.right, positive == (part.sign == "+")), (part.left, positive)]
+        elif isinstance(part, Sign) and part.sign == "-":
+            waiting.append((part.inner, not positive))
+        elif part is node and isinstance(part, Call):
+            waiting += [(arg, True) for arg in reversed(part.args) if arg is not None]
+        else:
+            (plus if positive else minus).append(part)
+    return plus, minus, chain

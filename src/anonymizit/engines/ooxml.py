@@ -170,6 +170,12 @@ class Package:
             raise Unsupported(f"the text in this file unpacks to more than {MAX_XML // 1_000_000} MB")
         for name in names:
             self._read(name)
+        # Office does not look at capitals in the names of parts.
+        real = {name.casefold(): name for name in self.raw}
+        for _, owner, rel in self.relationships():
+            target = self.resolve(owner, rel.get("Target", ""))
+            if rel.get("TargetMode") != "External" and target not in self.raw and target.casefold() in real:
+                rel.set("Target", "/" + real[target.casefold()])
 
     def type_of(self, name: str) -> str:
         """The type a part is declared to have."""
@@ -253,6 +259,22 @@ class Package:
         for entry in list(types):
             if local(entry) == "Override" and entry.get("PartName", "").lstrip("/").casefold() not in kept:
                 types.remove(entry)
+
+    def drop_unreachable(self) -> None:
+        """Parts that no other part points to. No program shows them, and here nobody would read them."""
+        links: dict[str, set[str]] = defaultdict(set)
+        for _, owner, rel in self.relationships():
+            if rel.get("TargetMode") != "External":
+                links[owner.strip("/")].add(self.resolve(owner, rel.get("Target", "")))
+        seen: set[str] = set()
+        waiting = [""]
+        while waiting:
+            new = links[waiting.pop()] - seen
+            seen |= new
+            waiting += new
+        for name in list(self.raw):
+            if name in self.raw and name not in seen and name != "[Content_Types].xml" and not name.endswith(".rels"):
+                self.remove_part(name)
 
     def add_type(self, extension: str, content_type: str) -> None:
         types = self.xml["[Content_Types].xml"]

@@ -14,7 +14,9 @@ from .formula import MAX_COLUMN, MAX_ROW, Call, Error, Name, Node, NotReadable, 
 
 Cell = tuple[int, int, int]  # number of the sheet, row, column
 MAX_LIST = 2_000_000  # cells that one formula may make a list of
-MAX_STEPS = 60_000_000  # cells read for all formulas together
+MAX_FILL = 100_000  # and how many it may fill
+_LONG = 5_000  # rows from which the empty end of a range is left out
+MAX_STEPS = 20_000_000  # cells read for all formulas together
 
 
 class Unknown(Exception):
@@ -113,7 +115,7 @@ class Book:
             for (row, column), formula in sheet.formulas.items():
                 if formula.fills:
                     r1, c1, r2, c2 = formula.fills
-                    if (r2 - r1 + 1) * (c2 - c1 + 1) > MAX_LIST:
+                    if (r2 - r1 + 1) * (c2 - c1 + 1) > MAX_FILL:
                         continue
                     for r in range(r1, r2 + 1):
                         for c in range(c1, c2 + 1):
@@ -146,7 +148,7 @@ class Book:
 
     def trimmed(self, area: Area) -> Area:
         """A whole column has a million cells, and nearly all of them are empty."""
-        if area.row2 < MAX_ROW and area.column2 < MAX_COLUMN:
+        if area.height < _LONG and area.column2 < MAX_COLUMN:
             return area
         rows, columns = self.used(area.sheet)
         return Area(area.sheet, area.row1, area.column1, max(area.row1, min(area.row2, rows)), max(area.column1, min(area.column2, columns)))

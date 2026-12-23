@@ -9,13 +9,15 @@ from dataclasses import dataclass, field
 from lxml import etree
 
 from ..errors import Unsupported
-from ..sheets.book import MAX_LIST, Book, Cell, Formula, Sheet, Table
+from ..sheets.book import MAX_FILL, Book, Cell, Formula, Sheet, Table
 from ..sheets.formula import Error, NotReadable, address, pieces, read_address, read_range
 from .office import Paragraph
 from .ooxml import Package, R, S, local
 
 MAIN = f"{{{S}}}"
 DATA_TABLE = "ANONYMIZIT.DATATABLE()"  # a what-if table: its cells are worked out by Excel, not by a formula in them
+
+_LITERAL = re.compile(r"\s*[+-]?\s*\d+(?:\.\d*)?\s*(?:[+-]\s*\d+(?:\.\d*)?\s*)*")  # =1200+300 or =-1200
 
 # Number formats that every program knows by their number.
 _DATES = {*range(14, 23), *range(27, 37), *range(45, 48), *range(50, 59)}
@@ -65,10 +67,10 @@ class Workbook:
 
 
 def strings_part(package: Package, main: str) -> str | None:
-    return _by_kind(package, main, "sharedStrings")
+    return by_kind(package, main, "sharedStrings")
 
 
-def _by_kind(package: Package, owner: str, kind: str) -> str | None:
+def by_kind(package: Package, owner: str, kind: str) -> str | None:
     for _, part, rel in package.relationships():
         if part == owner and rel.get("Type", "").endswith("/" + kind) and rel.get("TargetMode") != "External":
             name = package.resolve(owner, rel.get("Target", ""))
@@ -83,10 +85,9 @@ def plain_text(item) -> str:
 
 
 def _number_or_text(text: str) -> object:
-    try:
-        return float(text)
-    except ValueError:
-        raise Unsupported("a cell of this workbook holds a number that cannot be read") from None
+    if not re.fullmatch(r"\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*", text, re.ASCII):
+        raise Unsupported("a cell of this workbook holds a number that cannot be read")
+    return float(text)
 
 
 def _day(text: str, starts_1904: bool) -> float | str:
@@ -147,7 +148,7 @@ class Reader:
         self.literals: set[Cell] = set()
 
     def _styles(self) -> list[str]:
-        part = _by_kind(self.package, self.main, "styles")
+        part = by_kind(self.package, self.main, "styles")
         if part is None:
             return []
         root = self.package.xml[part]
@@ -185,9 +186,12 @@ class Reader:
             if row.get("hidden") in {"1", "true"}:
                 sheet.hidden_rows.add(row_number)
             column = 0
-            for cell in row.iterfind(f"{MAIN}c"):
+            for cell in row.findall(f"{MAIN}c"):
                 place = cell.get("r")
                 column = self._address(place)[1] if place else column + 1
+                if (row_number, column) in part.cells:  # a second cell at the same place, which no program shows
+                    row.remove(cell)
+                    continue
                 cell.set("r", address(row_number, column))
                 part.cells[row_number, column] = cell
                 self._cell(number, sheet, row_number, column, cell, shared, filled)
@@ -223,7 +227,7 @@ class Reader:
             if value is not None:
                 sheet.values[row, column] = value
             return
-        if re.fullmatch(r"[\d.\s]+(?:[+-][\d.\s]+)*", formula.text) and isinstance(value, float):
+        if _LITERAL.fullmatch(formula.text) and isinstance(value, float):
             sheet.values[row, column] = value
             self.literals.add((number, row, column))
             return
@@ -248,7 +252,7 @@ class Reader:
             return None
         if kind == "array" and area:
             fills = read_range(area)
-            if (fills[2] - fills[0] + 1) * (fills[3] - fills[1] + 1) > MAX_LIST:
+            if (fills[2] - fills[0] + 1) * (fills[3] - fills[1] + 1) > MAX_FILL:
                 raise Unsupported("a formula of this workbook fills too many cells")
             filled.append(fills)
             return Formula(text, fills=fills)
@@ -291,4 +295,4 @@ def is_sheet_part(package: Package, name: str) -> bool:
     return root is not None and isinstance(root.tag, str) and root.tag.startswith(MAIN)
 
 
-__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "decoded", "is_sheet_part", "local", "shape_of", "strings_part"]
+__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "by_kind", "decoded", "is_sheet_part", "local", "shape_of", "strings_part"]

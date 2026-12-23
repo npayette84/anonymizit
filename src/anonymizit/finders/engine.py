@@ -20,6 +20,8 @@ _COMMON_WORDS = {
     "bell", "best", "case", "cook", "field", "ford", "hall", "hill", "king", "lane", "law", "north", "west", "power", "sharp", "stone", "wood", "blanc", "petit", "grand", "roy", "marin",
 }
 
+_TITLES = {"dre", "mrs", "miss", "mme", "mlle", "prof", "maitre", "sir", "docteur", "docteure", "madame", "monsieur", "professor", "doctor"}
+
 _PERIOD = re.compile(
     rf"(?:{patterns.MONTHS})\.?(?:[ ,\u00a0'’-]*(?:19|20)?\d\d)?|(?:(?:[QTHS][1-4]|FY|EF|fiscal(?: year)?|exercice)[ \u00a0'’-]?)?(?:19|20)?\d\d(?:[ /–-]{{1,3}}(?:(?:19|20)?\d\d|[QTHS][1-4]))?"
     r"|[QTHS][1-4]|(?:spring|summer|fall|autumn|winter|printemps|été|automne|hiver)(?: (?:19|20)\d\d)?",
@@ -82,7 +84,7 @@ class Finder:
             if len(core) >= 3:
                 shorts.append(core)
         if kind == "PERSON":
-            words = [w for w in re.split(r"\s+", value) if len(w.strip(".")) >= 3]
+            words = [w for w in re.split(r"\s+", value) if len(w.strip(".")) >= 3 and plain(w) not in _TITLES]
             if len(words) >= 2:
                 shorts += [words[0], words[-1]]
         for short in shorts:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import random
 import re
 from collections import Counter
 from collections.abc import Iterator
@@ -17,20 +18,22 @@ from ..finders.patterns import contact_left
 from ..pipeline import stop_on_leaks
 from ..report import Report
 from ..settings import Settings
-from ..sheets.book import Cell, Problem, Unknown, Values
-from ..sheets.formula import Call, Error, NotReadable, Sum, Value, address, pieces, read
+from ..sheets.book import Cell, Values
+from ..sheets.formula import Error, NotReadable, address, pieces
 from ..sheets.functions import FUNCTIONS
-from ..sheets.plan import RESULT, Gap, Plan, Planner, is_code, is_number, tree_nodes
+from ..sheets.plan import RESULT, Plan, Planner, is_code, is_number
 from ..spelling import in_words
 from . import office
 from . import office_hidden as hidden
-from .ooxml import Package, local, open_clean
+from .ooxml import Package, drop, local, open_clean
 from .sheet_charts import write_charts
-from .sheet_hidden import clean_structure
+from .sheet_hidden import SETTING, WORDS, clean_structure
 from .sheet_read import MAIN, Reader, Workbook, is_sheet_part
-from .sheet_text import Texts, formula_places, says_nothing, write_formulas, write_texts
+from .sheet_text import Texts, formula_places, looks_like_format, says_nothing, write_formulas, write_texts
 
 _SHOWN = 8  # places that the report names before it only counts
+_AMOUNT = 100  # a number in a formula that is as large as this can be an amount
+_NO_AMOUNT = {100, 360, 365, 366, 1000, 1_000_000}
 
 
 # --- numbers that name something -------------------------------------------------------------------------
@@ -92,15 +95,23 @@ def _put(cell, value: object) -> None:
         cell.attrib.pop("t", None)
 
 
-def _write_numbers(workbook: Workbook, plan: Plan) -> None:
+def _new_sum(text: str, total: Decimal, chance: random.Random) -> str:
+    """=1200+300 with other numbers in it, and with the new total."""
+    old = [Decimal(term.replace(" ", "")) for term in re.findall(r"[+-]?\s*[\d.]+", text)]
+    new = []
+    for term in old[:-1]:
+        grain = Decimal(1).scaleb(max(term.normalize().as_tuple().exponent, -2))
+        new.append((term * Decimal(repr(round(chance.uniform(0.5, 1.6), 3)))).quantize(grain) if grain < abs(term) else term)
+    new.append(total - sum(new))
+    return "".join(("+" if i and term >= 0 else "") + _plain(term) for i, term in enumerate(new))
+
+
+def _write_numbers(workbook: Workbook, plan: Plan, chance: random.Random) -> None:
     for (number, row, column), value in plan.new.items():
         cell = workbook.parts[number].cells[row, column]
         written = cell.find(f"{MAIN}f")
-        if written is not None:  # =1200+300: the first of its numbers takes the whole change
-            first = re.search(r"\d+(?:\.\d*)?", written.text)
-            change = value - Decimal(repr(workbook.book.sheets[number].values[row, column]))
-            new = Decimal(first.group()) + change
-            written.text = f"{_plain(new)}{written.text[first.end():]}"
+        if written is not None:
+            written.text = _new_sum(written.text, value, chance)
         cell.attrib.pop("t", None)
         cell.find(f"{MAIN}v").text = _plain(value)
 
@@ -177,20 +188,12 @@ def _runs(cells: set[Cell]) -> list[tuple[int, tuple[int, int], tuple[int, int]]
     return sorted((n, first, last) for n, first, last in out)
 
 
-def _amount_of_gap(values: Values, gap: Gap) -> float | None:
-    try:
-        value = values.single(values.value(Sum("-", gap.left, gap.right), gap.at))
-    except (Unknown, Problem, NotReadable, ArithmeticError, ValueError, RecursionError):
-        return None
-    return float(value) if is_number(value) else None
-
-
 def _report_gaps(plan: Plan, places: _Places, report: Report) -> None:
     exact, moved, results = 0, [], []
     for gap in plan.gaps:
-        if gap.rule or isinstance(gap.left, Value) or isinstance(gap.right, Value):
+        if gap.rule or not gap.moves:
             continue
-        a, b = _amount_of_gap(plan.before, gap), _amount_of_gap(plan.after, gap)
+        a, b = gap.amount(plan.before), gap.amount(plan.after)
         if a is None or b is None:
             continue
         same = abs(a - b) <= max(1e-6, 1e-9 * abs(a))
@@ -225,15 +228,20 @@ def _report_left(workbook: Workbook, plan: Plan, places: _Places, report: Report
         cells = [cell for cell in cells if cell not in plan.new]
         if cells:
             report.add(report.to_review, f"Left as they were, {what}: {len(cells)}, in {places(cells)}.")
+    if plan.beside_zero:
+        report.add(report.to_review, f"Real numbers that can still be read, because the other side of a difference is 0 or empty: {places(plan.beside_zero)}.")
     if plan.kept_real:
         report.add(report.to_review, f"Real numbers that had to stay, because a difference with nothing on its other side is the number itself: {places(plan.kept_real)}.")
     typed = _typed_amounts(workbook)
     if typed:
         report.add(report.to_review, f"Amounts typed into formulas stay, because formulas are not changed: {places(typed)}.")
-    others = sum(1 for element, _ in formula_places(workbook.package) if any(p.kind == "number" and float(p.text) >= 1000 for p in _pieces(element.text)))
-    others += sum(1 for name, root in workbook.package.xml.items() if is_sheet_part(workbook.package, name) for e in root.iter(f"{MAIN}cfvo") if re.fullmatch(r"-?\d{4,}(?:\.\d+)?", e.get("val", "")))
+    others = sum(1 for element, _ in formula_places(workbook.package) if _has_amount(element.text))
+    for name, root in workbook.package.xml.items():
+        if is_sheet_part(workbook.package, name):
+            others += sum(1 for e in root.iter() if local(e) == "cfvo" and re.fullmatch(r"-?[\d.]+(?:[eE][-+]?\d+)?", e.get("val", "")) and abs(float(e.get("val"))) >= _AMOUNT)
+            others += sum(1 for e in root.iter(f"{MAIN}numFmt") if any(float(n) >= _AMOUNT for n in re.findall(r"\[[<>=]+\s*-?(\d+(?:\.\d+)?)\]", e.get("formatCode", ""))))
     if others:
-        report.add(report.to_review, f"{others} rules for colours, for what may be typed, or named values have an amount in them, and it stays.")
+        report.add(report.to_review, f"{others} rules for colours, for how a number looks or for what may be typed, or named values, have an amount in them, and it stays.")
 
 
 def _pieces(text: str) -> tuple:
@@ -243,21 +251,17 @@ def _pieces(text: str) -> tuple:
         return ()
 
 
+def _has_amount(text: str) -> bool:
+    """=B2+5000, =IF(C2>100000,...) and "<250000". 365 days and 1,000 for thousands say nothing."""
+    for piece in _pieces(text):
+        numbers = [piece.text] if piece.kind == "number" else re.findall(r"\d+(?:\.\d+)?", piece.text.replace(",", "")) if piece.kind == "string" and not looks_like_format(piece.text[1:-1]) else []
+        if any(float(n) >= _AMOUNT and float(n) not in _NO_AMOUNT and not 1900 <= float(n) <= 2100 for n in numbers):
+            return True
+    return False
+
+
 def _typed_amounts(workbook: Workbook) -> list[Cell]:
-    """=B2+5000 and =IF(C2>100000,...). A number that something is multiplied or divided by is no amount."""
-    out = []
-    for i, sheet in enumerate(workbook.book.sheets):
-        for place, formula in sheet.formulas.items():
-            try:
-                nodes = list(tree_nodes(read(formula.text)))
-            except (NotReadable, RecursionError):
-                continue
-            for node in nodes:
-                sides = (node.left, node.right) if isinstance(node, Sum) and node.sign not in "*/^&" else node.args if isinstance(node, Call) and node.name in {"SUM", "MAX", "MIN", "IF"} else ()
-                if any(isinstance(side, Value) and is_number(side.value) and abs(side.value) >= 100 and not 1900 <= side.value <= 2100 for side in sides):
-                    out.append((i, *place))
-                    break
-    return out
+    return [(i, *place) for i, sheet in enumerate(workbook.book.sheets) for place, formula in sheet.formulas.items() if _has_amount(formula.text)]
 
 
 def _report_hidden(workbook: Workbook, report: Report) -> None:
@@ -289,27 +293,22 @@ def _readable(package: Package) -> Iterator[tuple[str, str]]:
             kind = local(element)
             text = element.text or ""
             if kind in {"f", "formula", "formula1", "formula2", "definedName", "calculatedColumnFormula", "totalsRowFormula"}:
-                texts += [in_words(p.text) if p.kind in {"name", "table"} else p.text for p in _pieces(text) if p.kind in {"string", "sheet", "name", "table"}]
+                texts += [in_words(p.text) if p.kind in {"name", "table", "function"} else p.text for p in _pieces(text) if p.kind in {"string", "sheet", "name", "table"} or p.kind == "function" and p.text.upper() not in FUNCTIONS]
             elif kind == "si" or kind == "is":
                 texts.append("".join(t.text or "" for t in element.iter(f"{MAIN}t")))
             elif kind == "v" and element.getparent().get("t") == "str" or kind.endswith(("Header", "Footer")):
                 texts.append(text)
-            texts += [in_words(value) if kind in {"definedName", "table"} else value for key, value in element.attrib.items() if _is_words(kind, key, value)]
+            texts += [in_words(value) if key in {"name", "displayName"} else value for key, value in element.attrib.items() if any(c.isalpha() for c in value) and not _is_setting(key, value)]
+            texts += [address for prefix, address in element.nsmap.items() if not address.startswith(_OFFICE)]
         yield name, "\n\ufffc\n".join(texts)
 
 
-_WORD_ATTRIBUTES = {
-    "sheet": {"name"}, "definedName": {"name"}, "table": {"name", "displayName", "totalsRowLabel"}, "tableColumn": {"name", "totalsRowLabel"}, "cellStyle": {"name"}, "tableStyle": {"name"},
-    "name": {"val"}, "rFont": {"val"}, "numFmt": {"formatCode"}, "filter": {"val"}, "hyperlink": {"location"}, "cfRule": {"text"},
-}
-_SHORT = re.compile(r"[\w.:$!{}#, -]*")
+_OFFICE = ("http://schemas.openxmlformats.org/", "http://schemas.microsoft.com/")
 
 
-def _is_words(kind: str, key: str, value: str) -> bool:
-    """Attributes that hold words, and any other one that looks unlike the format."""
-    if not any(c.isalpha() for c in value):
-        return False
-    return key in _WORD_ATTRIBUTES.get(kind, ()) or key in {"prompt", "promptTitle", "error", "errorTitle"} or not _SHORT.fullmatch(value)
+def _is_setting(key: str, value: str) -> bool:
+    """solid, A2:B40 and rId3: words of the format. Names and messages are in other attributes."""
+    return key not in WORDS and (key.startswith("{") or all(SETTING.fullmatch(word) for word in value.split()))
 
 
 def check(target: Path, finder: Finder, plan: Plan | None) -> None:
@@ -336,10 +335,13 @@ def _drawings(package: Package) -> list[str]:
 
 def _clean_links_of_shapes(package: Package, texts: Texts) -> None:
     """A text box can show a cell, and a button can start a macro."""
+    slicers = []
     for name in _drawings(package):
         for element in package.xml[name].iter():
             if not isinstance(element.tag, str):
                 continue
+            if local(element) == "graphicData" and re.search(r"slicer|timeslicer", element.get("uri", "")):
+                slicers.append(element)
             if element.get("macro"):
                 element.set("macro", "")
             if element.get("textlink"):
@@ -347,6 +349,10 @@ def _clean_links_of_shapes(package: Package, texts: Texts) -> None:
                     element.set("textlink", texts.formula(element.get("textlink")))
                 except NotReadable:
                     del element.attrib["textlink"]
+    for element in slicers:  # the part behind them is gone
+        anchor = next((e for e in element.iterancestors() if local(e).endswith("Anchor")), None)
+        if anchor is not None and anchor.getparent() is not None:
+            drop(anchor)
 
 
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:
@@ -372,11 +378,15 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", hashlib.sha256(source.read_bytes()).digest())
     codes = _codes(workbook, texts)
     texts.codes = _new_codes(set(codes.values()), planner)
-    plan = planner.make(move=settings.hide_details)
+    if settings.hide_details:
+        texts.move_numbers(planner.random)
+    others = {cell: texts.codes[value] for cell, value in codes.items()}
+    others.update(texts.new_numbers())
+    plan = planner.make(settings.hide_details, others)
     plan.new.update({cell: Decimal(int(texts.codes[value])) for cell, value in codes.items()})
     doubted = _doubted(workbook, planner.before)
 
-    _write_numbers(workbook, plan)
+    _write_numbers(workbook, plan, planner.random)
     write_texts(workbook, texts)
     texts.clean_loose()
     write_formulas(workbook, texts)
@@ -412,6 +422,8 @@ def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, text
         report.add(report.to_review, f"Formulas that find something else, because two names read the same now: {places(changed)}.")
     if empty:
         report.add(report.to_review, f"{empty} formulas have no saved result, because nobody here can work them out. Excel does it when it opens the file. Until then their differences are not checked.")
+    if planner.inferred and plan.new:
+        report.checked.append(f"{len(planner.inferred)} totals, differences and percentages that were typed fit their new numbers")
     _report_hidden(workbook, report)
     names, numbers = Counter(), Counter()
     for part, sheet in zip(workbook.parts, workbook.book.sheets):
@@ -426,4 +438,6 @@ def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, text
 
 
 def _differs(a: tuple[bool, object], b: tuple[bool, object]) -> bool:
-    return a[0] and b[0] and is_number(a[1]) and is_number(b[1]) and not _alike(a[1], b[1])
+    if not a[0] or not b[0] or not is_number(a[1]):
+        return False
+    return isinstance(b[1], Error) or (is_number(b[1]) and not _alike(a[1], b[1]))

@@ -6,6 +6,7 @@ import copy
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
+from decimal import Decimal
 
 from lxml import etree
 
@@ -14,9 +15,9 @@ from ..finders.engine import all_ordinary
 from ..labels import NAME_KINDS, plain
 from ..report import Report
 from ..settings import Settings
-from ..sheets.book import Table, plain_column, table_column
+from ..sheets.book import Cell, Table, plain_column, table_column
 from ..sheets.formula import NotReadable, Piece, quote_sheet, rewrite, unquote_sheet
-from ..sheets.functions import wildcard
+from ..sheets.functions import FUNCTIONS, wildcard
 from ..sheets.words import NO_NAME, Labels, name_head
 from ..spelling import in_words
 from .office import Paragraph
@@ -26,17 +27,28 @@ from .sheet_read import MAIN, Workbook, decoded, is_sheet_part, local, strings_p
 
 _CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3}|[A-Za-z&])")
 # "#,##0.00" and "yyyy-mm-dd" say how a number looks. They stand in TEXT().
-_LOOK = re.compile(r"[#0?.,%$€£ ()/:;_*+-]+|(?:[ymdhs]+[ /.:,-]*)+(?:AM/PM)?", re.I)
+_LOOK = re.compile(r"(?:[#0?.,%$€£ ()/:;_*+ymdhsYMDHS-]|AM/PM)+")
 _SIGN = re.compile(r"<=|>=|<>|[=<>]")
 _NUMBER = re.compile(r"[\s\d.,-]*")
+_AMOUNT_AS_TEXT = re.compile(r"(?P<a>\s*[$€£]?\s?-?)(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?|\d+\.\d+)(?P<z>\s*[$€£]?\s*)", re.ASCII)
 _LONGEST_NAME = 80
 # What Excel itself calls things.
 _DEFAULT = re.compile(r"(?:sheet|feuil|feuille|table|tableau|chart|graph(?:ique)?|column|colonne|name|print[ _]area|zone[ _]d[ _]impression|print[ _]titles)[ _]?\d{0,4}", re.I)
 
 
+def looks_like_format(text: str) -> bool:
+    return bool(_LOOK.fullmatch(text)) and not text.strip(" .,-").isdigit()
+
+
 def says_nothing(text: str) -> bool:
     """"Client" and "Project manager" above a column, or "Sheet1"."""
     return bool(name_head(text) or _DEFAULT.fullmatch(text.strip()))
+
+
+def _is_a_title(value: str) -> bool:
+    """Harbour Gate Tower: ordinary words, but together, and with capitals, a name wherever they stand."""
+    words = [word for word in value.split() if len(word) > 3 or word[:1].isupper()]
+    return len(words) >= 2 and sum(word[:1].isupper() for word in words) >= 2 and words[1][:1].isupper()
 
 
 class Names:
@@ -89,9 +101,10 @@ class Texts:
         for value in workbook.saved.values():
             if isinstance(value, str) and value.strip():
                 self._contexts[value].add("")
+        self._moved: set[str] = set()
         self.sheets: dict[str, str] = {}
         self.names: dict[str, str] = {}
-        self.table_names: dict[str, str] = {}
+        self._taken: set[str] = set()
         self.columns: dict[str, dict[str, str]] = {}
         self.heads: dict[tuple[int, int, int], str] = {}  # a head of a table has to read like the column of the table
 
@@ -119,10 +132,10 @@ class Texts:
             if kind == "JOB_TITLE" and not self.settings.hide_details:
                 continue
             value = text.strip()
-            if all_ordinary(value) or kind not in NAME_KINDS:
-                self.finder.labels.label(kind, value, remember=False)
-            else:
+            if kind in NAME_KINDS and (not all_ordinary(value) or _is_a_title(value)):
                 self.finder.teach(kind, value)
+            else:
+                self.finder.labels.label(kind, value, remember=False)  # "Target" and "Rent" are words elsewhere
 
     # --- one text ------------------------------------------------------------------------------------------------
 
@@ -156,6 +169,22 @@ class Texts:
             text = text[: span.start] + self.finder.replacement(span) + text[span.end :]
         return text
 
+    # --- numbers that are typed as texts ------------------------------------------------------------------------------
+
+    def move_numbers(self, chance) -> None:
+        """"5,100" in a cell of texts: formulas can still count with it, so it becomes another number and not a label."""
+        for text in list(self._contexts):
+            shape = _AMOUNT_AS_TEXT.fullmatch(text)
+            if shape and any(s.kind in {"AMOUNT", "NUMBER"} for s in self.spans(text)):
+                digits = shape["n"].replace(",", "")
+                value = Decimal(digits) * Decimal(repr(round(chance.uniform(0.55, 1.6), 3)))
+                places = len(digits.partition(".")[2])
+                self._same[text.casefold()] = shape["a"] + (f"{value:,.{places}f}" if "," in shape["n"] else f"{value:.{places}f}") + shape["z"]
+                self._moved.add(text)
+
+    def new_numbers(self) -> dict[Cell, object]:
+        return {(i, *place): self.clean(value) for i, sheet in enumerate(self.workbook.book.sheets) for place, value in sheet.values.items() if isinstance(value, str) and value in self._moved}
+
     # --- names of things -------------------------------------------------------------------------------------------
 
     def rename(self) -> None:
@@ -172,6 +201,7 @@ class Texts:
             if not says_nothing(words) and (self.finder.spans(words, cell=True) or self.finder.known(name)):
                 taken.discard(name.casefold())
                 self.names[name.casefold()] = _one_of_a_kind("Name_1", taken, 200, "_", always=True)
+        self._taken = taken
         for _, table in self.workbook.tables:
             columns: dict[str, str] = {}
             used: set[str] = set()
@@ -199,8 +229,8 @@ class Texts:
                 if old.casefold() in self.sheets:
                     return self._sheet_in_front(piece.text, [old])
                 return self._sheet_in_front(piece.text, old.split(":"))
-            if piece.kind == "name":
-                return self.names.get(piece.text.casefold(), self.finder.sweep(piece.text).replace(" ", "_") if piece.text.casefold().startswith("_xlpm.") else piece.text)
+            if piece.kind in {"name", "function"}:
+                return self._name(piece.text)
             if piece.kind == "table":
                 owner = before.text.casefold() if before and before.kind == "name" else table.name.casefold() if table else ""
                 return self._part_of_table(piece.text, self.columns.get(owner, {}))
@@ -210,8 +240,21 @@ class Texts:
 
         return rewrite(text, change)
 
+    def _name(self, text: str) -> str:
+        """The name of a cell, of something inside LET or LAMBDA, or of a function that somebody made."""
+        if text.casefold() in self.names:
+            return self.names[text.casefold()]
+        start = re.match(r"(?:_xl\w*\.)*", text, re.I).end()
+        head, rest = text[:start], text[start:]
+        if rest.casefold() in self.names:
+            return head + self.names[rest.casefold()]
+        if text.upper() in FUNCTIONS or not (self.finder.known(rest) or self.finder.known(in_words(rest) or rest)):
+            return text
+        self.names[rest.casefold()] = _one_of_a_kind("Name_1", self._taken, 200, "_", always=True)
+        return head + self.names[rest.casefold()]
+
     def _sheet_in_front(self, text: str, names: list[str]) -> str:
-        new = [self.sheet(name) for name in names]
+        new = [self.sheets.get(name.casefold()) or self.clean(name) for name in names]
         return text if new == names else quote_sheet(":".join(new))
 
     def _part_of_table(self, text: str, columns: dict[str, str]) -> str:
@@ -252,14 +295,23 @@ class Texts:
                 for key in {"dataValidation": ("prompt", "promptTitle", "error", "errorTitle"), "cfRule": ("text",), "filter": ("val",), "table": ("totalsRowLabel",), "tableColumn": ("totalsRowLabel",)}.get(kind, ()):
                     if element.get(key):
                         yield (lambda new, e=element, k=key: e.set(k, new)), element.get(key)
-                if kind in {"numFmt"} and element.get("formatCode"):
+                if kind == "numFmt" and element.get("formatCode"):
+                    element.set("formatCode", re.sub(r"(?:\\.){2,}", lambda m: '"' + m[0][1::2].replace('"', "") + '"', element.get("formatCode")))
                     for part in re.findall(r"\"([^\"]*[^\W\d_]{2}[^\"]*)\"|\[\$([^\]-]*[^\W\d_]{2}[^\]-]*)", element.get("formatCode")):
                         text = part[0] or part[1]
                         yield (lambda new, e=element, old=text: e.set("formatCode", e.get("formatCode").replace(old, new.replace('"', "")))), text
                 if kind.endswith(("Header", "Footer")) and element.text:
-                    for i, piece in enumerate(_CODES.split(element.text)):
-                        if piece.strip():
-                            yield (lambda new, e=element, n=i: _put_header(e, n, new)), piece
+                    # The left, the middle and the right part, each read as one text. A name can change its font halfway.
+                    pieces, codes = _CODES.split(element.text), _CODES.findall(element.text)
+                    parts: list[list[int]] = [[0]]
+                    for i, code in enumerate(codes, 1):
+                        if code in {"&L", "&C", "&R", "&P", "&N", "&D", "&T", "&F", "&A", "&Z", "&G"}:
+                            parts.append([])
+                        parts[-1].append(i)
+                    for part in parts:
+                        text = "".join(pieces[i] for i in part)
+                        if text.strip():
+                            yield (lambda new, e=element, p=part: _put_header(e, p, new)), text
 
     def clean_loose(self) -> None:
         for write, text in list(self._loose()):
@@ -270,6 +322,12 @@ class Texts:
         for name, root in self.package.xml.items():
             if is_sheet_part(self.package, name) and local(root) == "styleSheet":
                 self._styles(root)
+            for limit in root.iter(f"{MAIN}cfvo") if is_sheet_part(self.package, name) else ():
+                if any(c.isalpha() for c in limit.get("val", "")):
+                    try:
+                        limit.set("val", self.formula(limit.get("val")))
+                    except NotReadable:
+                        limit.set("val", "0")
 
     def _styles(self, root) -> None:
         for style in root.iter(f"{MAIN}cellStyle"):
@@ -293,9 +351,11 @@ class Texts:
                 font.set("val", "Arial")
 
 
-def _put_header(element, number: int, new: str) -> None:
+def _put_header(element, numbers: list[int], new: str) -> None:
     pieces, codes = _CODES.split(element.text), _CODES.findall(element.text)
-    pieces[number] = new
+    for number in numbers:
+        pieces[number] = ""
+    pieces[numbers[0]] = new
     element.text = "".join(piece + code for piece, code in zip(pieces, [*codes, ""]))
 
 

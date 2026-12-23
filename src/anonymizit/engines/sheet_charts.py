@@ -81,6 +81,8 @@ def write_charts(package: Package, values: Values, texts: Texts, settings: Setti
             elif formula.tag == f"{{{CX}}}f":
                 for shown in holder.iterfind(f"{{{CX}}}v"):
                     shown.text = text(cells[0]) if cells and not isinstance(cells[0], Error) else ""
+        for copy in [e for e in root.iter() if local(e) in _COPIES and e.getparent().find(f"{{{C}}}f") is None]:
+            drop(copy)  # nothing says which cells these come from
         if settings.hide_details:
             _without_real_numbers(root, report)
 
@@ -96,6 +98,16 @@ def _without_real_numbers(root, report: Report) -> None:
             hide_chart_numbers(copy)
             place[0].insert(place[1], one)
         report.add(report.to_review, "A chart has numbers of its own, not taken from cells. They now read as parts of the largest one.")
+    for bars in list(root.iter(f"{{{C}}}errBars")):
+        kind = bars.find(f"{{{C}}}errValType")
+        if kind is None or kind.get("val") in {"fixedVal", "cust"}:
+            drop(bars)
+    for element in root.iter():
+        if isinstance(element.tag, str) and element.tag.startswith(f"{{{CX}}}"):
+            for key in ("max", "min", "majorUnit", "minorUnit", "underflow", "overflow"):
+                element.attrib.pop(key, None)
+    for size in list(root.iter(f"{{{CX}}}binSize")):
+        drop(size)
     for part in ("max", "min", "majorUnit", "minorUnit", "crossesAt", "intercept"):
         for setting in list(root.iter(f"{{{C}}}{part}")):
             drop(setting)
