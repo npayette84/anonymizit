@@ -235,8 +235,9 @@ class Package:
                 # A link without a target is still text.
                 unwrap(element) if local(element) == "hyperlink" else drop(element)
         types = self.xml["[Content_Types].xml"]
+        kept = {name.casefold() for name in self.raw}
         for entry in list(types):
-            if local(entry) == "Override" and entry.get("PartName", "").lstrip("/") not in self.raw:
+            if local(entry) == "Override" and entry.get("PartName", "").lstrip("/").casefold() not in kept:
                 types.remove(entry)
 
     def add_type(self, extension: str, content_type: str) -> None:

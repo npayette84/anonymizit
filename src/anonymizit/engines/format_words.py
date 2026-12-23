@@ -1,5 +1,6 @@
 """The words that Word and PowerPoint files use as values, like wrap="square". None of them is a name, also when a name reads the same.
 
+FORMAT_NAMES holds what the format calls its elements and attributes. ADDRESS_WORDS holds the words in the addresses of its namespaces and relationships.
 They come from the published schemas of the format (ECMA-376 and what Microsoft added later), and from values that Office writes where the schemas allow any text.
 """
 
@@ -130,6 +131,181 @@ FORMAT_WORDS = frozenset(
     weavingRibbon weavingStrips web wedge wedgeEllipseCallout wedgeRectCallout wedgeRoundRectCallout wheat wheel whenNotActive white whiteFlowers whiteSmoke whiteTextOnBlack
     whole wholeTable wide wind window windowFrame windowText wipe wireFrame withEffect withGroup wmf woodwork wordArtVert wordArtVertRtl words x xIllusions xlsx xml xy y years
     yellow yellowGreen zanyTriangles zero zigZag zigZagStitch
+    """.split()
+)
+
+FORMAT_NAMES = frozenset(
+    """
+    AbbreviatedCaseNumber Accel Accel2 AlbumTitle AlternateContent Anchor AppVersion Application Artist Author AutoFill AutoLine AutoPict AutoScale BookAuthor BookTitle
+    BroadcastTitle Broadcaster CF Camera Cancel CaseNumber ChapterNumber Characters CharactersWithSpaces Checked Choice City ClientData ColHidden Colored Column Comments
+    Company Compiler Composer Conductor ConferenceName ContentType Corporate Counsel CountryRegion Court DDE Day DayAccessed Default DefaultSize Department DigSig Director
+    Disabled Dismiss Distributor DocSecurity DrawAspect DropLines DropStyle Dx Edition Editor Extension Fallback FieldCodes First FirstButton FmlaGroup FmlaLink FmlaMacro
+    FmlaPict FmlaRange FmlaTxbx Format Guid HLinks HeadingPairs Help HiddenSlides Horiz HyperlinkBase HyperlinksChanged Id Ignorable Inc Institution InternetSiteTitle
+    Interviewee Interviewer Inventor Issue JournalName JustLastX LCID LCT Last Lines LinkType LinksUpToDate ListItem LockText Locked LockedField MMClips Manager MapOCX Max
+    Medium Middle Min Month MonthAccessed MoveWithCells MultiLine MultiSel MustUnderstand NameList NoThreeD NoThreeD2 Notes NumberVolumes OLEObject ObjectID ObjectType Override
+    Page Pages Paragraphs PartName PatentNumber Performer PeriodicalTitle Person PresentationFormat PrintObject ProcessContent ProducerName ProductionCompany ProgID Properties
+    PublicationTitle Publisher RecalcAlways RecordingNumber RefOrder Relationship RelationshipReference Relationships RelationshipsGroupReference Reporter Requires Row
+    RowHidden ScaleCrop ScriptExtended ScriptLanguage ScriptLocation ScriptText SecretEdit Sel SelType SelectedStyle ShapeID SharedDoc ShortTitle SignatureTime SizeWithCells
+    Slides Source SourceId SourceType Sources StandardNumber StateProvince Station StyleName Tag Target TargetMode Template TextHAlign TextVAlign Theater ThesisType Title
+    TitlesOfParts TotalTime Translator Type Types UIObj URI URL UpdateMode VScroll VTEdit Val ValidIds Value Version Visible Volume WidthMin Words Writer Year YearAccessed a
+    absSizeAnchor absoluteAnchor abstractNum abstractNumId acc accPr accel accent1 accent2 accent3 accent4 accent5 accent6 accentbar accumulate action active activeRecord
+    activeWritingStyle actualPg additionalCharacteristics additive addlxml addressFieldName adj adjLst adjustLineHeightInTable adjustRightInd adjusthandles advAuto advClick
+    advTm after afterAutospacing afterEffect afterLines ahLst ahPolar ahXY alg algIdExt algIdExtSource algn algorithmName alias aliases align alignBordersAndEdges
+    alignTablesRowByRow alignWithMargins alignment alignshape all allStyles allowOverlap allowPNG allowPng allowSpaceOfSameStyleInTable allowcomments allowincell allowoverlap
+    aln alnAt alnScr alpha alphaBiLevel alphaCeiling alphaFloor alphaInv alphaMod alphaModFix alphaOff alphaOutset alphaRepl alt altChunk altChunkPr altLang altName
+    alternateStyleNames althref alwaysMergeEmptyNamespace alwaysShowPlaceholderText amt anchor anchorCtr anchorId anchorLock anchorlock anchorx anchory ang angle anim animBg
+    animClr animEffect animLvl animMotion animOne animRot animScale annotation annotationRef appName appearance applyBreakingRules applyToEnd applyToFront applyToSides arc
+    arcTo arcsize area3DChart areaChart arg argPr argSz array arrowok ascii asciiTheme aspect aspectratio attachedSchema attachedTemplate attr attrName attrNameLst audio
+    audioCd audioFile author authorId auto autoAdjust autoCaption autoCaptions autoCompressPictures autoFormatOverride autoHyphenation autoRedefine autoRev autoSpaceDE
+    autoSpaceDN autoSpaceLikeWord95 autoTitleDeleted autoUpdate autoUpdateAnimBg autofitToFirstFixedWidthCell autoformat autolayout autorotationcenter avLst axId axPos axis b
+    bCs bIns backWall backdepth backdrop background backward backwards balanceSingleByteDoubleByteWidth band1H band1V band2H band2V bandCol bandFmt bandFmts bandRow bar
+    bar3DChart barChart barDir barPr base baseJc baseTimeUnit baseType basedOn baseline bdo bdr before beforeAutospacing beforeLines begChr behavior behaviors behindDoc between
+    bevel bevelB bevelT bg bg1 bg2 bgClr bgFillStyleLst bgPr bgRef biLevel bibliography bidi bidiVisual bilevel blackAndWhite blacklevel bld bldAsOne bldChart bldDgm bldGraphic
+    bldLst bldLvl bldOleChart bldP bldStep bldSub blend blinds blip blipFill blipPhldr blob blockQuote blue blueMod blueOff blur blurRad bmk body bodyDiv bodyPr bodyStyle bold
+    boldItalic bookFoldPrinting bookFoldPrintingSheets bookFoldRevPrinting bookmarkEnd bookmarkIdSeed bookmarkStart bool boolVal borderBox borderBoxPr borderbottom
+    borderbottomcolor borderleft borderleftcolor borderright borderrightcolor bordersDoNotSurroundFooter bordersDoNotSurroundHeader bordertop bordertopcolor bottom
+    bottomFromText bottomLeft bottomRight box boxPr br bright brightness brk brkBin brkBinSub browse bstr buAutoNum buBlip buChar buClr buClrTx buFont buFontTx buNone buSzPct
+    buSzPts buSzTx bubble3D bubbleChart bubbleScale bubbleSize build builtInUnit bullet bulletEnabled button bw bwMode bwmode bwnormal bwpure by cBhvr cGp cGpRule cMediaNode
+    cNvCnPr cNvContentPartPr cNvCxnSpPr cNvFrPr cNvGraphicFramePr cNvGrpSpPr cNvPicPr cNvPr cNvSpPr cSld cSldViewPr cSp cTn cViewPr cachedColBalance calcOnExit calcmode
+    calendar callout camera cantSplit cap caps caption captions cat catAx catLst category categoryIdx cell3D cellDel cellIns cellMerge chExt chMax chOff chOrder chPref chapNum
+    chapSep chapStyle char charRg charSpace characterSet characterSpacingControl characteristic charset chart chartObject chartSpace chartTrackingRefBased checkBox checkErrors
+    checkStyle checkbox checked checkedState checker childTnLst choose chr chromakey circle citation class clear clearFormatting clickAndTypeStyle clientData clientInsertedTime
+    clip clippath cliptowrap close clr clrChange clrData clrFrom clrIdx clrMap clrMapOvr clrMode clrMru clrRepl clrScheme clrSchemeMapping clrSpc clrTo clrVal clsid cm cmAuthor
+    cmAuthorLst cmLst cmd cmpd cnfStyle cnt cntxtAlts code coherent3DOff col colDelim colFirst colLast colOff collapse collapsed color color2 colormenu colormode colormru
+    colors colorsDef colorsDefHdr colorsDefHdrLst cols column comb combine combineBrackets comboBox comment commentEx commentExtensible commentId commentRangeEnd
+    commentRangeStart commentReference comments commentsEx commentsExtensible commentsIds comp compat compatLnSpc compatMode compatSetting complex concurrent cond conflictDel
+    conflictIns conflictMode conformance connectString connectangles connectloc connectlocs connectortype connecttype consecutiveHyphenLimit constr constrLst constrainbounds
+    cont contentPart contentStatus contentType contextualSpacing continuationSeparator contourClr contourW contrast control control1 control2 controls convMailMergeEsc
+    coordorigin coordsize copies coreProperties count countBy cover cpLocks cr cropbottom cropleft cropping cropright croptop crossAx crossBetween crosses crossesAt
+    cryptAlgorithmClass cryptAlgorithmSid cryptAlgorithmType cryptProvider cryptProviderType cryptProviderTypeExt cryptProviderTypeExtSource cryptSpinCount cs csCatId csTypeId
+    csb0 csb1 cstate cstheme ctrlPr cubicBezTo curve custAng custClr custClrLst custDash custData custDataLst custFlipHor custFlipVert custGeom custLinFactNeighborX
+    custLinFactNeighborY custLinFactX custLinFactY custRadScaleInc custRadScaleRad custScaleX custScaleY custShow custShowLst custSplit custSzX custSzY custT custUnit
+    customMarkFollows customStyle customStyles customXml customXmlConflictDelRangeEnd customXmlConflictDelRangeStart customXmlConflictInsRangeEnd customXmlConflictInsRangeStart
+    customXmlDelRangeEnd customXmlDelRangeStart customXmlInsRangeEnd customXmlInsRangeStart customXmlMoveFromRangeEnd customXmlMoveFromRangeStart customXmlMoveToRangeEnd
+    customXmlMoveToRangeStart customXmlPr cut cx cxn cxnId cxnLst cxnSp cxnSpLocks cy d dLbl dLblPos dLbls dPr dPt dTable dashstyle data dataBinding dataModel dataSource
+    dataType datastoreItem date date1904 dateAx dateFormat dateUtc dayLong dayShort ddList decel decimal decimalSymbol decorated def defJc defLockedState defPPr defQFormat
+    defRPr defSemiHidden defStyle defTabSz defUIPriority defUnhideWhenUsed default defaultImageDpi defaultTabStop defaultTableStyle defaultTextStyle deg degHide del
+    delInstrText delText delay delete den depthPercent desc descr description destId destOrd destination detectmouseclick dgm dgmbasetextscale dgmfontsize dgmlayout
+    dgmlayoutmru dgmnodekind dgmscalex dgmscaley dgmstyle diagram diamond diff differentFirst differentOddEven diffusity dir directFormattingOnNumbering
+    directFormattingOnParagraphs directFormattingOnRuns directFormattingOnTables dirty discardImageEditingData dispBlanksAs dispDef dispEq dispRSqr dispUnits dispUnitsLbl
+    displacedByCustomXml display displayBackgroundShape displayHangulFixedWidth displayHorizontalDrawingGridEvery displayText displayVerticalDrawingGridEvery dissolve dist
+    distB distL distR distT distance div divBdr divId divs divsChild dk1 dk2 dllVersion dm doNotAllowInsertDeleteSection doNotAutoCompressPictures doNotAutofitConstrainedTables
+    doNotBreakConstrainedForcedTable doNotBreakWrappedTables doNotDemarcateInvalidXml doNotDisplayPageBoundaries doNotEmbedSmartTags doNotExpandShiftReturn doNotHyphenateCaps
+    doNotIncludeSubdocsInStats doNotLeaveBackslashAlone doNotOrganizeInFolder doNotRelyOnCSS doNotSaveAsSingleFile doNotShadeFormData doNotSnapToGridInCell
+    doNotSuppressBlankLines doNotSuppressIndentation doNotSuppressParagraphBorders doNotTrackFormatting doNotTrackMoves doNotUseEastAsianBreakRules
+    doNotUseHTMLParagraphAutoSpacing doNotUseIndentAsNumberingTabStop doNotUseLongFileNames doNotUseMarginsForDrawingGridOrigin doNotValidateAgainstSchema
+    doNotVertAlignCellWithSp doNotVertAlignInTxbx doNotWrapTextWithPunct docDefaults docGrid docId docLocation docPart docPartBody docPartCategory docPartGallery docPartList
+    docPartObj docPartPr docPartUnique docParts docPr docVar docVars document documentProtection documentType done doubleclicknotify doughnutChart downBars dpi draft drawAspect
+    drawing drawingGridHorizontalOrigin drawingGridHorizontalSpacing drawingGridVerticalOrigin drawingGridVerticalSpacing drop dropCap dropDownList dropLines dropauto ds
+    dstrike dt duotone dur durableId dx dxaOrig dy dyaOrig dynamicAddress dz e ea eaLnBrk eastAsia eastAsiaTheme eastAsianLayout ed edGrp edge edit editAs editas edited effect
+    effectClrLst effectDag effectExtent effectLst effectRef effectStyle effectStyleLst element else em embed embedBold embedBoldItalic embedItalic embedRegular embedSystemFonts
+    embedTrueTypeFonts embeddedFont embeddedFontLst emboss embosscolor empty enabled encoding end endA endAngle endChars endChr endCondLst endCxn endParaRPr endPos endSnd
+    endSync endarrow endarrowlength endarrowwidth endcap endnote endnotePr endnoteRef endnoteReference endnotes enforcement entityPicker entry entryMacro eqArr eqArrPr eqn
+    equalWidth equation equationxml err errBarType errBars errDir errValType error evenAndOddHeaders evenFooter evenHBand evenHeader evenVBand evt evtFilter excl exitMacro
+    explosion ext extLst extent externalData extraClrScheme extraClrSchemeLst extrusion extrusionClr extrusionH extrusionOk extrusioncolor extrusionok f fHdr fLocksText
+    fLocksWithSheet fName fPr fPrintsWithSheet fPublished facet fact fade fadeDir family ffData fgClr fieldCodes fieldMapData filetime fill fillClrLst fillOverlay fillRect
+    fillRef fillStyleLst fillToRect fillcolor filled fillok filltype filter first firstCol firstColumn firstFooter firstHeader firstLine firstLineChars firstPageNumber firstRow
+    firstRowFirstColumn firstRowLastColumn firstSliceAng firstSlideNum fitText fitpath fitshape flatBorders flatTx fld fldChar fldCharType fldData fldLock fldSimple flip flipH
+    flipV floor fltVal fmla fmt fmtId fmtScheme fmtid focus focusposition focussize folHlink followColorScheme followedHyperlink font fontAlgn fontKey fontRef fontScale
+    fontScheme fontSz fonts footer footerReference footnote footnoteColumns footnoteLayoutLikeWW8 footnotePr footnoteRef footnoteReference footnotes for forEach forName forceAA
+    forceUpgrade forcedash foredepth forgetLastTabAlignment formProt format formatCode formatting formsDesign formulas forward fov frame frameLayout framePr frameSlides
+    frameset framesetSplitbar from fromWordArt ftr fullDate fullScrn func funcPr g gain gallery gamma gap gapDepth gapWidth gd gdLst gdRefAng gdRefR gdRefX gdRefY gfxdata
+    glossaryDocument glow gradFill gradientshapeok grammar graphic graphicData graphicEl graphicFrame graphicFrameLocks gray grayscale grayscl green greenMod greenOff gridAfter
+    gridBefore gridCol gridSpacing gridSpan group groupChr groupChrPr grouping grow growAutofit grpFill grpId grpSp grpSpLocks grpSpPr gs gsLst guid guide guideLst gutter
+    gutterAtTop h hAnchor hAnsi hAnsiTheme hMerge hMode hPercent hR hRule hSpace handles handoutMaster handoutMasterId handoutMasterIdLst hanging hangingChars hangingPunct
+    hasCustomPrompt hash hashData hashValue hdr hdrShapeDefaults headEnd header headerFooter headerReference headerSource headers heading headingStyles helpText hf hiLowLines
+    hidden hiddenSlides hideBot hideGeom hideGrammaticalErrors hideLastTrans hideLeft hideMark hideRight hideSpellingErrors hideTop hierBranch highlight highlightClick hint
+    history hlink hlinkClick hlinkHover hlinkMouseOver holeSize horizontalDpi horzAnchor horzBarState horzOverflow how hps hpsBaseText hpsRaise hr hralign href hrnoshade hrpct
+    hrstd hsl hslClr htmlPubPr hue hueDir hueMod hueOff hyperlink hyphenationZone i i1 i2 i4 i8 iCs id idcntr iddest idmap idref idsrc idx if ignoreMixedContent ilvl image
+    imagealignshape imageaspect imagedata imagesize imgH imgSz imgW imprint ind indent initials ink inkAnnotations inkTgt inline innerShdw ins insDel inset insetmode insetpen
+    insetpenok insideH insideV instr instrText int intLim intVal intelligentPlaceholder interSp intercept intraSp inv invGamma invalEndChars invalStChars invalidUrl
+    invertIfNegative invx invy isComment isLgl isNarration isPhoto iscomment issignatureline italic itemID iterate jc joinstyle keepLines keepNext kern keywords kinsoku kiosk
+    kumimoji kx ky l lBounds lIns lMargin label lang lastClr lastCol lastColumn lastIdx lastModifiedBy lastPrinted lastRenderedPageBreak lastRow lastRowFirstColumn
+    lastRowLastColumn lastValue lastView lat latentStyles latin latinLnBrk layout layoutDef layoutDefHdr layoutDefHdrLst layoutInCell layoutNode layoutRawTableWidth
+    layoutTableRowsApart layoutTarget lblAlgn lblOffset leader leaderLines left leftChars leftFromText legacy legacyDrawingHF legacyIndent legacySpace legend legendEntry
+    legendPos len length lengthspecified lid ligatures lightRig lightface lightharsh lightharsh2 lightlevel lightlevel2 lightposition lightposition2 lim limLoc limLow limLowPr
+    limUpp limUppPr limo lin linClrLst line line3DChart lineChart linePitch lineRule lineTo lineWrapLikeWord6 lines linestyle link linkStyles linkTarget linkToQuery
+    linkedToFile linkedTxbx listEntry listItem listSeparator lit lkTxEntry ln lnB lnBlToTr lnDef lnL lnNumType lnR lnRef lnSpc lnSpcReduction lnStyleLst lnT lnTlToBr lnTo lo
+    loCatId loTypeId lock locked lockedCanvas lockedField lockrotationcenter logBase lon longDesc loop lpstr lpwstr lsdException lstStyle lt1 lt2 lum lumMod lumOff lvl lvl1pPr
+    lvl2pPr lvl3pPr lvl4pPr lvl5pPr lvl6pPr lvl7pPr lvl8pPr lvl9pPr lvlJc lvlOverride lvlPicBulletId lvlRestart lvlText m mPr macro mailAsAttachment mailMerge mailSubject
+    mainDocumentType majorFont majorGridlines majorTickMark majorTimeUnit majorUnit manifestLocation manualLayout map mappedName marB marBottom marH marL marLeft marR marRight
+    marT marTop marW marker markup master masterClrMapping masterRel matchSrc matchingName mathFont mathPr matrix max maxAng maxDist maxLength maxR maxX maxY mc mcJc mcPr mcs
+    metal meth method min minAng minR minVer minX minY minorFont minorGridlines minorTickMark minorTimeUnit minorUnit minus minusx minusy mirrorIndents mirrorMargins miter
+    miterlimit mod modelId modifyVerifier monthLong monthShort moveFrom moveFromRangeEnd moveFromRangeStart moveTo moveToRangeEnd moveToRangeStart moveWith movie mr
+    multiLevelType multiLine multiLvlStrCache multiLvlStrRef mute mwSmallCaps n name namespaceuri nary naryLim naryPr neCell new newsflash next nextAc nextCondLst nlCheck
+    noAdjustHandles noAutofit noBorder noBreak noBreakHyphen noChangeArrowheads noChangeAspect noChangeShapeType noColumnBalance noCrop noDrilldown noEditPoints noEndCap
+    noEndnote noExtraLineSpacing noFill noGrp noHBand noLabel noLeading noLineBreaksAfter noLineBreaksBefore noMove noMultiLvlLbl noProof noPunctuationKerning noResize
+    noResizeAllowed noRot noSelect noSpaceRaiseLower noSpellErr noTabHangInd noTextEdit noUngrp noVBand noWrap nodePh nodeType nor norm normAutofit normalEastAsianFlow
+    normalViewPr normalizeH notTrueType notes notesMaster notesMasterId notesMasterIdLst notesStyle notesSz notesTextViewPr notesViewPr nsid null num numCache numCol numFmt
+    numForm numId numIdMacAtCleanup numLit numPicBullet numPicBulletId numPr numRef numRestart numSld numSpacing numStart numStyleLink numbering numberingChange numberingStyles
+    nvContentPartPr nvCxnSpPr nvGraphicFramePr nvGrpSpPr nvPicPr nvPr nvSpPr nwCell oMath oMathPara oMathParaPr objDist object objectDefaults objectEmbed objectLink oblob
+    obscured oddFooter oddHBand oddHeader oddVBand odso ofPieChart ofPieType off offset offset2 offsetFrom old ole oleChartEl oleObj oleicon oleid on oneCellAnchor oned op
+    opEmu opacity opacity2 optimizeForBrowser order orgChart organizeInFolders orient orientation orientationangle origin original ostorage ostream other otherStyle outerShdw
+    outline outlineLvl outlineViewPr oval overflowPunct overlap overlay override overrideClrMapping p pBdr pPr pPrChange pPrDefault pRg pStyle pageBreakBefore pageMargins
+    pageSetup panose panose1 paperHeight paperSize paperSrc paperWidth par parTransId paraId paraIdParent param path pathEditMode pathLst pattFill penClr people percent period
+    permEnd permStart person personal personalCompose personalReply perspective pgBorders pgMar pgNum pgNumType pgSz ph phant phantPr phldr phldrT photoAlbum pic picLocks pict
+    picture pictureFormat pictureOptions pictureStackUnit pid pie3DChart pieChart pitch pitchFamily pivotFmt pivotFmts pivotSource pixelsPerInch placeholder plane plcHide
+    plotArea plotVisOnly plus points polar polyline pos posOffset position positionH positionV postSp prLst prSet preSp preferRelativeResize preferSingleView preferrelative
+    prefixMappings presAssocID presId presLayoutVars presName presOf presStyleCnt presStyleIdx presStyleLbl presenceInfo present presentation presentationPr preserve
+    presetClass presetID presetSubtype prevAc prevCondLst pri print printBodyTextBeforeHeader printColBlack printFormsData printFractionalCharacterWidth printPostScriptOverText
+    printSettings printTwoOnOne printerSettings prnPr prnWhat progId progress proofErr proofState property props3d protection provid providerId proxy prst prstClr prstDash
+    prstGeom prstMaterial prstShdw prstTxWarp pt ptCount ptLst ptType ptab ptsTypes pull push qFormat qs qsCatId qsTypeId quadBezTo query quickTimeFile r r4 r8 rAng rAngAx rCtr
+    rFonts rIns rMargin rPr rPrChange rPrDefault rSp rSpRule rStyle rad radPr radarChart radarStyle radiusrange random randomBar rctx readModeInkLockDown recipientData
+    recipients recolor recolortarget recommended rect red redMod redOff ref refFor refForName refPtType refType reflection regroupid regrouptable regular rel relIds relOff
+    relSizeAnchor relation relationtable relativeFrom relativeHeight relativeTo relid relyOnVML relyOnVml removeDateAndTime removePersonalInfoOnSave removePersonalInformation
+    render repeatCount repeatDur repeatingSection repeatingSectionItem resId resizeGraphics resizeHandles restart restartNumberingAfterBreak restoredLeft restoredTop result rev
+    reverse revision revisionView rgb rich richText rig right rightChars rightFromText rot rotWithShape rotX rotY rotate rotation rotationangle rotationcenter round
+    roundedCorners roundrect row rowOff rowSpan rsid rsidDel rsidP rsidR rsidRDefault rsidRPr rsidRoot rsidSect rsidTr rsids rt rtl rtlCol rtlGutter rtn ruby rubyAlign rubyBase
+    rubyPr rule ruleLst rules s sPre sPrePr sSub sSubPr sSubSup sSubSupPr sSup sSupPr salt saltData saltValue sampData sat satMod satOff saveFormsData saveInvalidXml
+    savePreviewPicture saveSmartTagsAsXml saveSubsetFonts saveThroughXslt saveXmlDataOnly scale scaleToFitPaper scaled scaling scatterChart scatterStyle scene3d schema
+    schemaLanguage schemaLibrary schemaLocation schemaRef schemaRefs schemeClr scr scrgbClr script scrollbar sdt sdtContent sdtEndPr sdtPr seCell secondPiePt secondPieSize
+    sectPr sectPrChange sectionTitle selectFldWithFirstOrLastChar selection semiHidden sep sepChr separator seq ser serAx serLines seriesIdx serverSldId serverSldModifiedTime
+    serverZoom set settings shade shadeToTitle shadow shadowcolor shadowok shape shapeDefaults shapeId shapeLayoutLikeWW8 shapedefaults shapeid shapelayout shapetype shd
+    shininess show showAnimation showAsIcon showBreaksInFrames showBubbleSize showCaptions showCatName showComments showDLblsOverMax showEnvelope showFormatting showGuides
+    showHorzBorder showKeys showLeaderLines showLegendKey showMasterPhAnim showMasterSp showNarration showNegBubbles showOutline showOutlineIcons showPercent showPr
+    showScrollbar showSerName showSpeakerNotes showSpecialPlsOnTitleSld showVal showVertBorder showWhenStopped showXMLTags showingPlcHdr showsigndate shp sibTransId side
+    sideWall sig signatureline signinginstructions signinginstructionsset sigprovurl simplePos singleclick size sizeAuto sizeRepresents skew skewamt skewangle sld sldAll sldId
+    sldIdLst sldLayout sldLayoutId sldLayoutIdLst sldLst sldMaster sldMasterId sldMasterIdLst sldNum sldRg sldSyncPr sldSz sldTgt slideViewPr smallCaps smallFrac smartTag
+    smartTagPr smartTagType smartTags smooth smtClean smtId snapToGrid snapToObjects snapVertSplitter snd sndAc sndTgt softEdge softHyphen solidFill solutionID sorterViewPr
+    sourceFileName sourceLinked sp sp3d spAutoFit spDef spLocks spPr spTgt spTree space spaceForUL spacing spacingInWholePoints spc spcAft spcBef spcCol spcFirstLastPara spcPct
+    spcPts spd specVanish specularity spelling spid spidmax spinCount spinValue split splitPgBreakAndParaMark splitPos splitType spokes spt src srcId srcOrd srcRect srgbClr st
+    stA stAng stCondLst stCxn stPos stSnd start startAngle startAt startChars startOverride startarrow startarrowlength startarrowwidth statusText step stockChart storage
+    storeItemChecksum storeItemID storeMappedDataAs strCache strLit strRef strVal stream stretch strictFirstAndLastChars strike strikeBLTR strikeH strikeTLBR strikeV string
+    strips stroke strokecolor stroked strokeok strokeweight sty style styleData styleDef styleDefHdr styleDefHdrLst styleId styleLbl styleLink styleLockQFSet styleLockTheme
+    styleName stylePaneFormatFilter stylePaneSortMethod styleSet styles stylesInUse stylisticSets sub subDoc subFontBySize subHide subSp subTnLst subsetted suff suggestedsigner
+    suggestedsigner2 suggestedsigneremail summaryLength sup supHide suppressAutoHyphens suppressBottomSpacing suppressLineNumbers suppressOverlap suppressSpBfAfterPgBrk
+    suppressSpacingAtTopOfPage suppressTopSpacing suppressTopSpacingWP surface3DChart surfaceChart swAng swCell swapBordersFacingPages switch sx sy sym symEx symbol
+    syncBehavior sysClr sz szCs t t1 t2 tIns tab tabIndex tabLst table tableStyle tableStyleId tableStyles tablelimits tableproperties tabs tag tagLst tags tailEnd target
+    targetScreenSz targetscreensize tav tavLst tbl tblBg tblBorders tblCaption tblCellMar tblCellSpacing tblDescription tblGrid tblGridChange tblHeader tblInd tblLayout tblLook
+    tblOverlap tblPr tblPrChange tblPrEx tblPrExChange tblStyle tblStyleColBandSize tblStyleLst tblStylePr tblStyleRowBandSize tblW tblpPr tblpX tblpXSpec tblpY tblpYSpec tc
+    tcBdr tcBorders tcFitText tcMar tcPr tcPrChange tcStyle tcTxStyle tcW temporary tentative text textAlignment textDirection textFill textId textInput textOutline textborder
+    textbox textboxTightWrap textboxrect textdata textlink textpath textpathok tgtEl tgtFrame theme themeColor themeElements themeFill themeFillShade themeFillTint
+    themeFontLang themeManager themeOverride themeShade themeTint thickness thresh thruBlk tickLblPos tickLblSkip tickMarkSkip tile tileRect time timing tint title titlePg
+    titleStyle tl2br tm tmAbs tmFilter tmPct tmpl tmplLst tn tnLst to tooltip top top3HeadingStyles topFromText topLeft topLinePunct topRight tplc tr tr2bl trHeight trPr
+    trPrChange track trackRevisions transition transp trendline trendlineLbl trendlineType trim truncateFontHeightsLikeWP6 twoCellAnchor tx tx1 tx2 txBody txBox txDef
+    txEffectClrLst txEl txFillClrLst txLinClrLst txPr txSp txStyles txbx txbxContent ty type typeface types u uBounds uFill uFillTx uLn uLnTx udl ui1 ui2 ui4 ui8 uiExpand
+    uiPriority uint ulTrailSpace uncheckedState underlineTabInNumList ungrouping unhideWhenUsed uniqueId uniqueTag up upBars upDownBars updateAutomatic updateFields updateMode
+    upright uri url usb0 usb1 usb2 usb3 useA useAltKinsokuLineBreakRules useAnsiKerningPairs useBgFill useDef useFELayout useFirstPageNumber useLongFilenames
+    useNormalStyleForList usePrinterMetrics useSingleBorderforContiguousCells useSpRect useTimings useWord2002TableStyleRules useWord97LineBreakRules useXSLTWhenSaving
+    userDrawn userId userInterface userShapes userdrawn userhidden v vAlign vAnchor vMerge vMergeOrig vSpace val valAx value valueType vanish varLst varScale variant varyColors
+    vector vendorID version vert vertAlign vertAnchor vertBarState vertCompress vertJc vertOverflow verticalDpi verticies video videoFile view view3D viewMergedData viewPr
+    viewpoint viewpointorigin visibleStyles vocabulary vol vstream w wAfter wBefore wMode wR wavAudioFile webExtensionCreated webExtensionLinked webHidden webPr webSettings
+    wedge weight wgp wheel whole wholeTbl widowControl width wipe wireframe wordWrap wpJustification wpSpaceWidth wpc wrap wrapIndent wrapNone wrapPolygon wrapRight wrapSquare
+    wrapText wrapThrough wrapTight wrapTopAndBottom wrapTrailSpaces wrapcoords writeProtection wsDr wsp x xAlign xMode xVal xfrm xfrmType xpath xrange xscale y yAlign yMode
+    yVal yearLong yearShort yrange z zOrder zOrderOff zeroAsc zeroDesc zeroWid zoom zoomContents
+    """.split()
+)
+
+ADDRESS_WORDS = frozenset(
+    """
+    action actions activation app attachedtemplate audio basic bibliography canvas cex characteristics chart chartcolorstyle chartdrawing chartex charts chartstyle chartusershapes chartsheet cid
+    classificationlabels colorstyle comments commentsextended commentsextensible commentsids compatibility content contentapp core creationid custom customproperties customxml customxmlprops data dcmitype decorative
+    diagram diagramcolors diagramdata diagramdrawing diagramlayout diagramquickstyle diagramstyle digital docmetadata docpropsvtypes document drawing drawingml du elements embeddings endnotes excel ext extended extendedproperties
+    font fonttable footer footnotes glossarydocument handoutmaster hdphoto header hiddenline hyperlink hyperlinkcolor image ink inkaction inkml instance labelinfo layout livelayout lockedcanvas mac main markup math mathml media
+    metadata model namespace notesmaster notesslide numbering office officedocument oleobject package people person picture powerpoint presentation presentationml presprops properties rec relationship relationships roaming schema
+    schemalibrary sdtdatahash sdtformatlock sectionml settings shape sharedtypes signature slicer slide slidelayout slidemaster smarttags spreadsheetdrawing spreadsheetml styles styleswitheffects svg symex table tablestyles tags
+    taskpanes terms theme themefamily thememl themeoverride threadedcomments thumbnail tr transform transitional types uniqueid video viewprops visio vml vmldrawing webextension webextensions webextensiontaskpanes websettings word
+    wordml wordprocessingcanvas wordprocessingdrawing wordprocessinggroup wordprocessingink wordprocessingml wordprocessingshape xhtml xlink xml xmlschema xsl html
     """.split()
 )
 

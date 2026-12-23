@@ -20,6 +20,7 @@ from pptx.util import Inches
 from anonymizit import AnonymizitError, Unsupported, anonymize, cli, codes, ocr
 
 OPTIONS = {"find_names": False, "ocr": False}
+W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 SALARY = "Quill Demo Ltd. pays Jean Dupuis $187,500 on March 4, 2024. Write to a.b@demo.example."
 SECRETS = ("Quill", "Dupuis", "187,500", "March 4", "a.b@demo", "514-555")
@@ -275,6 +276,60 @@ def test_a_modern_text_box_stays_one(tmp_path):
 def test_a_name_in_the_markup_itself(tmp_path, inside):
     """Such names cannot always be taken out, but the file may not be written with them."""
     assert survivors(word(tmp_path, inside), ["dupuis"], refusal_is_fine=True, known_names=["person: Jean Dupuis | Dupuis"]) == []
+
+
+HIDING_PLACES = """
+<w:p dupuis="1"/>
+<w:p w:dupuis="1"/>
+<w:dupuis/>
+<x:a xmlns:x="http://schemas.openxmlformats.org/dupuis/2006/main"/>
+<x:a xmlns:x="urn:schemas-microsoft-com:dupuis"/>
+<x:a xmlns:x="http://www.w3.org/2001/dupuis"/>
+<x:a xmlns:x="http://x.example/a'dupuis"/>
+<x:a xmlns:x="urn:x" x:uri="http://schemas.microsoft.com/office/dupuis/2010"/>
+<dupuis1:a xmlns:dupuis1="urn:x"/>
+<x:a xmlns:x="urn:x"><!--dupuis--></x:a>
+<x:a xmlns:x="urn:x"><?dupuis a?></x:a>
+<x:a xmlns:x="urn:x"><?a dupuis?></x:a>
+<x:a xmlns:x="urn:x"><![CDATA[dupuis]]></x:a>
+<w:p><w:r><w:rPr><w:rFonts w:ascii="DUPUIS+Arial"/></w:rPr></w:r></w:p>
+"""
+
+
+@pytest.mark.parametrize("part", ["word/document.xml", "word/styles.xml", "word/_rels/document.xml.rels"])
+@pytest.mark.parametrize("inside", HIDING_PLACES.strip().splitlines())
+def test_no_place_in_the_file_hides_a_name(tmp_path, part, inside):
+    """Whatever cannot be cleaned has to stop the file. A name in the wrong place went through without a word."""
+
+    def change(held):
+        text = held[part].decode("utf-8").replace("<Relationships ", f'<Relationships xmlns:w="{W}" ')
+        held[part] = re.sub(r"(</w:body>|</w:styles>|</Relationships>)", lambda m: inside + m[1], text).encode("utf-8")
+        assert inside.encode("utf-8") in held[part]
+
+    source = rebuilt(word(tmp_path, run("Hello")), change)
+    assert survivors(source, ["dupuis", "Dupuis", "DUPUIS"], refusal_is_fine=True, known_names=["person: Jean Dupuis | Dupuis"]) == []
+
+
+@pytest.mark.parametrize("name", ["HTML Dupuis", "Medium List Dupuis"])
+def test_a_style_that_only_starts_like_one_of_word(tmp_path, name):
+    style = f'<w:style w:type="paragraph" w:styleId="x"><w:name w:val="{name}"/></w:style></w:styles>'.encode()
+    source = rebuilt(word(tmp_path, run("Hello")), lambda held: held.update({"word/styles.xml": held["word/styles.xml"].replace(b"</w:styles>", style)}))
+    assert survivors(source, ["Dupuis"], known_names=["person: Jean Dupuis | Dupuis"]) == []
+
+
+def test_a_part_that_is_listed_in_other_capitals(tmp_path):
+    """Its type was lost, so the last check did not see the part, although it was in the result."""
+    d = docx.Document()
+    d.sections[0].header.paragraphs[0].text = "Hello"
+    d.save(tmp_path / "in.docx")
+
+    def change(held):
+        types = held["[Content_Types].xml"]
+        assert b"/word/header1.xml" in types
+        held["[Content_Types].xml"] = types.replace(b"/word/header1.xml", b"/word/HEADER1.xml")
+        held["word/header1.xml"] = held["word/header1.xml"].replace(b"</w:hdr>", b"<dupuis/></w:hdr>")
+
+    assert survivors(rebuilt(tmp_path / "in.docx", change), ["dupuis"], refusal_is_fine=True, known_names=["person: Jean Dupuis | Dupuis"]) == []
 
 
 @pytest.mark.parametrize("name, inside", [("Lang", '<x:lang xmlns:x="urn:x"/>'), ("Title", '<w:r xmlns:x="urn:x" x:title="1"/>'), ("Space", '<space xmlns=""/>')])

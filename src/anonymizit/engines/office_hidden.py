@@ -294,9 +294,9 @@ BUILT_IN_STYLE = re.compile(
     r"(?:normal(?: \(web\)| indent| table)?|heading \d|title|subtitle|strong|emphasis|(?:subtle|intense) (?:emphasis|reference|quote)|intense quote|quote|book title|no spacing|no list|default paragraph font"
     r"|(?:toc|index) (?:\d|heading)|header|footer|page number|line number|caption|hyperlink|followedhyperlink|(?:foot|end)note (?:text|reference)|annotation (?:text|reference|subject)|balloon text|document map"
     r"|list(?: (?:paragraph|bullet|number|continue))?(?: \d)?|body text(?: (?:first )?indent)?(?: \d)?|block text|plain text|message header|note heading|salutation|closing|signature|date|e-mail signature|macro(?: text)?"
-    r"|envelope (?:address|return)|table of (?:figures|authorities)|toa heading|html [a-z ]+|z-(?:top|bottom) of form|placeholder text|revision|bibliography|unresolved mention|mention|hashtag|smart (?:hyper)?link"
+    r"|envelope (?:address|return)|table of (?:figures|authorities)|toa heading|html (?:acronym|address|cite|code|definition|keyboard|preformatted|sample|typewriter|variable|(?:top|bottom) of form)|z-(?:top|bottom) of form|placeholder text|revision|bibliography|unresolved mention|mention|hashtag|smart (?:hyper)?link"
     r"|table (?:normal|grid(?: light| \d)?|professional|theme|(?:simple|classic|colorful|columns|list|3d effects|contemporary|elegant|subtle|web) ?\d?|contemporary|elegant)"
-    r"|(?:plain table|(?:grid|list) table|light (?:shading|list|grid)|medium (?:shading|list|grid)|dark list|colorful (?:shading|list|grid))[a-z0-9 ]*|outline list \d|\d / [\da-z]+ / [\da-z]+|article / section)",
+    r"|(?:plain table|(?:grid|list) table|light (?:shading|list|grid)|medium (?:shading|list|grid)|dark list|colorful (?:shading|list|grid))(?: (?:\d|light|dark|colorful|accent \d))*|outline list \d|\d / [\da-z]+ / [\da-z]+|article / section)",
     re.I,
 )
 

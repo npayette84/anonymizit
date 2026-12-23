@@ -12,6 +12,7 @@ from pathlib import Path
 from lxml import etree
 from PIL import Image
 
+from ..errors import AnonymizitError
 from ..finders import Block, Finder
 from ..finders.patterns import contact_left
 from ..pictures import ReviewSheet, picture_id
@@ -21,7 +22,7 @@ from ..settings import Settings
 from ..spelling import in_words
 from . import image as pictures
 from . import office_hidden as hidden
-from .format_words import FORMAT_WORDS, OFFICE_PREFIXES
+from .format_words import ADDRESS_WORDS, FORMAT_NAMES, FORMAT_WORDS, OFFICE_PREFIXES
 from .ooxml import CX, RECIPES, XML_SPACE, A, C, Package, R, W, drop, is_picture, link_kind, local, open_clean
 
 VML = "{urn:schemas-microsoft-com:vml}"
@@ -109,10 +110,10 @@ _CODES = {
     "hAnsi", "cs", "eastAsia", "Ignorable", "Requires", "ProcessContent", "sig", "panose", "panose1", "spans", "pts", "rAng", "filter", "action", "prst", "uri",
 }
 # These hold short names of namespaces, like Requires="wps".
-# Addresses that the format itself uses, and its long random ids. Anybody can have an address elsewhere, also under http://schemas or purl.org.
+# Addresses that the format itself uses, and its long random ids. The part behind the host may only hold words that Office uses there.
 _FORMAT_ADDRESS = re.compile(
-    r"http://schemas\.(?:openxmlformats\.org|microsoft\.com|libreoffice\.org)/[\w./#-]*|http://www\.w3\.org/(?:XML/1998/namespace|TR/REC-html40|(?:19|20)\d\d/[\w./#-]*)|http://purl\.org/dc/(?:terms|elements/1\.1|dcmitype)/"
-    r"|http://(?:customooxmlschemas\.google\.com|www\.wps\.cn/officeDocument)/[\w./#-]*|urn:schemas-microsoft-com(?::[a-z]+)*(?:#\w+)?|\{[0-9A-Fa-f-]{36}\}"
+    r"(?:http://schemas\.(?:openxmlformats\.org|microsoft\.com|libreoffice\.org)/|http://www\.w3\.org/|http://purl\.org/dc/|http://customooxmlschemas\.google\.com/|http://www\.wps\.cn/|urn:schemas-microsoft-com:)"
+    r"([\w./:#-]*)|\{[0-9A-Fa-f-]{36}\}"
 )
 _OFFICE_NAMESPACES = ("http://schemas.openxmlformats.org/", "http://schemas.microsoft.com/", "urn:schemas-microsoft-com:")
 # Names from XML itself and from the properties of a file, like xml:space and dc:title. The same word in another namespace is somebody's own.
@@ -134,14 +135,19 @@ _CHOSEN = {"lvlText", "pStyle", "rStyle", "tblStyle", "basedOn", "next", "link",
 _CODE_ELEMENTS = {"attrName", "posOffset", "align", "instrText", "formatCode", "f"}
 
 
+def _is_format_address(value: str) -> bool:
+    m = _FORMAT_ADDRESS.fullmatch(value)
+    return bool(m) and all(word.lower() in ADDRESS_WORDS for word in re.findall(r"[^\W\d_]+", m[1] or ""))
+
+
 def _is_office_prefix(word: str) -> bool:
-    return word in OFFICE_PREFIXES or bool(re.fullmatch(r"[a-z]{1,6}\d{1,4}[a-z]{0,8}\d{0,4}", word))
+    return word in OFFICE_PREFIXES or bool(re.fullmatch(r"(?:w|wp|a|am|p|x|c|cx|v|o|thm|pic|dgm|sle|iact|xr|xm|ns|aif)\d{1,4}(?:cid|cex|se|du|sdtdh|sdtfl|r|d)?\d{0,4}", word))
 
 
 def is_code(element, key: str, value: str) -> bool:
     """A word of the file format, like wrap="square" or a table style that comes with Word. It is no name, also when a name reads the same."""
     short = key.rsplit("}", 1)[-1]
-    if _FORMAT_ADDRESS.fullmatch(value) or (short in _PREFIX_LISTS and all(map(_is_office_prefix, value.split()))):
+    if _is_format_address(value) or (short in _PREFIX_LISTS and all(map(_is_office_prefix, value.split()))):
         return True
     if value in FORMAT_WORDS and local(element) not in _CHOSEN and short != "styleId":
         return True
@@ -152,6 +158,11 @@ def _is_font(element, key: str) -> bool:
     """A company can have a font of its own, with its name in it."""
     short = key.rsplit("}", 1)[-1]
     return short in {"typeface", "ascii", "hAnsi", "cs", "eastAsia"} or (local(element) == "font" and short == "name")
+
+
+def _font_words(name: str) -> str:
+    """In front of a plus sign stands no code in these files, as it does in a PDF."""
+    return in_words(name) if "+" not in name else name.replace("+", " \ufffc ")
 
 
 def _holds_words(element, key: str, value: str) -> bool:
@@ -343,7 +354,7 @@ def _sweep_codes(package: Package, finder: Finder) -> None:
                 element.text = finder.sweep(element.text)
             for key, value in element.attrib.items():
                 if _is_font(element, key):
-                    if finder.leaks(in_words(value)):
+                    if finder.leaks(_font_words(value)):
                         element.set(key, "Arial")
                 elif not key.startswith(f"{{{R}}}") and any(c.isalpha() for c in value) and not is_code(element, key, value):
                     swept = finder.sweep(value)
@@ -472,9 +483,10 @@ def drop_drawings(package: Package, report: Report) -> None:
 
 
 def _foreign_names(element) -> list[str]:
-    """What the element and its attributes are called, if Office did not name them. Nothing here cleans such a name, so the last check has to see it."""
-    names = [etree.QName(tag) for tag in (element.tag, *(key for key in element.attrib if key[0] == "{")) if tag not in _SHARED_NAMES]
-    return [n.localname for n in names if not (n.namespace or "").startswith(_OFFICE_NAMESPACES)]
+    """What the element and its attributes are called, if the format does not call them so. Nothing here cleans such a name, so the last check has to see it."""
+    kind = etree.QName(element)
+    names = [kind, *(etree.QName(key if key[0] == "{" else f"{{{kind.namespace}}}{key}" if kind.namespace else key) for key in element.attrib)]
+    return [n.localname for n in names if n.text not in _SHARED_NAMES and not ((n.namespace or "").startswith(_OFFICE_NAMESPACES) and n.localname in FORMAT_NAMES)]
 
 
 def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
@@ -483,22 +495,26 @@ def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
         texts = [p.text for p in paragraphs(root)]
         for element in root.iter():
             texts += [t for t in (element.text, element.tail) if t and t.strip()]
+            if element.tag is etree.ProcessingInstruction:
+                texts.append(element.target)
             if isinstance(element.tag, str):
                 texts += _foreign_names(element)
-                texts += [in_words(v) if _is_font(element, key) else v for key, v in element.attrib.items() if key in _WORDS or _is_font(element, key) or not is_code(element, key, v)]
+                texts += [_font_words(v) if _is_font(element, key) else v for key, v in element.attrib.items() if key in _WORDS or _is_font(element, key) or not is_code(element, key, v)]
         # The sign keeps two texts apart. The words of two cells beside each other are no name.
         yield name, "\n\ufffc\n".join(texts)
 
 
 def _own_namespaces(data: bytes) -> str:
     """The names that a program other than Office gives to its own kinds of elements. They cannot be changed, so a known name in them stops the file."""
-    found = set(re.findall(r"""\sxmlns(?::([\w.-]+))?=["']([^"']*)""", data.decode("utf-8", "replace")))
-    return "\n\ufffc\n".join(sorted({p for p, _ in found if p and not _is_office_prefix(p)} | {uri for _, uri in found if not _FORMAT_ADDRESS.fullmatch(uri)}))
+    found = {pair for _, pair in etree.iterparse(io.BytesIO(data), events=("start-ns",), resolve_entities=False, no_network=True)}
+    return "\n\ufffc\n".join(sorted({p for p, _ in found if p and not _is_office_prefix(p)} | {uri for _, uri in found if not _is_format_address(uri)}))
 
 
 def check(target: Path, finder: Finder, extension: str) -> None:
     """Open the result again, and look for what was found and for anything that is plainly an address or a number of somebody."""
     again = open_clean(target, extension, Report())
+    if set(again.raw) != set(Package(target).raw):
+        raise AnonymizitError("a part of the result cannot be read again. Nothing was written.")
     for name, text in everything_readable(again):
         stop_on_leaks(finder.leaks(text), _where(again, name))
         stop_on_leaks(finder.leaks(_own_namespaces(again.raw[name])), _where(again, name))
