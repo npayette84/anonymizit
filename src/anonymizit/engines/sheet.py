@@ -21,7 +21,6 @@ from ..sheets.book import Cell, Problem, Unknown, Values
 from ..sheets.formula import Call, Error, NotReadable, Sum, Value, address, pieces, read
 from ..sheets.functions import FUNCTIONS
 from ..sheets.plan import RESULT, Gap, Plan, Planner, is_code, is_number, tree_nodes
-from ..sheets.words import name_head
 from ..spelling import in_words
 from . import office
 from . import office_hidden as hidden
@@ -29,7 +28,7 @@ from .ooxml import Package, local, open_clean
 from .sheet_charts import write_charts
 from .sheet_hidden import clean_structure
 from .sheet_read import MAIN, Reader, Workbook, is_sheet_part
-from .sheet_text import Texts, formula_places, write_formulas, write_texts
+from .sheet_text import Texts, formula_places, says_nothing, write_formulas, write_texts
 
 _SHOWN = 8  # places that the report names before it only counts
 
@@ -384,8 +383,8 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     _clean_links_of_shapes(package, texts)
     result = Reader(package).read()
     values, empty = _write_results(result, doubted)
+    office.change_text(shown, finder, settings, report)
     write_charts(package, values, texts, settings, report)
-    office.change_text(office.Texts(package, _is_sheet(package)), finder, settings, report)
     office.sweep_codes(package, finder, _is_sheet(package))
     office.clean_pictures(package, finder, settings, report)
     _recalculate_on_opening(package, workbook.main)
@@ -417,7 +416,7 @@ def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, text
     names, numbers = Counter(), Counter()
     for part, sheet in zip(workbook.parts, workbook.book.sheets):
         for value in dict.fromkeys(v for v in sheet.values.values() if isinstance(v, str) and v.strip()):
-            if value not in texts.named and not name_head(value):
+            if value not in texts.named and not says_nothing(value):
                 names[texts.sheet(part.name)] += len(texts.finder.maybe_names(value, cell=True))
                 numbers[texts.sheet(part.name)] += texts.finder.numbers_left(value, cell=True) if settings.hide_details else 0
     if +names:

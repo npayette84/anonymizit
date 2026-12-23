@@ -24,7 +24,8 @@ from .shifts import Shifts
 
 SURE, LIKELY, RESULT = "sure", "likely", "result"
 _COMPARE = {"<", ">", "<=", ">=", "=", "<>"}
-_MOST_TRIES, _LEAST_TRIES, _WORK = 40, 4, 300_000
+_MOST_TRIES, _LEAST_TRIES, _WORK = 40, 4, 100_000
+_MOST_RESULTS = 300
 
 
 @dataclass(frozen=True)
@@ -118,6 +119,11 @@ class Planner:
         self.random = random.Random(seed)
         self.labels = words.Labels(book)
         self.plan = Plan()
+        self._movable: dict[Cell, bool] = {}
+        self._looked_at: list[Cell] | None = None
+        self._steps: dict[Cell, Fraction] = {}
+        self._scales: dict[tuple[Cell, int], tuple[float, Fraction]] = {}
+        self._turn = -1
         self.trees: dict[Cell, tuple[Node, Position]] = {}
         for i, sheet in enumerate(book.sheets):
             for place, formula in sheet.formulas.items():
@@ -414,7 +420,7 @@ class Planner:
         self.plan.kept_real = sorted(cell for cell, value in self.typed.items() if value and cell not in self.plan.new)
 
     def _step(self, group: Cell, scales: dict[Cell, tuple[float, Fraction]], turn: int) -> Fraction:
-        if getattr(self, "_turn", None) != turn:
+        if self._turn != turn:
             self._turn, self._steps = turn, {}
         if group not in self._steps:
             self._steps[group] = self._draw(*scales[group])
@@ -426,6 +432,12 @@ class Planner:
         return grain * count
 
     def _scale(self, cells: list[Cell]) -> tuple[float, Fraction]:
+        key = cells[0], len(cells)
+        if key not in self._scales:
+            self._scales[key] = self._measure(cells)
+        return self._scales[key]
+
+    def _measure(self, cells: list[Cell]) -> tuple[float, Fraction]:
         values = [abs(self.typed[cell]) for cell in cells if self.typed[cell]] or [100.0]
         exact = [Fraction(Decimal(repr(value))) for value in values[:5000]]
         middle = statistics.median(values)
@@ -463,23 +475,28 @@ class Planner:
         after = self._work_out(new)
         real = sum(1 for cell, value in self.typed.items() if value and not moved[cell] and shifts.follows.get(cell) != {})
         turned = sum(1 for cell, value in new.items() if self.typed[cell] and (value < 0) != (self.typed[cell] < 0))
-        for cell in results(self):
+        for cell in self._results():
             (known, a), (still_known, b) = self.before.known(cell), after.known(cell)
             if known and still_known and is_number(a) and is_number(b) and a:
-                real += abs(b - a) < 0.01 * abs(a) and not shifts.holds(self._own(cell))
+                real += abs(b - a) < 0.01 * abs(a) and self._can_move(cell, shifts)
                 turned += (a < 0) != (b < 0)
         other_way = sum(1 for cell, kept in self.decisions.items() if after.decisions.get(cell) != kept)
         return real, turned * 2 + other_way * 2
 
-    def _own(self, cell: Cell) -> dict[Cell, float]:
-        try:
-            return self.follow.inputs({cell: 1.0})
-        except NotSteady:
-            return {}
+    def _can_move(self, cell: Cell, shifts: Shifts) -> bool:
+        if cell not in self._movable:
+            try:
+                self._movable[cell] = not shifts.holds(self.follow.inputs({cell: 1.0}))
+            except NotSteady:
+                self._movable[cell] = False
+        return self._movable[cell]
 
-
-def results(planner: Planner) -> list[Cell]:
-    """Sums, profits and balances: every formula that moves by fixed factors."""
-    if not hasattr(planner, "_results"):
-        planner._results = [cell for cell in planner.follow.order if planner.follow.state[cell] == STEADY][:3000]
-    return planner._results
+    def _results(self) -> list[Cell]:
+        """Sums, profits and balances. The ones that no other formula reads come first, and a few hundred are enough."""
+        if self._looked_at is None:
+            steady = [cell for cell in self.follow.order if self.follow.state[cell] == STEADY]
+            read_on = {other for terms in self.follow.terms.values() for other in terms}
+            last = [cell for cell in steady if cell not in read_on][-_MOST_RESULTS // 2 :]
+            step = max(1, len(steady) * 2 // _MOST_RESULTS)
+            self._looked_at = sorted({*last, *steady[::step]})
+        return self._looked_at

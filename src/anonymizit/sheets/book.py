@@ -101,6 +101,7 @@ class Book:
         self.names = {(sheet, name.casefold()): text for (sheet, name), text in (names or {}).items()}
         self.tables = {table.name.casefold(): table for table in tables or []}
         self.starts_1904 = starts_1904
+        self.order: list[Cell] | None = None  # every formula after the ones it reads, once somebody asked
         self.by_name = {sheet.name.casefold(): i for i, sheet in enumerate(sheets)}
         # For each sheet and column, its rows with something in them.
         self._filled: list[dict[int, list[int]]] = []
@@ -290,6 +291,11 @@ class Values:
 
     def order(self) -> list[Cell]:
         """Every formula after the ones it reads."""
+        if self.book.order is None:
+            self.book.order = self._order()
+        return self.book.order
+
+    def _order(self) -> list[Cell]:
         formulas = {(i, row, column) for i, sheet in enumerate(self.book.sheets) for row, column in sheet.formulas}
         done: set[Cell] = set()
         out: list[Cell] = []

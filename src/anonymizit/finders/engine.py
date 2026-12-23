@@ -27,7 +27,7 @@ _PERIOD = re.compile(
 )
 
 
-def _all_ordinary(value: str) -> bool:
+def all_ordinary(value: str) -> bool:
     return all(names.ordinary(word) for word in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", value))
 
 
@@ -108,7 +108,7 @@ class Finder:
             spans += titles.titles(text)
         if self.uses_models:
             found = names.names(text, lang, self._everyday) + names.unknown(text, self._everyday)
-            spans += [s for s in found if not (block.cell and _all_ordinary(s.value))]
+            spans += [s for s in found if not (block.cell and all_ordinary(s.value))]
         if self.settings.hide_details:
             spans += titles.titles_near(text, [s for s in spans if s.kind == "PERSON"])
         if block.cell:

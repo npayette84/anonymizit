@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from lxml import etree
 
 from ..finders import Block, Finder, Span
-from ..finders.names import ordinary
+from ..finders.engine import all_ordinary
 from ..labels import NAME_KINDS, plain
 from ..report import Report
 from ..settings import Settings
@@ -30,6 +30,13 @@ _LOOK = re.compile(r"[#0?.,%$€£ ()/:;_*+-]+|(?:[ymdhs]+[ /.:,-]*)+(?:AM/PM)?"
 _SIGN = re.compile(r"<=|>=|<>|[=<>]")
 _NUMBER = re.compile(r"[\s\d.,-]*")
 _LONGEST_NAME = 80
+# What Excel itself calls things.
+_DEFAULT = re.compile(r"(?:sheet|feuil|feuille|table|tableau|chart|graph(?:ique)?|column|colonne|name|print[ _]area|zone[ _]d[ _]impression|print[ _]titles)[ _]?\d{0,4}", re.I)
+
+
+def says_nothing(text: str) -> bool:
+    """"Client" and "Project manager" above a column, or "Sheet1"."""
+    return bool(name_head(text) or _DEFAULT.fullmatch(text.strip()))
 
 
 class Names:
@@ -56,7 +63,7 @@ class Names:
                     self._note(value, current[column][1])
                     continue
                 before = texts.get((row, column - 1), "")
-                if before.rstrip().endswith(":") or (filled[row] == 2 and before):
+                if before.rstrip().endswith(":") or (filled[row] == 2 and before and not all_ordinary(value)):
                     self._note(value, name_head(before))
 
     def _note(self, value: str, kind: str | None) -> None:
@@ -95,11 +102,11 @@ class Texts:
 
     def blocks(self) -> Iterator[Block]:
         for text, contexts in self._contexts.items():
-            if not name_head(text):
+            if not says_nothing(text):
                 for context in sorted(contexts):
                     yield Block(text, context, cell=True)
         for text in [*(part.name for part in self.workbook.parts), *(in_words(name) or name for name in self._own_names()), *(text for _, text in self._loose())]:
-            if not name_head(text):
+            if not says_nothing(text):
                 yield Block(text, cell=True)
 
     def _own_names(self) -> list[str]:
@@ -112,8 +119,7 @@ class Texts:
             if kind == "JOB_TITLE" and not self.settings.hide_details:
                 continue
             value = text.strip()
-            plain_words = all(ordinary(word) for word in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", value))
-            if plain_words or kind not in NAME_KINDS:
+            if all_ordinary(value) or kind not in NAME_KINDS:
                 self.finder.labels.label(kind, value, remember=False)
             else:
                 self.finder.teach(kind, value)
@@ -122,8 +128,8 @@ class Texts:
 
     def spans(self, text: str) -> list[Span]:
         """What goes in a text. Of all the places it stands in, the one that hides most counts for all."""
-        if name_head(text):
-            return []  # "Client" and "Project manager" above a column
+        if says_nothing(text):
+            return []
         if text not in self._known:
             contexts = sorted(self._contexts.get(text, {""}))
             found = max((self.finder.spans(text, context, cell=True) for context in contexts), key=lambda spans: sum(s.end - s.start for s in spans))
@@ -163,7 +169,7 @@ class Texts:
             if name.startswith("_xl"):
                 continue
             words = in_words(name) or name
-            if self.finder.spans(words, cell=True) or self.finder.known(name):
+            if not says_nothing(words) and (self.finder.spans(words, cell=True) or self.finder.known(name)):
                 taken.discard(name.casefold())
                 self.names[name.casefold()] = _one_of_a_kind("Name_1", taken, 200, "_", always=True)
         for _, table in self.workbook.tables:
