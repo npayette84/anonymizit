@@ -118,7 +118,7 @@ _CODE_ELEMENTS = {"attrName", "posOffset", "align", "instrText", "formatCode", "
 
 
 def _is_office_prefix(word: str) -> bool:
-    return word in OFFICE_PREFIXES or bool(re.fullmatch(r"[a-z]{1,6}\d+[a-z]*\d*", word))
+    return word in OFFICE_PREFIXES or bool(re.fullmatch(r"[a-z]{1,6}\d{1,4}[a-z]{0,8}\d{0,4}", word))
 
 
 def is_code(element, key: str, value: str) -> bool:
