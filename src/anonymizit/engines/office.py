@@ -6,7 +6,7 @@ import io
 import posixpath
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from lxml import etree
@@ -242,7 +242,7 @@ def _scale(numbers: list[tuple[object, float]]) -> None:
         node.text = f"{value / largest * 100:.4g}" if largest else "0"
 
 
-def _hide_chart_numbers(root) -> int:
+def hide_chart_numbers(root) -> int:
     """Heights and widths read as a part of the largest one. Numbers that only name a column count from 1."""
     groups: dict[str, list] = defaultdict(list)
     for node in root.iter(f"{{{C}}}v", f"{{{CX}}}pt"):
@@ -273,7 +273,7 @@ def clean_charts(package: Package, settings: Settings, report: Report) -> None:
         for formula in root.iter(f"{{{C}}}f", f"{{{CX}}}f"):
             formula.text = "Sheet1!$A$1"
         if settings.hide_details:
-            count = _hide_chart_numbers(root)
+            count = hide_chart_numbers(root)
             if count:
                 report.replaced["CHART_VALUE"] += count
                 report.add(report.to_review, "Charts keep their shape and their largest value now reads 100. Proportions can still be recognized.")
@@ -281,15 +281,15 @@ def clean_charts(package: Package, settings: Settings, report: Report) -> None:
             report.add(report.to_review, "Charts still show their real values.")
 
 
-class _Texts:
+class Texts:
     """Every piece of text in the file. All of it is read before any of it is changed."""
 
-    def __init__(self, package: Package) -> None:
+    def __init__(self, package: Package, skip: Callable[[str], bool] = lambda name: False) -> None:
         self.package = package
         self.paragraphs: list[tuple[str, Paragraph, Block]] = []
         self.loose: list[tuple[object, str | None]] = []
         for name, root in package.xml.items():
-            if name.endswith(".rels") or name == "[Content_Types].xml" or package.type_of(name) in RECIPES:
+            if name.endswith(".rels") or name == "[Content_Types].xml" or package.type_of(name) in RECIPES or skip(name):
                 continue
             contexts = table_contexts(root)
             for paragraph in paragraphs(root):
@@ -307,8 +307,14 @@ def _read(element, key: str | None) -> str:
 
 
 def clean_text(package: Package, finder: Finder, settings: Settings, report: Report) -> None:
-    texts = _Texts(package)
+    texts = Texts(package)
     finder.learn(texts.blocks())
+    change_text(texts, finder, settings, report)
+    sweep_codes(package, finder)
+
+
+def change_text(texts: Texts, finder: Finder, settings: Settings, report: Report) -> None:
+    """After the finder has read all of it."""
     _clean_paragraphs(texts, finder, settings, report)
     for element, key in texts.loose:
         value = _read(element, key)
@@ -317,10 +323,9 @@ def clean_text(package: Package, finder: Finder, settings: Settings, report: Rep
             element.set(key, finder.clean(value))
         else:
             element.text = finder.clean(value)
-    _sweep_codes(package, finder)
 
 
-def _clean_paragraphs(texts: _Texts, finder: Finder, settings: Settings, report: Report) -> None:
+def _clean_paragraphs(texts: Texts, finder: Finder, settings: Settings, report: Report) -> None:
     left: Counter = Counter()
     maybe: Counter = Counter()
     where = {name: _where(texts.package, name) for name in {name for name, _, _ in texts.paragraphs}}
@@ -333,19 +338,19 @@ def _clean_paragraphs(texts: _Texts, finder: Finder, settings: Settings, report:
         for span in reversed(spans):
             paragraph.replace(span.start, span.end, finder.replacement(span))
     if +maybe:
-        report.add(report.to_review, f"Capitalized words that could be names nobody recognized: {_places(maybe)}. The review folder lists them.")
+        report.add(report.to_review, f"Capitalized words that could be names nobody recognized: {places(maybe)}. The review folder lists them.")
     if +left:
-        report.add(report.to_review, f"Numbers left as they were: {_places(left)}. Check that none points to a person or a deal.")
+        report.add(report.to_review, f"Numbers left as they were: {places(left)}. Check that none points to a person or a deal.")
 
 
-def _places(counts: Counter) -> str:
+def places(counts: Counter) -> str:
     return ", ".join(f"{n} in {where}" for where, n in (+counts).most_common(8))
 
 
-def _sweep_codes(package: Package, finder: Finder) -> None:
+def sweep_codes(package: Package, finder: Finder, skip: Callable[[str], bool] = lambda name: False) -> None:
     """Codes, font names and everything else that is not read as words can still repeat a known name."""
     for name, root in package.xml.items():
-        if name.endswith(".rels") or name == "[Content_Types].xml":
+        if name.endswith(".rels") or name == "[Content_Types].xml" or skip(name):
             continue
         for element in root.iter():
             if element.text:
@@ -474,7 +479,7 @@ def drop_drawings(package: Package, report: Report) -> None:
     if removed:
         report.pictures_covered.append(f"{removed} drawn shapes in headers, footers or slide masters: removed")
     if drawn:
-        report.add(report.to_review, f"Drawn shapes can be a logo: look at {_places(drawn)}.")
+        report.add(report.to_review, f"Drawn shapes can be a logo: look at {places(drawn)}.")
 
 
 # --- the whole file ------------------------------------------------------------------------------------
@@ -487,9 +492,11 @@ def _foreign_names(element) -> list[str]:
     return [n.localname for n in names if n.text not in _SHARED_NAMES and not ((n.namespace or "").startswith(_OFFICE_NAMESPACES) and n.localname in FORMAT_NAMES)]
 
 
-def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
+def everything_readable(package: Package, skip: Callable[[str], bool] = lambda name: False) -> Iterator[tuple[str, str]]:
     """Every string a reader could pull out of the file, part by part."""
     for name, root in package.xml.items():
+        if skip(name):
+            continue
         texts = [p.text for p in paragraphs(root)]
         for element in root.iter():
             texts += [t for t in (element.text, element.tail) if t and t.strip()]

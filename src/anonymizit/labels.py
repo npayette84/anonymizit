@@ -105,8 +105,8 @@ class Labels:
             return _date(value)
         return plain(value)
 
-    def label(self, kind: str, value: str, exact_case: bool = False) -> str:
-        """The label for a value, made on first use."""
+    def label(self, kind: str, value: str, exact_case: bool = False, remember: bool = True) -> str:
+        """The label for a value, made on first use. With remember=False it is not looked for anywhere else."""
         key = self._key(kind, value)
         found = self._labels.get((kind, key))
         if found is None and kind in NAME_KINDS:
@@ -117,7 +117,8 @@ class Labels:
             self._counts[kind] = self._counts.get(kind, 0) + 1
             found = f"{kind}_{self._counts[kind]}"
             self._labels[(kind, key)] = found
-        self.remember(kind, found, value, exact_case)
+        if remember:
+            self.remember(kind, found, value, exact_case)
         return found
 
     def alias(self, kind: str, label: str, value: str, exact_case: bool = False) -> None:

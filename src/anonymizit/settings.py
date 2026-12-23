@@ -8,6 +8,7 @@ from .errors import NotBuiltYet, AnonymizitError
 TEXT_MODES = ("label", "remove", "box")
 VOICE_MODES = ("mute", "mask", "full")
 FACE_MODES = ("blur", "box")
+GAP_MODES = ("compared", "all")
 
 
 @dataclass
@@ -21,6 +22,9 @@ class Settings:
     text: str = "label"
     # Job titles, amounts, percentages, reference numbers, dates and telling numbers.
     hide_details: bool = True
+    # Workbooks. "compared" keeps every gap between two numbers, like budget and actual, and lets profits and balances move.
+    # "all" keeps every subtraction as it was, so real profits stay in the file.
+    gaps: str = "compared"
     # In the design as a low priority item.
     hide_industry: bool = False
     # Names that must always go. "Boreal Freight Inc | Boreal | BFI" lists aliases of one name.
@@ -52,6 +56,8 @@ class Settings:
             raise AnonymizitError(f"voice must be one of {', '.join(VOICE_MODES)}")
         if self.faces not in FACE_MODES:
             raise AnonymizitError(f"faces must be one of {', '.join(FACE_MODES)}")
+        if self.gaps not in GAP_MODES:
+            raise AnonymizitError(f"gaps must be one of {', '.join(GAP_MODES)}")
         if self.voice == "full":
             raise NotBuiltYet("voice='full' is planned and has no code yet. Use mute or mask")
         if self.hide_industry:

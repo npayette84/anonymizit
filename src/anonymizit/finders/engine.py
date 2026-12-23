@@ -81,6 +81,11 @@ class Finder:
                 continue
             self.labels.alias(kind, label, short, exact_case=single and (len(short) < 4 or not listed))
 
+    def teach(self, kind: str, value: str) -> None:
+        """A name that is known from where it stands, like a list of customers in a workbook."""
+        self._alias(kind, self.labels.label(kind, value, exact_case=" " not in value), value)
+        self._search = None
+
     # --- reading ---------------------------------------------------------------------------
 
     def _detect(self, block: Block, lang: str) -> list[Span]:

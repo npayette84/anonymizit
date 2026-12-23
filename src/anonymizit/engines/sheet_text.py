@@ -1,0 +1,415 @@
+"""The words of a workbook. The same text gets the same replacement everywhere, so that sums by name and lookups still find it."""
+
+from __future__ import annotations
+
+import copy
+import re
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterator
+
+from lxml import etree
+
+from ..finders import Block, Finder, Span
+from ..finders.names import ordinary
+from ..labels import NAME_KINDS, plain
+from ..report import Report
+from ..settings import Settings
+from ..sheets.book import Table, plain_column, table_column
+from ..sheets.formula import NotReadable, Piece, quote_sheet, rewrite, unquote_sheet
+from ..sheets.functions import wildcard
+from ..sheets.words import NO_NAME, Labels, name_head
+from ..spelling import in_words
+from .office import Paragraph
+from .ooxml import XML_SPACE, Package
+from .sheet_hidden import XM
+from .sheet_read import MAIN, Workbook, decoded, is_sheet_part, local, strings_part
+
+_CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3}|[A-Za-z&])")
+# "#,##0.00" and "yyyy-mm-dd" say how a number looks. They stand in TEXT().
+_LOOK = re.compile(r"[#0?.,%$€£ ()/:;_*+-]+|(?:[ymdhs]+[ /.:,-]*)+(?:AM/PM)?", re.I)
+_SIGN = re.compile(r"<=|>=|<>|[=<>]")
+_NUMBER = re.compile(r"[\s\d.,-]*")
+_LONGEST_NAME = 80
+
+
+class Names:
+    """Which cells hold a name, because of what stands above them or in front of them."""
+
+    def __init__(self, workbook: Workbook) -> None:
+        self.kinds: dict[str, str] = {}
+        for number, sheet in enumerate(workbook.book.sheets):
+            texts = {place: value for place, value in sheet.values.items() if isinstance(value, str) and value.strip()}
+            filled = Counter(row for row, _ in [*sheet.values, *sheet.formulas])
+            by_row = Counter(row for row, _ in texts)
+            tables = [t for t in workbook.book.tables.values() if t.sheet == number]
+            current: dict[int, tuple[int, str]] = {}  # for each column: the row of its head, and what it lists
+            last = 0
+            for (row, column), value in sorted(texts.items()):
+                if row > last + 1 and any(not filled[r] for r in range(last + 1, row)) and not any(t.area[0] <= row <= t.area[2] for t in tables):
+                    current = {}  # an empty row ends a list
+                last = row
+                kind = name_head(value)
+                if kind and by_row[row] >= 2:
+                    current[column] = row, kind
+                    continue
+                if column in current and current[column][0] < row:
+                    self._note(value, current[column][1])
+                    continue
+                before = texts.get((row, column - 1), "")
+                if before.rstrip().endswith(":") or (filled[row] == 2 and before):
+                    self._note(value, name_head(before))
+
+    def _note(self, value: str, kind: str | None) -> None:
+        text = value.strip()
+        if kind and len(text) <= _LONGEST_NAME and "\n" not in text and any(c.isalpha() for c in text) and not NO_NAME.fullmatch(plain(text)):
+            self.kinds.setdefault(value, kind)
+
+
+class Texts:
+    def __init__(self, workbook: Workbook, finder: Finder, settings: Settings, report: Report) -> None:
+        self.workbook, self.finder, self.settings, self.report = workbook, finder, settings, report
+        self.package: Package = workbook.package
+        self.labels = Labels(workbook.book)
+        self.codes: dict[float, float] = {}  # numbers that name something, and their replacements
+        self.named = Names(workbook).kinds
+        self._contexts: dict[str, set[str]] = defaultdict(set)
+        self._known: dict[str, list[Span]] = {}
+        self._same: dict[str, str] = {}  # in small letters: how the text reads now
+        for i, sheet in enumerate(workbook.book.sheets):
+            for (row, column), value in sheet.values.items():
+                if isinstance(value, str) and value.strip():
+                    self._contexts[value].add(self._context(i, row, column))
+        for value in workbook.saved.values():
+            if isinstance(value, str) and value.strip():
+                self._contexts[value].add("")
+        self.sheets: dict[str, str] = {}
+        self.names: dict[str, str] = {}
+        self.table_names: dict[str, str] = {}
+        self.columns: dict[str, dict[str, str]] = {}
+        self.heads: dict[tuple[int, int, int], str] = {}  # a head of a table has to read like the column of the table
+
+    def _context(self, sheet: int, row: int, column: int) -> str:
+        return " | ".join(text for text in (self.labels.above((sheet, row, column)), self.labels.left((sheet, row, column))) if text)[:200]
+
+    # --- reading everything first ------------------------------------------------------------------------------
+
+    def blocks(self) -> Iterator[Block]:
+        for text, contexts in self._contexts.items():
+            for context in sorted(contexts):
+                yield Block(text, context)
+        for part in self.workbook.parts:
+            yield Block(part.name)
+        for name in self._own_names():
+            yield Block(in_words(name) or name)
+        for _, text in self._loose():
+            yield Block(text)
+
+    def _own_names(self) -> list[str]:
+        names = [name for _, name in self.workbook.book.names if not name.startswith("_xl")]
+        return sorted({*names, *(table.name for _, table in self.workbook.tables)})
+
+    def learn_names(self) -> None:
+        """Before the finder reads: a name in a list of customers is a name everywhere."""
+        for text, kind in self.named.items():
+            if kind == "JOB_TITLE" and not self.settings.hide_details:
+                continue
+            value = text.strip()
+            plain_words = all(ordinary(word) for word in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", value))
+            if plain_words or kind not in NAME_KINDS:
+                self.finder.labels.label(kind, value, remember=False)
+            else:
+                self.finder.teach(kind, value)
+
+    # --- one text ------------------------------------------------------------------------------------------------
+
+    def spans(self, text: str) -> list[Span]:
+        """What goes in a text. Of all the places it stands in, the one that hides most counts for all."""
+        if text not in self._known:
+            contexts = sorted(self._contexts.get(text, {""}))
+            found = max((self.finder.spans(text, context) for context in contexts), key=lambda spans: sum(s.end - s.start for s in spans))
+            kind = self.named.get(text)
+            if kind and (kind != "JOB_TITLE" or self.settings.hide_details):
+                start = len(text) - len(text.lstrip())
+                end = start + len(text.strip())
+                if not any(s.start <= start and s.end >= end for s in found):
+                    label = self.finder.labels.label(kind, text.strip(), remember=False)
+                    found = [Span(start, end, kind, 95, text.strip(), label)]
+            self._known[text] = found
+        return self._known[text]
+
+    def clean(self, text: str) -> str:
+        if not text.strip():
+            return text
+        key = text.casefold()
+        if key not in self._same:
+            self._same[key] = self._replaced(text, self.spans(text))
+        return self._same[key]
+
+    def _replaced(self, text: str, spans: list[Span]) -> str:
+        for span in reversed(spans):
+            text = text[: span.start] + self.finder.replacement(span) + text[span.end :]
+        return text
+
+    # --- names of things -------------------------------------------------------------------------------------------
+
+    def rename(self) -> None:
+        """New names for sheets, tables, columns and named cells, where the old one says too much."""
+        taken: set[str] = set()
+        for number, part in enumerate(self.workbook.parts, 1):
+            new = re.sub(r"[\[\]:*?/\\]", " ", self.clean(part.name)).strip().strip("'")[:31] or f"Sheet {number}"
+            self.sheets[part.name.casefold()] = _one_of_a_kind(new, taken, 31, " ")
+        taken = {name.casefold() for name in self._own_names()}
+        for name in self._own_names():
+            if name.startswith("_xl"):
+                continue
+            words = in_words(name) or name
+            if self.finder.spans(words) or self.finder.known(name):
+                taken.discard(name.casefold())
+                self.names[name.casefold()] = _one_of_a_kind("Name_1", taken, 200, "_", always=True)
+        for _, table in self.workbook.tables:
+            columns: dict[str, str] = {}
+            used: set[str] = set()
+            for i, column in enumerate(table.columns):
+                columns[column.casefold()] = new = _one_of_a_kind(self.clean(column) or f"Column{i + 1}", used, 255, "")
+                if table.header:
+                    self.heads[table.sheet, table.area[0], table.area[1] + i] = new
+            self.columns[table.name.casefold()] = columns
+
+    def sheet(self, name: str) -> str:
+        return self.sheets.get(name.casefold(), name)
+
+    # --- formulas -----------------------------------------------------------------------------------------------------
+
+    def formula(self, text: str, table: Table | None = None, as_list: bool = False) -> str:
+        """The same formula, with the new names and words in it."""
+
+        def change(piece: Piece, before: Piece | None) -> str:
+            if piece.kind == "string":
+                inside = piece.text[1:-1].replace('""', '"')
+                new = ",".join(self.word(part) for part in inside.split(",")) if as_list else self.word(inside)
+                return '"' + new.replace('"', '""') + '"'
+            if piece.kind == "sheet":
+                old = unquote_sheet(piece.text)
+                if old.casefold() in self.sheets:
+                    return self._sheet_in_front(piece.text, [old])
+                return self._sheet_in_front(piece.text, old.split(":"))
+            if piece.kind == "name":
+                return self.names.get(piece.text.casefold(), self.finder.sweep(piece.text).replace(" ", "_") if piece.text.casefold().startswith("_xlpm.") else piece.text)
+            if piece.kind == "table":
+                owner = before.text.casefold() if before and before.kind == "name" else table.name.casefold() if table else ""
+                return self._part_of_table(piece.text, self.columns.get(owner, {}))
+            if piece.kind == "number" and float(piece.text) in self.codes:
+                return str(int(self.codes[float(piece.text)]))
+            return piece.text
+
+        return rewrite(text, change)
+
+    def _sheet_in_front(self, text: str, names: list[str]) -> str:
+        new = [self.sheet(name) for name in names]
+        return text if new == names else quote_sheet(":".join(new))
+
+    def _part_of_table(self, text: str, columns: dict[str, str]) -> str:
+        def change(m: re.Match) -> str:
+            old = decoded(plain_column(m[2]))
+            new = columns.get(old.casefold(), old)
+            return m[0] if new == old else m[1] + table_column(new) + m[3]
+
+        return re.sub(r"(\[@?)((?:[^\[\]'#@]|'.)(?:[^\[\]']|'.)*)(\])", change, text)
+
+    def word(self, text: str) -> str:
+        """A text inside a formula: a cell it looks for, a condition like "<>Rent", or a way to show a number."""
+        if text.casefold() in self._same or text in self._contexts:
+            return self.clean(text)
+        sign = _SIGN.match(text)
+        head, rest = (sign.group(), text[sign.end() :]) if sign else ("", text)
+        if not rest.strip() or _NUMBER.fullmatch(rest) or _LOOK.fullmatch(rest):
+            return text
+        return head + (self._wildcard(rest) if re.search(r"[*?]", rest) else self.clean(rest))
+
+    def _wildcard(self, text: str) -> str:
+        """"North*" looks for a customer that is now called COMPANY_3."""
+        shape = wildcard(text)
+        found = {self.clean(value) for value in self._contexts if shape.fullmatch(value)}
+        if not found or all(shape.fullmatch(value) for value in found):
+            return text if not self.spans(text) else self.clean(text)
+        return found.pop() if len(found) == 1 else self.clean(text)
+
+    # --- the other places with words ----------------------------------------------------------------------------------------
+
+    def _loose(self) -> Iterator[tuple[Callable[[str], None], str]]:
+        """Messages, headers, number formats, names of styles: how to write each one back, and what it reads now."""
+        for name, root in self.package.xml.items():
+            if not is_sheet_part(self.package, name):
+                continue
+            for element in root.iter():
+                kind = local(element)
+                for key in {"dataValidation": ("prompt", "promptTitle", "error", "errorTitle"), "cfRule": ("text",), "filter": ("val",), "table": ("totalsRowLabel",), "tableColumn": ("totalsRowLabel",)}.get(kind, ()):
+                    if element.get(key):
+                        yield (lambda new, e=element, k=key: e.set(k, new)), element.get(key)
+                if kind in {"numFmt"} and element.get("formatCode"):
+                    for part in re.findall(r"\"([^\"]*[^\W\d_]{2}[^\"]*)\"|\[\$([^\]-]*[^\W\d_]{2}[^\]-]*)", element.get("formatCode")):
+                        text = part[0] or part[1]
+                        yield (lambda new, e=element, old=text: e.set("formatCode", e.get("formatCode").replace(old, new.replace('"', "")))), text
+                if kind.endswith(("Header", "Footer")) and element.text:
+                    for i, piece in enumerate(_CODES.split(element.text)):
+                        if piece.strip():
+                            yield (lambda new, e=element, n=i: _put_header(e, n, new)), piece
+
+    def clean_loose(self) -> None:
+        for write, text in list(self._loose()):
+            spans = self.spans(text)
+            if spans:
+                self.report.replaced.update(Counter(s.kind for s in spans))
+                write(self.clean(text))
+        for name, root in self.package.xml.items():
+            if is_sheet_part(self.package, name) and local(root) == "styleSheet":
+                self._styles(root)
+
+    def _styles(self, root) -> None:
+        for style in root.iter(f"{MAIN}cellStyle"):
+            if style.get("builtinId") is None or style.get("customBuiltin"):
+                style.set("name", f"Style {style.get('xfId', '')}".strip())
+        self.table_styles = {}
+        for number, style in enumerate(root.iter(f"{MAIN}tableStyle"), 1):
+            self.table_styles[style.get("name", "")] = f"Table look {number}"
+            style.set("name", f"Table look {number}")
+        for styles in root.iter(f"{MAIN}tableStyles"):
+            for key in ("defaultTableStyle", "defaultPivotStyle"):
+                if styles.get(key) in self.table_styles:
+                    styles.set(key, self.table_styles[styles.get(key)])
+        for _, other in self.package.xml.items():
+            if local(other) == "table":
+                for info in other.iter(f"{MAIN}tableStyleInfo"):
+                    if info.get("name") in self.table_styles:
+                        info.set("name", self.table_styles[info.get("name")])
+        for font in root.iter(f"{MAIN}name", f"{MAIN}rFont"):
+            if font.get("val") and self.finder.leaks(in_words(font.get("val"))):
+                font.set("val", "Arial")
+
+
+def _put_header(element, number: int, new: str) -> None:
+    pieces, codes = _CODES.split(element.text), _CODES.findall(element.text)
+    pieces[number] = new
+    element.text = "".join(piece + code for piece, code in zip(pieces, [*codes, ""]))
+
+
+def _one_of_a_kind(name: str, taken: set[str], longest: int, between: str, always: bool = False) -> str:
+    """Two sheets of one customer cannot both be called COMPANY_1."""
+    new, number = name[:longest], 1
+    while new.casefold() in taken:
+        number += 1
+        end = f"{between}{number}"
+        new = (re.sub(r"_\d+$", "", name) if always else name[: longest - len(end)]) + end
+    taken.add(new.casefold())
+    return new
+
+
+# --- the shared list of texts -----------------------------------------------------------------------------------------------
+
+
+def write_texts(workbook: Workbook, texts: Texts) -> None:
+    """Writes the list of cell texts anew. The old one can hold texts of cells that were deleted long ago."""
+    package = workbook.package
+    name = strings_part(package, workbook.main)
+    root = package.xml[name] if name else None
+    kept: dict[tuple, int] = {}
+    new_items = []
+    for number, part in enumerate(workbook.parts):
+        for (row, column), cell in part.cells.items():
+            kind = cell.get("t")
+            value = workbook.book.sheets[number].values.get((row, column))
+            if kind not in {"s", "inlineStr", "str"} or not isinstance(value, str):
+                continue
+            head = texts.heads.get((number, row, column))
+            spans = texts.spans(value) if value.strip() else []
+            texts.report.replaced.update(Counter(s.kind for s in spans))
+            if kind == "inlineStr":
+                item = cell.find(f"{MAIN}is")
+                if spans or head:
+                    _write_item(item, value, texts, head)
+                continue
+            if kind == "str":  # what a formula showed that had to go
+                cell.find(f"{MAIN}v").text = texts.clean(value)
+                continue
+            old = int(cell.find(f"{MAIN}v").text)
+            key = old, head
+            if key not in kept:
+                item = copy.deepcopy(workbook.strings[old])
+                if spans or head:
+                    _write_item(item, value, texts, head)
+                kept[key] = len(new_items)
+                new_items.append(item)
+            cell.find(f"{MAIN}v").text = str(kept[key])
+    if root is not None:
+        for child in list(root):
+            root.remove(child)
+        root.extend(new_items)
+        root.attrib.pop("count", None)
+        root.set("uniqueCount", str(len(new_items)))
+
+
+def _write_item(item, value: str, texts: Texts, head: str | None) -> None:
+    new = texts.clean(value) if head is None else head
+    if head is None and new == texts._replaced(value, texts.spans(value)):
+        paragraph = Paragraph(item)  # keeps bold words bold
+        for span in reversed(texts.spans(value)):
+            paragraph.replace(span.start, span.end, texts.finder.replacement(span))
+    elif new != value:
+        for child in list(item):
+            item.remove(child)
+        etree.SubElement(item, f"{MAIN}t").text = new
+    for node in item.iter(f"{MAIN}t"):
+        if node.text and node.text != node.text.strip():
+            node.set(XML_SPACE, "preserve")
+
+
+def formula_places(package: Package) -> Iterator[tuple[object, bool]]:
+    """Every element with a formula in it, cells aside. True where a list of words can stand."""
+    for name, root in package.xml.items():
+        if not is_sheet_part(package, name):
+            continue
+        for element in root.iter(f"{MAIN}definedName", f"{MAIN}formula", f"{MAIN}formula1", f"{MAIN}formula2", f"{MAIN}calculatedColumnFormula", f"{MAIN}totalsRowFormula", f"{{{XM}}}f"):
+            if element.text:
+                yield element, local(element) in {"formula1", "formula2"} or local(element.getparent()) in {"formula1", "formula2"}
+
+
+def write_formulas(workbook: Workbook, texts: Texts) -> None:
+    package = workbook.package
+    tables = {name: table for name, table in workbook.tables}
+    by_sheet: dict[int, list[Table]] = defaultdict(list)
+    for table in tables.values():
+        by_sheet[table.sheet].append(table)
+    for number, part in enumerate(workbook.parts):
+        for (row, column), cell in part.cells.items():
+            written = cell.find(f"{MAIN}f")
+            if written is not None and written.text and (number, row, column) not in workbook.literals:
+                table = next((t for t in by_sheet[number] if t.area[0] <= row <= t.area[2] and t.area[1] <= column <= t.area[3]), None)
+                written.text = texts.formula(written.text, table)
+    owners = {id(root): tables.get(name) for name, root in package.xml.items()}
+    for element, as_list in list(formula_places(package)):
+        try:
+            element.text = texts.formula(element.text, owners.get(id(element.getroottree().getroot())), as_list=as_list)
+        except NotReadable:
+            holder = element.getparent()
+            (holder if local(element) != "definedName" else element).getparent().remove(holder if local(element) != "definedName" else element)
+    root = package.xml[workbook.main]
+    for i, part in enumerate(root.iterfind(f"{MAIN}sheets/{MAIN}sheet")):
+        part.set("name", texts.sheet(workbook.parts[i].name))
+    for element in root.iter(f"{MAIN}definedName"):
+        element.set("name", texts.names.get(element.get("name", "").casefold(), element.get("name", "")))
+    for name, table in workbook.tables:
+        element = package.xml[name]
+        new = texts.names.get(table.name.casefold(), table.name)
+        element.set("displayName", new)
+        element.set("name", new)
+        for column in element.iterfind(f"{MAIN}tableColumns/{MAIN}tableColumn"):
+            old = decoded(column.get("name", ""))
+            column.set("name", texts.columns[table.name.casefold()].get(old.casefold(), old).replace("\n", "_x000a_"))
+    for name in package.xml:
+        if is_sheet_part(package, name):
+            for link in package.xml[name].iter(f"{MAIN}hyperlink"):
+                if link.get("location"):
+                    try:
+                        link.set("location", texts.formula(link.get("location")))
+                    except NotReadable:
+                        del link.attrib["location"]

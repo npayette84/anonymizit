@@ -11,12 +11,12 @@ from .errors import AnonymizitError
 from .finders import Finder
 from .labels import NAME_KINDS
 from .pipeline import VIDEOS, anonymize, result_suffix
-from .settings import FACE_MODES, TEXT_MODES, VOICE_MODES, Settings
+from .settings import FACE_MODES, GAP_MODES, TEXT_MODES, VOICE_MODES, Settings
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anonymizit", description="Anonymize documents and videos on your own computer.")
-    parser.add_argument("files", nargs="+", type=Path, help="Word, PowerPoint, PDF, picture, text or video files")
+    parser.add_argument("files", nargs="+", type=Path, help="Word, PowerPoint, Excel, PDF, picture, text or video files")
     parser.add_argument("-o", "--output", dest="output_text", metavar="PLACE", help="where to write the result: a file for one source, a folder for several")
     parser.add_argument("--known", type=Path, metavar="FILE", help="names that must always go, one per line, aliases split by |")
     parser.add_argument("--name", action="append", default=[], metavar="NAME", help="one such name, can be repeated")
@@ -24,6 +24,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--keep-details", action="store_true", help="leave job titles, amounts, dates and reference numbers in")
     parser.add_argument("--keep-picture", action="append", default=[], metavar="CODE", help="keep a picture you reviewed, can be repeated")
     parser.add_argument("--review", type=Path, metavar="FOLDER", help="write thumbnails of covered pictures here. They are originals: keep them private")
+    parser.add_argument("--gaps", choices=GAP_MODES, default="compared", help="workbooks: compared keeps gaps like budget against actual and lets profits move, all keeps the real profits too (default: compared)")
     video = parser.add_argument_group("video")
     video.add_argument("--voice", choices=VOICE_MODES, default="mute", help="mute takes the sound out, mask changes the voice, full is not built yet (default: mute)")
     video.add_argument("--faces", choices=FACE_MODES, default="blur", help="what goes over a face (default: blur)")
@@ -44,7 +45,7 @@ def _finder(args: argparse.Namespace) -> Finder:
         Settings(
             text=args.text, hide_details=not args.keep_details, known_names=known, keep_pictures=set(args.keep_picture),
             review_folder=args.review, find_names=False if args.no_models else "auto",
-            voice=args.voice, faces=args.faces, logos=args.logo, cover=args.cover, silence=args.silence,
+            gaps=args.gaps, voice=args.voice, faces=args.faces, logos=args.logo, cover=args.cover, silence=args.silence,
         )
     )
 

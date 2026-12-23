@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from lxml import etree
 
@@ -257,9 +258,9 @@ def drop_controls(package: Package, report: Report) -> None:
 # --- names and notes ---------------------------------------------------------------------------------------
 
 
-def drop_notes(package: Package, report: Report) -> None:
+def drop_notes(package: Package, report: Report, skip: Callable[[str], bool] = lambda name: False) -> None:
     for name, root in package.xml.items():
-        if name.endswith(".rels"):
+        if name.endswith(".rels") or skip(name):
             continue
         for element in list(root.iter()):
             if not isinstance(element.tag, str):
