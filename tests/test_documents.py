@@ -53,7 +53,7 @@ def test_the_set_covers_every_type():
 
     have = {Path(name).suffix for name in IDS}
     # .jpeg, .tiff, .m4v, .bmp and .webp go through the same code as a type that is here.
-    assert have >= {".docx", ".pptx", ".pdf", ".png", ".jpg", ".tif", ".txt", ".md"} | (VIDEOS - {".m4v"})
+    assert have >= {".docx", ".pptx", ".xlsx", ".pdf", ".png", ".jpg", ".tif", ".txt", ".md"} | (VIDEOS - {".m4v"})
 
 
 @pytest.mark.parametrize("entry", ENTRIES, ids=IDS)
