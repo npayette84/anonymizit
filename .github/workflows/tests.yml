@@ -1,0 +1,119 @@
+# Runs on every pull request, and on main after a merge. It only reads the code: it writes nothing back.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  style:
+    name: Code check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install ruff -c tests/constraints.txt
+      - run: ruff check .
+
+  full:
+    name: All tests (${{ matrix.system }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: ubuntu-24.04, python: "3.11" }
+          - { system: ubuntu-24.04, python: "3.13" }
+    steps: &every_step
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            tests/constraints.txt
+      # Two tests open the result in LibreOffice, to see that the file is still whole.
+      - name: Install LibreOffice
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install --cask libreoffice
+          else sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libreoffice-writer libreoffice-impress; fi
+      - name: Install
+        run: |
+          pip install -e ".[names,ocr,video,voice,dev]" -c tests/constraints.txt
+          pip install --no-deps \
+            https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl \
+            https://github.com/explosion/spacy-models/releases/download/fr_core_news_md-3.8.0/fr_core_news_md-3.8.0-py3-none-any.whl
+      # A test that is skipped here would look like one that passed.
+      - name: Run every test, none skipped
+        run: |
+          pytest -q -rs --durations=10 --basetemp=results --cov --cov-report=term --cov-fail-under=85 --junitxml=results.xml
+          python -c "import xml.etree.ElementTree as t; s = t.parse('results.xml').getroot()[0]; n = int(s.get('skipped')); print(s.get('tests'), 'tests,', n, 'skipped'); raise SystemExit(n > 0)"
+      # The test documents are invented, so the results can be looked at.
+      - name: Keep the results when something fails
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-${{ matrix.system }}-${{ matrix.python }}
+          path: results
+          retention-days: 7
+
+  # On its own, because GitHub cancels it when no Mac is free. That must not stop a merge. A failure does.
+  mac:
+    name: All tests (${{ matrix.system }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - { system: macos-15, python: "3.12" }
+    steps: *every_step
+
+  small:
+    name: Without the extras
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]" -c tests/constraints.txt
+      - run: pytest -q -rs
+
+  # The one name that the rules of the repository ask for, whatever the lists above hold.
+  every:
+    name: Every test
+    if: always()
+    needs: [style, full, small, mac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          test "$OTHERS" = "success success success"
+          case "$MAC" in
+            success) ;;
+            cancelled) echo "::warning::GitHub had no Mac free, so nothing ran on a Mac." ;;
+            *) exit 1 ;;
+          esac
+        env:
+          OTHERS: ${{ needs.style.result }} ${{ needs.full.result }} ${{ needs.small.result }}
+          MAC: ${{ needs.mac.result }}

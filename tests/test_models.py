@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
+from fonts import FONT
 
 from anonymizit import Settings, anonymize, ocr
 from anonymizit.finders import Block, Finder, names
 
-FONT = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
 models = pytest.mark.skipif(not names.available(), reason="needs anonymizit[names] and the language models")
 
 
@@ -27,6 +27,17 @@ def clean(text, **settings):
     ("Traiteur Mille-Feuilles a obtenu le contrat.", "Feuilles"),
 ])
 def test_names_nobody_listed(text, name):
+    assert name not in clean(text)
+
+
+@models
+@pytest.mark.parametrize("text, name", [
+    ("The file goes to Dr R. White before Friday.", "White"),
+    ("Le client P. Marchand a signé hier.", "Marchand"),
+    ("Witness J. Brown was not there.", "Brown"),
+    ("The rate is set out in Schedule A. Baker will present it.", "Baker"),
+])
+def test_a_surname_that_is_also_a_word(text, name):
     assert name not in clean(text)
 
 

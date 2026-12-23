@@ -1,0 +1,11 @@
+# COMPANY_1
+- Interview with PERSON_1, JOB_TITLE_1, COMPANY_2
+- If the JOB_TITLE_2 is absent, PERSON_2 signs for COMPANY_1.
+- COMPANY_1, COMPANY_2 and the City of PLACE_1 share the cost.
+- COMPANY_1 looks after a crew of NUMBER_1 and wants to grow by PERCENT_1.
+- Loan of AMOUNT_1 at PERCENT_1, secured by the building at REFERENCE_1 PLACE_2.
+- According to PERSON_2, JOB_TITLE_3 at COMPANY_1 dropped PERCENT_2 in one season.
+- Our team tested the new process twice and found no problem.
+- Please welcome PERSON_2, who starts as JOB_TITLE_4 at COMPANY_1 on REFERENCE_2.
+- The Borrower gives notice before any early repayment.
+- P.S. PERSON_2 says hello.

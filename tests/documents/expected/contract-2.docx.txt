@@ -1,0 +1,22 @@
+Check with PERSON_1 first.
+Document de travail
+Notre équipe a essayé le nouveau processus deux fois sans problème.
+Prêt de 2 à AMOUNT_1 à PERCENT_1, garanti par l'immeuble du ADDRESS_1.
+Les paiements en retard portent intérêt au taux prévu à l'annexe A.
+PERSON_1 (tél. PHONE_1, EMAIL_1) est en congé.
+P.-S. PERSON_2 vous salue.
+Nous avons vu PERSON_1 au bureau de PLACE_1 pour parler du manque à gagner de AMOUNT_2/h.
+COMPANY_1, COMPANY_2 Legal et la PLACE_2 partagent les coûts.
+PERSON_3 avec PERSON_1, JOB_TITLE_1, COMPANY_2 Legal
+Poste
+Salaire
+Début
+JOB_TITLE_2
+AMOUNT_3 US
+l'DATE_1
+JOB_TITLE_3 par intérim
+AMOUNT_4 à AMOUNT_1
+DATE_2.
+Notes
+EMAIL_2
+COMPANY_1

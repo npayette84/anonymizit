@@ -15,46 +15,19 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent.parent / "src")]
-os.environ.setdefault("ANONYMIZIT_THREADS", "1")
-os.environ.setdefault("OMP_NUM_THREADS", "1")
+if __name__ == "__main__":  # one thread each, four at a time
+    os.environ.setdefault("ANONYMIZIT_THREADS", "1")
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-cv2.setNumThreads(1)
+if __name__ == "__main__":
+    cv2.setNumThreads(1)
 import films  # noqa: E402
+from reading import frames, showing  # noqa: E402
 
 SECONDS = 4
-
-
-def frames(path: Path):
-    import av
-
-    with av.open(str(path)) as film:
-        for frame in film.decode(video=0):
-            yield frame.to_ndarray(format="bgr24")
-
-
-def showing(before: np.ndarray, after: np.ndarray, box) -> float:
-    """The part of the fine detail in a box that is still there. Flat parts tell nothing and do not count."""
-    x0, y0, x1, y1 = (int(v) for v in box)
-    a, b = (cv2.cvtColor(p[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY).astype(np.float32) if y1 - y0 > 3 and x1 - x0 > 3 else None for p in (before, after))
-    if a is None:
-        return 0.0
-    soft = max(1.0, min(a.shape) / 6)
-    a, b = (p - cv2.GaussianBlur(p, (0, 0), soft) for p in (a, b))
-    cell = max(5, min(a.shape) // 3)
-    whole = still = 0.0
-    for y in range(0, a.shape[0], cell):
-        for x in range(0, a.shape[1], cell):
-            p, q = a[y : y + cell, x : x + cell], b[y : y + cell, x : x + cell]
-            energy = float((p * p).sum())
-            whole += energy
-            # As strong as before and with the same shape. A label drawn over it is strong but has another shape.
-            both = float((p * q).sum())
-            if energy > 4 * p.size and both > 0.5 * energy and both > 0.6 * (energy * float((q * q).sum())) ** 0.5:
-                still += energy
-    return still / whole if whole else 0.0
 
 
 def one(job):

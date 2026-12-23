@@ -11,7 +11,7 @@ pytest.importorskip("onnxruntime")
 import av  # noqa: E402
 import films  # noqa: E402
 import heads  # noqa: E402
-from measure_video import frames, showing  # noqa: E402
+from reading import frames, showing  # noqa: E402
 
 from anonymizit import AnonymizitError, NotBuiltYet, Settings, Unsupported, anonymize, faces  # noqa: E402
 from anonymizit.engines.video import area, times  # noqa: E402

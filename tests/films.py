@@ -54,16 +54,17 @@ def sound(seconds: float, rate: int = 48000, pitch: float = 120.0) -> np.ndarray
     return (0.4 * out / np.abs(out).max()).astype(np.float32)
 
 
-def write(path: Path, frames, size, seconds: float, *, voice=True, stamps=None, rotate=0, notes=True, crf="20") -> None:
+def write(path: Path, frames, size, seconds: float, *, voice=True, stamps=None, rotate=0, notes=True, crf="26") -> None:
     import av
 
     with av.open(str(path), "w") as film:
         if notes:
             film.metadata.update({"title": "Norvane kickoff", "artist": "Odile Vasseur", "comment": "secret", "location": "+45.5017-073.5673/"})
-        picture = film.add_stream("libx264", rate=RATE, options={"crf": crf, "preset": "veryfast"})
+        web = path.suffix == ".webm"
+        picture = film.add_stream("libvpx-vp9" if web else "libx264", rate=RATE, options={"crf": crf, "deadline": "realtime"} if web else {"crf": crf, "preset": "veryfast"})
         picture.width, picture.height, picture.pix_fmt = size[0], size[1], "yuv420p"
         picture.codec_context.time_base = Fraction(1, 1000)
-        track = film.add_stream("aac", rate=48000, layout="mono") if voice else None
+        track = film.add_stream("libopus" if web else "aac", rate=48000, layout="mono") if voice else None
         for n, pixels in enumerate(frames):
             frame = av.VideoFrame.from_ndarray(pixels, format="bgr24")
             frame.time_base = Fraction(1, 1000)

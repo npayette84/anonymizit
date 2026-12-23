@@ -5,3 +5,6 @@ dist/
 /out/
 *-anonymized.*
 *-review/
+.coverage*
+/results/
+/results.xml
