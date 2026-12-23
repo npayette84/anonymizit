@@ -285,5 +285,7 @@ def check(data: bytes, finder: Finder) -> None:
             if isinstance(thing, pikepdf.Stream) and thing.get("/Subtype") != "/Image" and not {"/Length1", "/N", "/FunctionType"} & set(thing.keys()):
                 code.append(thing.read_bytes().decode("latin-1"))
             elif isinstance(thing, (pikepdf.String, pikepdf.Name)):
-                words.append(str(thing).lstrip("/"))
+                word = str(thing).lstrip("/")
+                if isinstance(thing, pikepdf.String) or in_words(word):  # Times-Roman is no Roman
+                    words.append(word)
         stop_on_leaks([*finder.leaks("\n\ufffc\n".join(words + code)), *contact_left("\n\ufffc\n".join(words))], "the hidden parts of the PDF")

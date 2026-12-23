@@ -364,11 +364,15 @@ def _plan_shapes(read: PageRead, plan: PagePlan, row: _Row, edges: list[tuple[fl
         for at, part in enumerate(shape.parts):
             x0, y0, x1, y1 = _across(part, way)
             if shape.clip:
-                # The line can be a little longer now. A taller place holds more than this line, and tells nothing about the name.
+                # The line can be a little longer now.
                 if y0 < (low + high) / 2 < y1 and y1 - y0 < high - low + 1.5 * em and about_name(x0, x1, 3):
                     new[at], changed = _across(wider(x0, y0, x1, y1), inverse(way)), True
-                continue
-            if low - 0.5 * em <= y0 and y1 <= high + 0.5 * em:
+                    continue
+            fits = abs(x0 - row.start) < 0.6 * em and abs(x1 - row.end) < 0.6 * em
+            if y0 < low and high < y1 and fits and about_name(x0, x1, 0.6):
+                # A frame around several lines is as wide as the longest of them.
+                new[at], changed = _across(wider(x0, y0, x1, y1), inverse(way)), True
+            elif not shape.clip and low - 0.5 * em <= y0 and y1 <= high + 0.5 * em:
                 (from_left, left), (from_right, right) = (min(edges, key=lambda e: abs(e[0] - x)) for x in (x0, x1))
                 hugs = abs(from_left - x0) < 0.3 * em and abs(from_right - x1) < 0.3 * em  # it marks other words, and those can move too
                 if not hugs and not about_name(x0, x1, 0.6):

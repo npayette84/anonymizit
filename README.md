@@ -130,6 +130,7 @@ No tool finds everything. A person has to look at each result before it is share
 - **What the text tells:** "the largest port on the East Coast" still points to somebody. Hiding the industry is planned and has no code yet.
 - **Labels keep patterns:** a reader can still see that one company appears ten times.
 - **How long a name was in a PDF:** boxes are rounded to half a letter size, and the rest of the line is set again around them, so many names fit. A line that was stretched to the margin therefore gets ordinary spaces and ends a little earlier.
+- **A name that something cut in two** ("Trem blay") is found, but not when one of the halves is an everyday word ("Des jardins"), because ordinary sentences would lose words.
 - **Text in white letters,** or in letters too small to see, is cleaned like the rest, but it stays. Only text that is marked as hidden goes.
 - **Text on a slope in a PDF,** like a stamp across the page, is taken out without a box. If other words follow it on the same slope, the gap shows how long it was.
 - **Hidden slides** stay in PowerPoint files. Their text is cleaned like the rest, and the report says how many there are.

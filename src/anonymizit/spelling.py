@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import accumulate
+from typing import NamedTuple
 
 _DASHES = dict.fromkeys(map(ord, "‐‑‒–—−"), "-")
 _QUOTES = dict.fromkeys(map(ord, "’‘ʼ´`"), "'")
@@ -131,7 +132,8 @@ _EVERYDAY = frozenset(
     "a an the in on at to by of or no so we my he me it is as if up do go be am and for not but new old all any one two our out own day way man men may can see say set get let put big red top low high"
     " open work home land free good over under after down back main part real case each every some such then than that this with from into just more most next last same very well what when"
     " la le les l un une des du de d en au aux et ou où si sa son ses ma mon mes ta ton tes ce cet ces ne ni se on il elle par pour sur sous sans dans avec bon bonne beau belle bel mal"
-    " grand grande petit petite gros long haut bas nouveau vieux tout tous que qui plus moins bien très peu".split()
+    " grand grande petit petite gros long haut bas nouveau vieux tout tous que qui plus moins bien très peu"
+    " now us force sales service services book face time times shop store house light field point line side stone wood mark ford bank air sea sun star net web blue green black white gold water".split()
 )
 _NEAR = re.compile(r"\s{1,4}|\s{0,3}[-'.]\s{0,3}")
 
@@ -149,7 +151,7 @@ class Search:
             self._add(value, re.compile(value_pattern(value), re.I))
         for value in exact:
             self._add(value, re.compile("|".join(map(value_pattern, dict.fromkeys((value, value.upper()))))))
-        self._letters, exactly = map(_words_in, (loose, exact))
+        self._letters, exactly = map(_shapes, (loose, exact))
         self._spelled = exactly | self._letters  # for single letters
         self._longest = max(map(len, self._spelled), default=0)
 
@@ -163,8 +165,8 @@ class Search:
         for key in {_PIECE.match("".join(parts[: n + 1])).group().casefold() for n in range(len(parts))}:
             self._at_word.setdefault(key, []).append(pattern)
 
-    def find(self, text: str) -> Iterator[tuple[int, int, str]]:
-        """Start, end and the squashed form of what stands there."""
+    def find(self, text: str, cut: bool = True) -> Iterator[tuple[int, int, str]]:
+        """Start, end and the squashed form of what stands there. With cut, also names that something cut in two or three."""
         for view in views(text):
             for word in _PIECE.finditer(view.text):
                 for pattern in self._at_word.get(word.group().casefold(), ()):
@@ -175,28 +177,32 @@ class Search:
                 for m in pattern.finditer(view.text):
                     if m.end() > m.start():
                         yield *view.original(m.start(), m.end()), squashed(m.group())
-        yield from self._in_pieces(folded(text))
+        yield from self._in_pieces(folded(text), cut)
 
     def _is_cut(self, letters: str, pieces: list[str]) -> bool:
-        """Whether these pieces are a cut name, like "Trem blay", or other words that only sound like it, like "La marche"."""
-        if all(piece.isupper() for piece in pieces):
-            return not any(piece.casefold() in _EVERYDAY for piece in pieces)
-        at, before = 0, 0
+        """Whether these pieces are a cut name, like "Trem blay", or other words that only sound like it, like "La marche" or "Carl a"."""
+        shape = self._letters[letters]
+        if len(pieces) >= len(shape.words) + 3:
+            return True  # too many to be anything else
+        capitals = all(piece.isupper() for piece in pieces)
+        at = 0
         for piece in pieces:
-            starts = at in self._letters[letters]
-            # A name starts with a capital and has none inside a word. And nobody cuts it behind a word like "the".
-            if (at == 0 and piece[0].islower()) or (not starts and piece[0].isupper()) or (not starts and before in self._letters[letters] and letters[before:at] in _EVERYDAY):
+            end = at + len(squashed(piece))
+            whole = at in shape.words and (end in shape.words or end == len(letters))
+            if not whole and piece.casefold() in _EVERYDAY:
                 return False
-            before, at = at, at + len(squashed(piece))
+            if not capitals and (piece[0].islower() if at == 0 else piece[0].isupper() and at not in shape.words | shape.capitals):
+                return False
+            at = end
         return True
 
-    def _in_pieces(self, view: View) -> Iterator[tuple[int, int, str]]:
+    def _in_pieces(self, view: View, cut: bool) -> Iterator[tuple[int, int, str]]:
         """Values with other spaces than usual: "J A N E", "BorealFreight", or "Bor eal" at the end of a line or in a PDF."""
         words = [(m.start(), m.end(), m.group().casefold()) for m in _WORD.finditer(view.text)]
         between = [view.text[one[1] : two[0]] for one, two in zip(words, words[1:])] + ["|"]
         near = [_NEAR.fullmatch(gap) is not None for gap in between]
         for first, (start, end, joined) in enumerate(words):
-            if len(self._letters.get(joined, ())) > 1 and (len(joined) >= 10 or _HUMP.search(view.text, start, end)):
+            if joined in self._letters and len(self._letters[joined].words) > 1 and (len(joined) >= 10 or _HUMP.search(view.text, start, end)):
                 yield *view.original(start, end), joined
             single = _is_letter(joined)
             for at in range(first + 1, len(words)):
@@ -207,7 +213,9 @@ class Search:
                 if joined not in self._spelled:
                     continue
                 if not single:
-                    if joined in self._letters and "." not in "".join(between[first:at]) and self._is_cut(joined, [view.text[a:b] for a, b, _ in words[first : at + 1]]):
+                    # "Mario n'a pas" is no Marion.
+                    hangs = _is_letter(words[at][2]) and view.text[words[at][1] : words[at][1] + 1] in {"'", "-"}
+                    if cut and not hangs and joined in self._letters and "." not in "".join(between[first:at]) and self._is_cut(joined, [view.text[a:b] for a, b, _ in words[first : at + 1]]):
                         yield *view.original(start, words[at][1]), joined
                     continue
                 # Three single letters are often initials. A short name has to be all that is spelled there.
@@ -217,18 +225,35 @@ class Search:
                     yield *view.original(start, words[at][1]), joined
 
 
-def _words_in(values: list[str]) -> dict[str, frozenset[int]]:
-    """Where the words of each value start, by its letters alone. Numbers are not looked for in pieces."""
-    out: dict[str, frozenset[int]] = {}
+class _Shape(NamedTuple):
+    words: frozenset[int]  # where each word of a value starts, counted in its letters
+    capitals: frozenset[int]
+
+
+def _shapes(values: list[str]) -> dict[str, _Shape]:
+    """The values by their letters alone. Numbers are not looked for in pieces."""
+    out: dict[str, _Shape] = {}
     for value in values:
+        letters = squashed(value)
+        if sum(c.isalpha() for c in letters) < 3:
+            continue
         sizes = [len(squashed(word)) for word in _WORD.findall(value)]
-        if sum(c.isalpha() for c in squashed(value)) >= 3:
-            out[squashed(value)] = frozenset([0, *accumulate(sizes[:-1])])
+        plain = re.sub(r"[\W_]+", "", fold(value))
+        out[letters] = _Shape(frozenset([0, *accumulate(sizes[:-1])]), frozenset(i for i, c in enumerate(plain) if c.isupper()))
     return out
 
 
+_USUAL_FONT = re.compile(
+    r"(?:[A-Z]{6}\+)?(?:times|helvetica|courier|arial|symbol|zapf ?dingbats|wingdings|calibri|cambria|georgia|verdana|tahoma|garamond|liberation|dejavu|noto|roboto|open ?sans|lato)"
+    r"(?:new|roman|sans|serif|mono|math|psmt|ps|mt|ms|bold|italic|oblique|regular|light|medium|narrow|black|condensed|unicode|neue|text|display|std|book|[-, \d])*",
+    re.I,
+)
+
+
 def in_words(name: str) -> str:
-    """The name of a font as words: "BorealSans-Bold" and "Borealsans" are "Boreal Sans" to a reader."""
+    """The name of a font as words: "BorealSans-Bold" and "Borealsans" are "Boreal Sans" to a reader. Nothing for a font that everybody has."""
+    if _USUAL_FONT.fullmatch(name):
+        return ""
     apart = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", name)
     return re.sub(r"(?<=\w)(?=(?:sans|serif|slab|mono|text|display|head|pro|std|office|bold|light|regular)\b)", " ", apart, flags=re.I)
 

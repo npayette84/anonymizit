@@ -328,8 +328,9 @@ def test_slide_comment_date(slide):
     ("The offer of Zentri-\nxon was kept.", "xon"),
     ("Z E N T R I X O N", "Z E N"),
     ("Ze nt ri xon signs.", "nt ri"),
-    ("Zentrix on signs.", "Zentrix"),
-    ("The plant of Zentrix\non closes.", "Zentrix"),
+    ("Zent rixon signs.", "Zent"),
+    ("The plant of Zentri\nxon closes.", "Zentri"),
+    ("ZE NT RI XON signs.", "NT RI"),
     ("Boreal F reight signs.", "reight"),
     ("H.C.D. signs.", "H.C"),
     ("W E I ß M A N N signs.", "M A N N"),
@@ -343,15 +344,40 @@ def test_listed_name_written_another_way(tmp_path, text, secret):
     assert survivors(source, [secret], known_names=["person: Hélène Côté", "Zentrixon", "Griffin", "HCD", "Weißmann", "Boreal Freight"]) == []
 
 
-@pytest.mark.parametrize("text", [
-    "La structure du bois est solide.", "La marche à suivre est simple.", "Si mon équipe est prête, on part.", "Every work day counts.", "The report is open. Text follows.",
-    "Meeting on 05/12/2024 at 10:30.", "Du 05/12/2024 - 12/12/2024.", "Rows 200 / 300 / 1000 are empty.", "From +10 / 15 / 20 degrees.", "Part 2145550142 is in stock.",
-    "Built 20241205 10:30.", "SMS 2024-12-05 10:30 sent.", "Mobile 1 200 1 350 1 500.", "Scores 120 130 14 15.", "La marche. Des jardins. The new man.",
-])
+PHONES = """
+514-555-0142 | (514) 555-0142 | 514 \u00b7 555 \u00b7 0142 | 514\u2022555\u20220142 | (514)555-0142 | 1 (514) 555-0142 | +33 (0)1 42 68 53 00 | 0033142685300 | Tel. 555-0142 | 514 555-01-42
+514-555-0142x12 | 514 - 555 - 0142 | +1 514 5550142 | 514 5550142 | Call 5145550142. | +41 44 668 18 00 | Phone 44 20 7946 0958 | 1-800-555-0142 | 514\u2013555\u20130142 | Fax514-555-0142
+514/555-0142 | (514) 555 - 0142 | (514)-555-0142 | (514).555.0142 | (514) - 555-0142 | 01/42/68/53/00 | +1/514/555/0142 | 514-555-0142/0143 | 514 555-0142/Marie | Marie 5145550142
+Phone (office): 5145550142 | (514) 555 01 42 | (418) 555-01-42, poste 4 | 514\u2013555\u201301\u201342 | 514\u00a0555\u00a001\u00a042 | 514.555.01.42 | 06 12 34 56 78/Marie | Fax/01 42 68 53 00 | bureau/0142685300
+01 42 68 53 00/01 42 68 53 01 | bureau/514-555-0142 | 514-555-0142:24h/7 | 020 7946 0958 | 514 555 0142 | 06.12.34.56.78 | +44 20 7946 0958 | 514-555-0142/514-555-0143
+"""
+
+
+@pytest.mark.parametrize("text", [text.strip() for line in PHONES.strip().splitlines() for text in line.split(" | ")])
+def test_ways_to_write_a_phone_number(tmp_path, text):
+    """The README says that phone numbers always go, so --keep-details keeps none of these."""
+    last = re.findall(r"\d\d?", re.split(r",|(?<=\d)x|:24", text)[0])[-1]
+    source = tmp_path / "in.txt"
+    source.write_text(f"Write to Marie, {text} today.", encoding="utf-8")
+    assert survivors(source, ["555", "42 68", "4268", "12 34", "12.34", "7946", "668", last], hide_details=False) == []
+
+
+ORDINARY = """
+La structure du bois est solide. La marche \u00e0 suivre est simple. Si mon \u00e9quipe est pr\u00eate, on part. Entretien des jardins. Des jardins fleuris.
+Every work day counts. The report is open. Text follows. The new man left. Our Sales force grew. Service now runs. Tel us what you need.
+Andr\u00e9 a sign\u00e9. Paul a pay\u00e9. Daniel le confirme. Fabien ne peut pas. Mario n'a pas sign\u00e9.
+Meeting on 05/12/2024 10:30. Du 05/12/2024 - 12/12/2024. Built 20241205 10:30. SMS 2024-12-05 10:30 sent. Call 05/12/2024 10:00.
+Rows 200 / 300 / 1000 are empty. From +10 / 15 / 20 degrees. Tolerance +10/20/30. Ratio 01/02/03/04/05. Hours 08/09/10/11/12. Scores 120 130 14 15.
+Part 2145550142 is in stock. UPC 2145550142. Total 2145550142 bytes. Part 123-456-78-90. Mobile 1 200 1 350 1 500. Mobile 2023 2024 2025.
+"""
+
+
+@pytest.mark.parametrize("text", ORDINARY.strip().splitlines())
 def test_ordinary_text_is_left_alone(tmp_path, text):
     """Fixes for the leaks above once took these for names and phone numbers."""
     (tmp_path / "in.txt").write_text(text, encoding="utf-8")
-    known = ["person: Marc Dubois", "person: Simon Lamarche", "person: Anne Newman", "Workday", "OpenText", "Desjardins"]
+    people = ["Marc Dubois", "Simon Lamarche", "Anne Newman", "Andr\u00e9a Rossi", "Paula Roy", "Danielle Roy", "Fabienne Roy", "Marion Roy"]
+    known = [*(f"person: {name}" for name in people), "Workday", "OpenText", "Desjardins", "Salesforce", "ServiceNow", "Telus"]
     out = anonymize(tmp_path / "in.txt", tmp_path / "out.txt", known_names=known, hide_details=False, **OPTIONS).output
     assert out.read_text(encoding="utf-8") == text
 
@@ -689,6 +715,38 @@ def test_a_gradient_stays_inside_its_place(tmp_path):
 
     page = pdfium.PdfDocument(_drawn(tmp_path, draw))[0].render(scale=1).to_pil().convert("RGB")
     assert page.getpixel((400, 400)) == (255, 255, 255) and page.getpixel((100, 600)) != (255, 255, 255)
+
+
+def test_a_place_around_two_lines_does_not_show_the_width(tmp_path):
+    import pikepdf
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    width = stringWidth("Boreal", "Helvetica", 11)
+
+    def draw(page):
+        page.saveState()
+        path = page.beginPath()
+        path.rect(72, 680, width, 30)
+        page.clipPath(path, stroke=0)
+        page.drawString(72, 700, "Boreal")
+        page.drawString(72, 686, "Laval")
+        page.restoreState()
+
+    with pikepdf.open(_drawn(tmp_path, draw)) as pdf:
+        widths = [float(i.operands[2]) for i in pikepdf.parse_content_stream(pdf.pages[0]) if str(i.operator) == "re"]
+    assert not [w for w in widths if abs(w - width) < 0.5], widths
+
+
+def test_a_usual_font_stays(tmp_path):
+    """Times-Roman has nothing to do with somebody called Roman."""
+    import pikepdf
+
+    def change(pdf, page, font):
+        page.Resources.Font.F.BaseFont = pikepdf.Name("/Times-Roman")
+
+    out = anonymize(_pdf(tmp_path, b"BT /F 12 Tf 20 200 Td (Hello) Tj ET", change), tmp_path / "out.pdf", known_names=["person: Luc Roman"], **OPTIONS).output
+    with pikepdf.open(out) as pdf:
+        assert pdf.pages[0].Resources.Font.F.BaseFont == "/Times-Roman"
 
 
 def test_spaced_letters_keep_their_words(tmp_path):

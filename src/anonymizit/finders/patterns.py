@@ -43,31 +43,51 @@ _GAP = rf"(?:[.\-\u2010-\u2015]|{_SPACE})"
 # Three, three and four digits belong together in North America. So more signs can stand between them.
 _NA_GAP = rf"(?:{_SPACE}?[.\-\u2010-\u2015\u00b7\u2022]{_SPACE}?|[/|]|{_SPACE})"
 _CALL = r"(?:t[ée]l(?:[ée]phoner?|[ée]copieur)?|t(?=[:.])|(?:tele)?phones?|cell(?:ulaire)?|mobile|fax|call(?: me)?(?: at)?|appele[zr](?:-moi)?(?: au)?|whatsapp|sms)"
+_LAST_FOUR = rf"(?:\d{{4}}|\d{{2}}{_GAP}\d{{2}})"
 PHONE = re.compile(
-    rf"(?<![\w-])(?:\+?1{_GAP}?)?(?:"
-    rf"\(\d{{3}}\){_SPACE}?[.\-\u2010-\u2015]?{_SPACE}?\d{{3}}{_NA_GAP}?\d{{4}}"  # (514) 555-0142
-    rf"|(?<![\d/|])\d{{3}}{_NA_GAP}\d{{3}}{_NA_GAP}\d{{4}}"  # 514-555-0142
-    rf"|(?<![\d/|])[2-9]\d{{2}}(?:{_NA_GAP}?[2-9]\d{{6}}|(?P<s>[ \-])[2-9]\d{{2}}[ \-]\d{{2}}[ \-]\d{{2}})"  # 5145550142 and 514 555-01-42
-    r")(?:\s?(?:x|ext\.?|poste)\s?\d{1,6})?(?![\w-]|:\d)"
-    rf"|(?:(?<!\w)\+|(?<![\w.,-])00{_GAP}?(?=[1-9]))\d{{1,3}}(?:(?:{_GAP}|/)?\(?\d{{1,4}}\)?){{2,7}}(?![\w-]|:\d)"
-    rf"|(?<![\w.,/-])0[1-9](?:(?:{_GAP}|/)?\d{{2}}){{4}}(?![\w/-]|:\d)"  # 01 42 68 53 00
-    rf"|(?<![\w.,-])\(?0\d{{2,4}}\)?{_GAP}\d{{3,4}}{_GAP}?\d{{3,4}}(?![\w-]|:\d)",  # 020 7946 0958
+    rf"(?<![\w-])(?:\+?1{_GAP}?)?(?:\(\d{{3}}\){_SPACE}?[.\-\u2010-\u2015]?{_SPACE}?|\d{{3}}{_NA_GAP}?)\d{{3}}{_NA_GAP}?{_LAST_FOUR}(?P<x>,?\s?(?:x|ext\.?|poste)\s?\d{{1,6}}|/\d{{4}})?(?![\w-])"
+    rf"|(?:(?<!\w)\+|(?<![\w.,-])00{_GAP}?(?=[1-9]))\d{{1,3}}(?:(?:{_GAP}|/)?\(?\d{{1,4}}\)?){{2,7}}(?![\w-])"
+    rf"|(?<![\w.,-])0[1-9](?:(?:{_GAP}|/)?\d{{2}}){{4}}(?![\w-])"  # 01 42 68 53 00
+    rf"|(?<![\w.,-])\(?0\d{{2,4}}\)?{_GAP}\d{{3,4}}{_GAP}?\d{{3,4}}(?![\w-])",  # 020 7946 0958
     re.I,
 )
 # Any long enough number behind a word like "Tel.".
 PHONE_NAMED = re.compile(rf"(?<!\w){_CALL}\.?\s?(?:no\.?|n[°º]|#)?\s?[:.]?\s{{0,2}}(?P<v>(?:\+|\()?\d(?:[ \u00a0\u2007\u2009\u202f().\-\u2010-\u2015\u00b7/]{{0,3}}\d){{6,14}})(?![\w-])", re.I)
 # Dates, years and amounts behind such a word.
-_NO_PHONE = re.compile(r"(?:\d{4}-\d\d-\d\d|\d\d?[./-]\d\d?[./-]\d{4})(?!\d)|(?:(?:19|20)\d\d\D{1,3})+(?:19|20)\d\d$|(?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+(?:\s|$))+$")
-# Ten digits in one piece behind one of these are something else.
-_NO_CALL = re.compile(r"\b(?:parts?|pièces?|items?|articles?|ref(?:erence)?|réf(?:érence)?|sku|orders?|commandes?|invoices?|factures?|accounts?|comptes?|lots?|serial|série|codes?|ids?|isbn|tickets?|dossiers?|files?|case)\b[^\d\n]{0,12}$", re.I)
+_DAY = r"(?:\d{4}-\d\d-\d\d|\d\d?[./-]\d\d?[./-]\d{4})(?!\d)"
+_NO_PHONE = re.compile(_DAY + r"|(?:(?:19|20)\d\d\D{1,3})+(?:19|20)\d\d$|(?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+(?:\s|$))+$")
+# Ten digits in one piece near one of these are something else.
+_NO_CALL = re.compile(
+    r"\b(?:parts?|pièces?|items?|articles?|ref(?:erence)?|réf(?:érence)?|sku|upc|ean|barcode|orders?|commandes?|invoices?|factures?|accounts?|comptes?|lots?|batch|serial|série|codes?|ids?|isbn|tickets?|dossiers?"
+    r"|files?|case|tracking|transactions?|polic(?:y|ies)|clients?|customers?|total|sum|size)\b[^\d\n]{0,16}$",
+    re.I,
+)
+_NO_CALL_BEHIND = re.compile(r"\s?(?:bytes|octets|units|unités|[kmg]b\b|[€$%])", re.I)
+
+
+def _is_phone(m: re.Match, text: str) -> bool:
+    number = m.group()[: -len(m["x"])] if m["x"] else m.group()
+    groups = re.findall(r"\d+", number)
+    digits = "".join(groups)
+    if number[0] == "+" and groups[0] != "1" and not digits.startswith("1"):
+        return len(digits) >= (9 if "/" in number else 8)
+    if len({int(b) - int(a) for a, b in zip(groups, groups[1:])}) == 1 and len(groups) > 3:
+        return False  # 05/10/15/20/25
+    if digits[0] == "0":
+        return not re.match(_DAY, number)
+    if len(digits) == 11 and digits[0] == "1":
+        groups = groups[1:] if groups[0] == "1" else [groups[0][1:], *groups[1:]]
+        digits = digits[1:]
+    sizes = [len(group) for group in groups]
+    if sizes == [10]:
+        return digits[0] > "1" and digits[3] > "1" and not (_NO_CALL.search(text, max(0, m.start() - 30), m.start()) or _NO_CALL_BEHIND.match(text, m.end()))
+    if sizes == [3, 3, 2, 2]:
+        return digits[0] > "1" and not (set(re.findall(r"\D", number)) == {"."} and all(int(group) < 256 for group in groups))
+    return sizes in ([3, 3, 4], [3, 7], [6, 4])
 
 
 def _phones(text: str) -> list[Span]:
-    out = []
-    for m in PHONE.finditer(text):
-        if re.fullmatch(r"\d{10}", m.group()) and _NO_CALL.search(text, max(0, m.start() - 30), m.start()):
-            continue
-        out.append(Span(m.start(), m.end(), "PHONE", 85, m.group()))
+    out = [Span(m.start(), m.end(), "PHONE", 85, m.group()) for m in PHONE.finditer(text) if _is_phone(m, text)]
     return out + [span for span in _each(PHONE_NAMED, text, "PHONE", 85) if not _NO_PHONE.match(span.value)]
 
 
@@ -366,7 +386,7 @@ def numbers_left(text: str, spans: list[Span]) -> int:
 _LOOKS_LIKE = {
     "an e-mail address": re.compile(r"[^\s@<>\"']@[^\W\d_][^\s@<>\"']*\.[^\W\d_]{2,}"),
     # Three numbers with only spaces between them can be a row of a table.
-    "a phone number": re.compile(r"(?<![\d.,/|-])(?:\([2-9]\d{2}\) ?[.\-\u2010-\u2015]? ?|[2-9]\d{2} ?[.\-\u2010-\u2015\u00b7\u2022] ?|[2-9]\d{2}/)\d{3} ?[ .\-\u00a0\u2010-\u2015\u00b7\u2022] ?\d{4}(?![\d.,-]*\d)"),
+    "a phone number": re.compile(r"(?<![\d.,/|-])(?:\([2-9]\d{2}\) ?[.\-\u2010-\u2015]? ?|[2-9]\d{2} ?[.\-\u2010-\u2015\u00b7\u2022] ?|[2-9]\d{2}/)\d{3} ?[ .\-\u00a0\u2010-\u2015\u00b7\u2022] ?(?:\d{4}|\d{2}[ \-\u2010-\u2015]\d{2})(?![\d.,-]*\d)"),
 }
 
 
