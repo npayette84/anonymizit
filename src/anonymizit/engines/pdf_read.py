@@ -39,6 +39,15 @@ class ShowText:
     safe: bool = True
 
 
+@dataclass
+class Shape:
+    """One painted path: the corners of its parts in its own units, and how those lie on the page."""
+
+    parts: list[tuple[float, float, float, float]]
+    plain: bool  # only level lines and rectangles
+    matrix: tuple
+
+
 def _letter(font, code: int) -> str:
     try:
         return font.to_unichr(code)
@@ -61,18 +70,20 @@ class _Device(PDFPageAggregator):
         super().__init__(manager, laparams=LAParams(all_texts=True))
         self.op: tuple | None = None
         self.shows: dict[tuple, ShowText] = {}
+        self.shapes: dict[tuple, Shape] = {}
         self.at = 0
         self.page_matrix = None
 
     def begin_page(self, page, ctm):
         self.page_matrix = ctm
-        self.shows = {}
+        self.shows, self.shapes = {}, {}
         super().begin_page(page, ctm)
 
     def render_string(self, textstate, seq, ncs, graphicstate):
         font, size = textstate.font, textstate.fontsize
         show = ShowText(getattr(font, "number", None), size * textstate.scaling * 0.01 / 1000)
-        if font.is_vertical() or not show.unit:
+        # From mode 4 on the letters also cut a shape out of what is drawn next.
+        if font.is_vertical() or not show.unit or textstate.render >= 4:
             show.safe = False
         gap = 0.0
         for piece in seq:
@@ -112,6 +123,7 @@ class _Device(PDFPageAggregator):
         if isinstance(last, LTChar):
             last.place = (self.op, self.at)
             # The letter size on the page, whatever the page is scaled by.
+            last.twins = []
             last.em = abs(args[2]) * math.hypot(last.matrix[0], last.matrix[1])
         self.at += 1
         return advance
@@ -120,10 +132,34 @@ class _Device(PDFPageAggregator):
 class _Interpreter(PDFPageInterpreter):
     def __init__(self, manager, device, path=()) -> None:
         super().__init__(manager, device)
-        self.path, self.count, self._next = path, 0, None
+        self.path, self.count, self.painted, self._next = path, 0, 0, None
 
     def dup(self):
         return _Interpreter(self.rsrcmgr, self.device, self._next or self.path)
+
+    def _keep_shape(self) -> None:
+        corners, plain = [], True
+        for step, *numbers in self.curpath:
+            if step == "m" or not corners:
+                corners.append([])
+            corners[-1] += zip(numbers[::2], numbers[1::2])
+            plain &= step not in "cvy"
+        parts = [(min(x for x, _ in c), min(y for _, y in c), max(x for x, _ in c), max(y for _, y in c)) for c in corners if c]
+        plain &= all(x in (p[0], p[2]) and y in (p[1], p[3]) for c, p in zip((c for c in corners if c), parts) for x, y in c)
+        self.device.shapes[self.path, self.painted] = Shape(parts, plain, self.ctm)
+        self.painted += 1
+
+    def _painting(name):  # noqa: N805
+        def paint(self) -> None:
+            self._keep_shape()
+            getattr(super(_Interpreter, self), name)()
+            self.curpath = []
+
+        return paint
+
+    # The other two, s and b, close the path and then do one of these.
+    do_S, do_f, do_F, do_f_a, do_B, do_B_a, do_n = map(_painting, ("do_S", "do_f", "do_F", "do_f_a", "do_B", "do_B_a", "do_n"))
+    del _painting
 
     def do_Do(self, xobjid_arg):
         self._next = (*self.path, getattr(xobjid_arg, "name", str(xobjid_arg)))
@@ -160,6 +196,7 @@ class PageRead:
     chars: list
     images: list
     curves: list
+    shapes: dict = field(default_factory=dict)
 
 
 def _walk(item):
@@ -190,6 +227,10 @@ def _blocks(layout, matrix) -> list[TextBlock]:
             for c in row:
                 if isinstance(c, LTChar) and _angle(c):
                     continue  # read on its own, with the page turned
+                last = chars[-1] if chars else None
+                if isinstance(c, LTChar) and last is not None and c.get_text() == last.get_text() and abs(c.x0 - last.x0) < 0.15 * c.em and abs(c.y0 - last.y0) < 0.15 * c.em:
+                    last.twins.append(c)  # drawn twice to look bold
+                    continue
                 piece = c.get_text()
                 if isinstance(c, LTAnno):
                     piece = " " if piece.isspace() else piece
@@ -225,14 +266,14 @@ def read_pages(data: bytes) -> list[PageRead]:
     pages = []
 
     def layout_of(page):
-        interpreter.path, interpreter.count = (), 0
+        interpreter.path, interpreter.count, interpreter.painted = (), 0, 0
         interpreter.process_page(page)
         return device.get_result()
 
     for page in PDFPage.get_pages(io.BytesIO(data)):
         shown = page.rotate
         layout = layout_of(page)
-        matrix, shows = device.page_matrix, device.shows
+        matrix, shows, shapes = device.page_matrix, device.shows, device.shapes
         blocks = _blocks(layout, matrix)
         items = list(_walk(layout))
         chars = [x for x in items if isinstance(x, LTChar) and hasattr(x, "place")]
@@ -243,5 +284,5 @@ def read_pages(data: bytes) -> list[PageRead]:
             page.rotate = (shown + angle) % 360
             turned = layout_of(page)
             blocks += _blocks(turned, device.page_matrix)
-        pages.append(PageRead(layout, matrix, shows, blocks, chars, [x for x in items if isinstance(x, LTImage)], curves))
+        pages.append(PageRead(layout, matrix, shows, blocks, chars, [x for x in items if isinstance(x, LTImage)], curves, shapes))
     return pages

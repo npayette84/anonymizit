@@ -129,7 +129,8 @@ No tool finds everything. A person has to look at each result before it is share
 - **Pictures inside a scan:** marks in the top and bottom margins are covered. Logos and faces elsewhere in a scan or photo are not recognized yet, and the report says to look.
 - **What the text tells:** "the largest port on the East Coast" still points to somebody. Hiding the industry is planned and has no code yet.
 - **Labels keep patterns:** a reader can still see that one company appears ten times.
-- **How long a name was in a PDF:** boxes are rounded to half a letter size, and the rest of the line moves with them, so many names fit. In text that is lined up on both sides, and in a table lined up on the right, the edge of the text can still give the length away.
+- **How long a name was in a PDF:** boxes are rounded to half a letter size, and the rest of the line is set again around them, so many names fit. A line that was stretched to the margin therefore gets ordinary spaces and ends a little earlier.
+- **Text in white letters,** or in letters too small to see, is cleaned like the rest, but it stays. Only text that is marked as hidden goes.
 - **Hidden slides** stay in PowerPoint files. Their text is cleaned like the rest, and the report says how many there are.
 - **Codes:** QR codes and the usual barcodes are found. Rarer ones, like Data Matrix and Aztec, are not looked for.
 - **PDF:** digital signatures, handwriting on top of a page, bookmark actions and accessibility tags are dropped. A page that cannot be edited safely becomes a picture, and the report names it.
@@ -141,7 +142,7 @@ No tool finds everything. A person has to look at each result before it is share
 - **Faces:** very small, very dark or half hidden faces can be missed. A face seen from behind is not looked for, but one that turns away stays covered for a second and a half.
 - **Logos:** only the ones you show with `--logo` are found, and names written in letters. There is no general logo finder yet.
 - **Everything else in the picture stays:** clothes, tattoos, number plates without a match, the room, the street.
-- **Text that shows for a blink:** what stays less than about a third of a second, while the rest of the picture moves too, can be missed.
+- **Text that shows for a blink:** what stays less than about a third of a second, while the rest of the picture moves too, can be missed. So can a name in a single picture of a very fast scroll.
 - **Lip movements** are blurred with the face, but the rest of somebody's body language is not.
 - **Speed:** about eight times the length of the film on a computer with four cores, more when a lot of text moves. There is no use of a graphics card yet.
 - **HDR and 10-bit** films come out in normal colours, and a film with several sound tracks keeps the first one.

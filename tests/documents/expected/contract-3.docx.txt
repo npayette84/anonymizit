@@ -1,4 +1,3 @@
-Check with PERSON_1 first.
 Working paper
 Remember to back up your files every Friday.
 The JOB_TITLE_1 earns AMOUNT_1/hour; the previous one earned less.

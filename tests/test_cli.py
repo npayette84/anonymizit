@@ -63,6 +63,18 @@ def test_no_file_is_replaced_without_a_word(note, tmp_path, capsys):
     assert main([str(note), "-o", str(mine), "--no-models"]) == 0
 
 
+def test_no_report_replaces_a_source(tmp_path, capsys):
+    source = tmp_path / "x.report.md"
+    source.write_text("Call Jane.", encoding="utf-8")
+    assert main([str(source), "-o", str(tmp_path / "x.md"), "--no-models", "--overwrite"]) == 2
+    assert source.read_text(encoding="utf-8") == "Call Jane."
+
+
+def test_one_file_into_a_folder(note, tmp_path):
+    assert main([str(note), "-o", f"{tmp_path}/out/", "--no-models"]) == 0
+    assert (tmp_path / "out" / "document-anonymized.txt").exists()
+
+
 def test_no_source_is_replaced(note, tmp_path, capsys):
     second = tmp_path / "document-1-anonymized.txt"
     second.write_text("Call Jane.", encoding="utf-8")

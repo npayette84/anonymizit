@@ -28,11 +28,12 @@ from ..report import Report
 from ..settings import Settings
 from . import image as pictures
 from . import pdf_fonts
-from .pdf_hidden import check, clean_outline, open_pdf, outline_titles, strip_hidden, text_in_patterns
+from .pdf_hidden import check, clean_outline, leaking_pages, open_pdf, outline_titles, strip_hidden, text_in_patterns
 from .pdf_read import PageRead, read_pages
-from .pdf_text import Box, PagePlan, forms_of, plan_gaps, same_except, share_forms, used_letters, write_pages
+from .pdf_text import Box, PagePlan, forms_of, inverse, plan_gaps, same_except, share_forms, used_letters, write_pages
 
 MARGIN = 0.15
+TILE = 8  # about one letter, where two pages are compared
 DPI = 200
 
 
@@ -137,19 +138,13 @@ def clean_pictures(pdf: pikepdf.Pdf, reads: list[PageRead], as_picture: set[int]
 # --- boxes ------------------------------------------------------------------------------------------------
 
 
-def _inverse(matrix) -> tuple:
-    a, b, c, d, e, f = matrix
-    det = a * d - b * c
-    return d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det
-
-
 def draw_boxes(pdf: pikepdf.Pdf, number: int, boxes: list[Box]) -> None:
     page = pdf.pages[number]
     lines = []
     for box in boxes:
         (ax, ay, bx, by), label = box.corners, box.label
         # Draw in the direction the text was read in, so that turned pages get level labels too.
-        lines.append("q " + " ".join(f"{v:.5f}" for v in _inverse(box.matrix)) + " cm")
+        lines.append("q " + " ".join(f"{v:.5f}" for v in inverse(box.matrix)) + " cm")
         lines.append(f"0 g {ax:.2f} {ay:.2f} {bx - ax:.2f} {by - ay:.2f} re f")
         size = min((by - ay) * 0.7, (bx - ax - 2) / (0.7 * max(1, len(label))))
         if label and size >= 3.5:
@@ -206,7 +201,7 @@ def picture_page(pdf: pikepdf.Pdf, number: int, picture: Image.Image) -> None:
 def why_picture(read: PageRead) -> str | None:
     """A reason to treat this page as a picture, or None when its text can be edited."""
     area = (read.layout.width * read.layout.height) or 1
-    if any(i.width * i.height > area * 0.5 for i in read.images):
+    if sum(i.width * i.height for i in {i.bbox: i for i in read.images}.values()) > area * 0.5:  # some scanners cut a page into strips
         return "a scan or a full-page picture"
     height = read.layout.height
     edge = [c for c in read.curves if c.y0 > height * (1 - MARGIN) or c.y1 < height * MARGIN]
@@ -298,8 +293,8 @@ class _Paper:
                 report.replaced[span.kind] += 1
                 label = self.finder.replacement(span) if self.settings.text == "label" else ""
                 for char in block.chars[span.start : span.end]:
-                    if char is not None:
-                        plan.labels.setdefault(char.place, label)
+                    for one in [char, *char.twins] if char is not None else []:
+                        plan.labels.setdefault(one.place, label)
             maybe[number] += len(self.finder.maybe_names(block.text, block.context))
             if self.settings.hide_details:
                 left[number] += self.finder.numbers_left(block.text, block.context)
@@ -378,7 +373,21 @@ class _Paper:
         out = io.BytesIO()
         pdf.save(out, object_stream_mode=pikepdf.ObjectStreamMode.generate, compress_streams=True, deterministic_id=True)
         self._say(report, plans, left, maybe)
-        return _Draft(out.getvalue(), report, self._still_visible(out.getvalue(), plans) if self.reader else {}, left)
+        if self.reader:
+            trouble = self._still_visible(out.getvalue(), plans)
+            trouble |= {n: "a value that could still be read after the text was removed" for n in leaking_pages(out.getvalue(), self.finder) if n in plans}
+        else:
+            self._say_codes(out.getvalue(), plans, report)
+        return _Draft(out.getvalue(), report, trouble, left)
+
+    def _say_codes(self, data: bytes, plans: dict[int, PagePlan], report: Report) -> None:
+        """Without OCR no page can become a picture, so a drawn code is only pointed out."""
+        if not barcodes.available():
+            report.add(report.to_review, "QR codes and barcodes that are drawn with lines were not looked for. That needs pip install 'anonymizit[ocr]'.")
+            return
+        for number in plans:
+            if barcodes.find(render(data, number)):
+                report.add(report.to_review, f"Page {number + 1} seems to show a QR code or a barcode. It was not removed, because OCR is off.")
 
     def _still_visible(self, data: bytes, plans: dict[int, PagePlan]) -> dict[int, str]:
         """Look at the pages the way a person would. Text can be drawn without being stored as text."""
@@ -418,8 +427,10 @@ def _alike(one: Image.Image, other: Image.Image) -> bool:
     a, b = (np.asarray(image.convert("L").resize((image.width // 2, image.height // 2), Image.Resampling.BOX)).astype(int) for image in (one, other))
     if a.shape != b.shape:
         return False
-    ink = (np.abs(a - np.median(a)) > 40).sum()
-    return (np.abs(a - b) > 90).sum() <= max(3, ink * 0.004)
+    wrong = np.abs(a - b) > 90
+    height, width = (side // TILE * TILE for side in wrong.shape)
+    tiles = wrong[:height, :width].reshape(height // TILE, TILE, width // TILE, TILE).sum(axis=(1, 3))
+    return tiles.max(initial=0) <= 3
 
 
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:

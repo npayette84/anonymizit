@@ -21,7 +21,8 @@ _CUT = re.compile(r"(?<=[^\W\d_])-\s+(?=[a-z])|(?<=[A-Z]{2})-\s+(?=[A-Z]{2})")
 # A number that goes on after the line: "FY2025-" and "26", "24-cv-" and "01187".
 _CUT_NUMBER = re.compile(r"(?<=\w-)\s+(?=\d)")
 # T R E M B L A Y
-_SPREAD = re.compile(r"(?<![^\W_])(?:[^\W_]\s{1,4}){3,}[^\W_](?![^\W_])")
+# Letters that Unicode does not take apart.
+_PAIRS = str.maketrans({"ß": "ss", "ẞ": "SS", "œ": "oe", "Œ": "OE", "æ": "ae", "Æ": "AE", "ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "đ": "d", "Đ": "D", "ı": "i"})
 
 
 @dataclass(frozen=True)
@@ -45,7 +46,7 @@ def folded(text: str) -> View:
     out: list[str] = []
     places: list[tuple[int, int]] = []
     for at, char in enumerate(text):
-        plain = "" if unicodedata.category(char) == "Cf" else unicodedata.normalize("NFKD", char).translate(_SAME)
+        plain = "" if unicodedata.category(char) == "Cf" else unicodedata.normalize("NFKD", char).translate(_SAME).translate(_PAIRS)
         kept = [c for c in plain if not unicodedata.combining(c)]
         if not kept and places:
             # An accent or an invisible character belongs to the letter before it.
@@ -104,23 +105,15 @@ def views(text: str) -> tuple[View, ...]:
     return (first, _without(first, cuts)) if cuts else (first,)
 
 
-def spread_out(text: str) -> Iterator[View]:
-    """Stretches of single letters with spaces between them, without those spaces."""
-    first = folded(text)
-    for run in _SPREAD.finditer(first.text):
-        at = [i for i in range(run.start(), run.end()) if not first.text[i].isspace()]
-        yield View("".join(first.text[i] for i in at).casefold(), tuple(first.original(i, i + 1) for i in at))
-
-
 def value_pattern(value: str) -> str:
     """Finds a value in a view when its spaces and dashes are written another way."""
     value = fold(value)
     out = []
     for piece in re.findall(r"\s+|-+|.", value, re.S):
         if piece.isspace():
-            out.append(r"\s+")
+            out.append(r"(?:\s+|\s?[-_/]\s?)")
         elif piece[0] == "-":
-            out.append(r"[-\s]{0,3}")
+            out.append(r"(?:\s{0,2}-\s{0,40}|\s{0,3})")  # a line can end behind the dash
         else:
             out.append(re.escape(piece))
     left = r"(?<![^\W_])" if value[:1].isalnum() else ""
@@ -128,27 +121,74 @@ def value_pattern(value: str) -> str:
     return left + "".join(out) + right
 
 
+_WORD = re.compile(r"[^\W_]+")
+_HUMP = re.compile(r"[^\W\d_](?<![A-Z])[A-Z]")
+_NEAR = re.compile(r"\s{1,4}|\s{0,3}[-'.]\s{0,3}")
+
+
 class Search:
-    """Many values at once. loose ones match in any case, exact ones only as written or in capitals."""
+    """Many values at once. loose ones match in any case, exact ones only as written or in capitals.
+
+    A pattern is only tried where the first word of its value stands, so a thousand names take little longer than one.
+    """
 
     def __init__(self, loose: list[str], exact: list[str]) -> None:
-        def together(values, flags=0):
-            return re.compile("|".join(map(value_pattern, values)), flags) if values else None
+        self._at_word: dict[str, list[re.Pattern]] = {}
+        self._anywhere: list[re.Pattern] = []  # values that start with a sign
+        for value in loose:
+            self._add(value, re.compile(value_pattern(value), re.I))
+        for value in exact:
+            self._add(value, re.compile("|".join(map(value_pattern, dict.fromkeys((value, value.upper()))))))
+        self._letters, exactly = ({s for s in map(squashed, values) if sum(c.isalpha() for c in s) >= 3} for values in (loose, exact))
+        self._spelled = self._letters | exactly  # for single letters
+        self._longest = max(map(len, self._spelled), default=0)
 
-        both = [form for value in exact for form in (value, value.upper())]
-        self._patterns = [p for p in (together(loose, re.I), together(both)) if p]
-        self._letters = {s: v for v in [*loose, *exact] if len(s := squashed(v)) >= 5}
+    def _add(self, value: str, pattern: re.Pattern) -> None:
+        folded_value = fold(value)
+        if not folded_value[:1].isalnum():
+            self._anywhere.append(pattern)
+            return
+        # "Jean-Paul" can stand there as one word too.
+        first = ""
+        for part in re.match(r"[^\W_]+(?:-+[^\W_]+)*", folded_value).group().split("-"):
+            first += part
+            self._at_word.setdefault(first.casefold(), []).append(pattern)
 
     def find(self, text: str) -> Iterator[tuple[int, int, str]]:
         """Start, end and the squashed form of what stands there."""
         for view in views(text):
-            for pattern in self._patterns:
+            for word in _WORD.finditer(view.text):
+                for pattern in self._at_word.get(word.group().casefold(), ()):
+                    m = pattern.match(view.text, word.start())
+                    if m:
+                        yield *view.original(m.start(), m.end()), squashed(m.group())
+            for pattern in self._anywhere:
                 for m in pattern.finditer(view.text):
                     if m.end() > m.start():
                         yield *view.original(m.start(), m.end()), squashed(m.group())
-        for view in spread_out(text):
-            for letters in self._letters:
-                at = view.text.find(letters)
-                while at >= 0:
-                    yield *view.original(at, at + len(letters)), letters
-                    at = view.text.find(letters, at + 1)
+        yield from self._in_pieces(folded(text))
+
+    def _in_pieces(self, view: View) -> Iterator[tuple[int, int, str]]:
+        """Values with spaces inside their words: "J A N E", or "Bor eal" from a PDF that places each letter by itself."""
+        words = [(m.start(), m.end(), m.group().casefold()) for m in _WORD.finditer(view.text)]
+        close = [_NEAR.fullmatch(view.text, one[1], two[0]) is not None for one, two in zip(words, words[1:])] + [False]
+        for first, (start, end, joined) in enumerate(words):
+            if joined in self._letters and _HUMP.search(view.text, start, end):  # BorealFreight
+                yield *view.original(start, end), joined
+            single = _is_letter(joined)
+            for at in range(first + 1, len(words)):
+                if not close[at - 1] or len(joined) >= self._longest:
+                    break
+                joined += words[at][2]
+                single = single and _is_letter(words[at][2])
+                if joined not in (self._spelled if single else self._letters):
+                    continue
+                # Three single letters are often initials. A short name has to be all that is spelled there.
+                before = first > 0 and close[first - 1] and _is_letter(words[first - 1][2])
+                after = close[at] and _is_letter(words[at + 1][2])
+                if len(joined) >= 5 or (single and len(joined) >= 3 and not (before and after)):
+                    yield *view.original(start, words[at][1]), joined
+
+
+def _is_letter(word: str) -> bool:
+    return len(word) == 1 or word in {"ss", "oe", "ae"}

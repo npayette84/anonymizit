@@ -11,11 +11,15 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 import pikepdf
+from pdfminer import utils
 
 from .pdf_read import PageRead, ShowText
 
+PAINT = {"S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "n"}
+PATH = {"m", "l", "c", "v", "y", "h", "re", "W", "W*"}
 SHOW = {"Tj", "TJ", "'", '"'}
 STEP = 0.5  # gaps are counted in halves of the letter size
+SPACE = 0.28  # between words in a line that lost something
 TOO_SMALL = 0.002  # a move nobody can see, in thousandths of the letter size
 
 Place = tuple  # (which form of the page, which text instruction in it), which letter in that
@@ -35,6 +39,7 @@ class PagePlan:
     labels: dict[Place, str] = field(default_factory=dict)
     shifts: dict[Place, float] = field(default_factory=dict)  # in the units of the text
     boxes: list[Box] = field(default_factory=list)
+    shapes: dict[tuple, list] = field(default_factory=dict)  # painted paths that get other corners, or none
 
     def gone(self) -> dict[tuple, set[int]]:
         out: dict[tuple, set[int]] = defaultdict(set)
@@ -56,48 +61,106 @@ def forms_of(resources, path=(), seen=()) -> Iterator[tuple[tuple, pikepdf.Strea
             yield from forms_of(thing.get("/Resources", resources), here, (*seen, thing.objgen))
 
 
+def inverse(matrix) -> tuple:
+    a, b, c, d, e, f = matrix
+    det = a * d - b * c or 1e-9
+    return d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det
+
+
 # --- how wide the gaps are ----------------------------------------------------------------------------
+
+
+def _units(row: list, labels: dict[Place, str]) -> Iterator[tuple[bool, list, list]]:
+    """A line in pieces: every letter that stays, and every stretch that goes. Each comes with the spaces in front of it."""
+    going: list = []
+    spaces: list = []
+    before: list = []
+    for char in row:
+        if char.place in labels:
+            if going and labels[char.place] != labels[going[-1].place] and char.x0 - going[-1].x1 > 0.7 * char.em:
+                yield True, going, before  # two columns
+                going = []
+            if not going:
+                before, spaces = spaces, []
+            going.append(char)
+            continue
+        if going:
+            yield True, going, before
+            going = []
+        if char.get_text().isspace():
+            spaces.append(char)
+        else:
+            yield False, [char], spaces
+            spaces = []
+    if going:
+        yield True, going, before
 
 
 @dataclass
 class _Gap:
-    start: float
-    shift: float  # how far its start has moved already
     chars: list
-    labels: list[str]
+    start: float  # where it starts now
 
-    def room(self, width: float) -> float:
-        step = STEP * (self.chars[0].em or 1)
-        return max(1, round(width / step)) * step
+    def end(self, step: float, until: float | None = None) -> float:
+        width = (max(c.x1 for c in self.chars) if until is None else until) - self.chars[0].x0
+        return self.start + max(1, round(width / step)) * step
 
-    def box(self, room: float, matrix: tuple) -> Box:
-        left = self.start + self.shift
-        corners = (left, min(c.y0 for c in self.chars), left + room, max(c.y1 for c in self.chars))
-        return Box(corners, " ".join(dict.fromkeys(filter(None, self.labels))), matrix)
+    def box(self, end: float, labels: dict[Place, str], matrix: tuple) -> Box:
+        corners = (self.start, min(c.y0 for c in self.chars), end, max(c.y1 for c in self.chars))
+        return Box(corners, " ".join(dict.fromkeys(filter(None, (labels[c.place] for c in self.chars)))), matrix)
 
 
-def _plan_row(row: list, matrix: tuple, plan: PagePlan) -> None:
-    shift, gap, before = 0.0, None, None
-    for char in sorted(row, key=lambda c: c.x0):
-        label = plan.labels.get(char.place)
-        if label is not None:
-            if gap is None:
-                close = before is not None and 0 <= char.x0 - before.x1 < 0.4 * char.em
-                gap = _Gap(before.x1 if close else char.x0, shift, [], [])
-            gap.chars.append(char)
-            gap.labels.append(label)
-            continue
-        if gap is not None:
-            width = char.x0 - gap.start
-            room = gap.room(width)
-            plan.boxes.append(gap.box(room, matrix))
-            shift, gap = gap.shift + room - width, None
+def _plan_row(row: list, matrix: tuple, plan: PagePlan, aligned: bool) -> list[tuple[float, float]]:
+    """Where everything in a line goes. Gives old and new places of the edges in it.
+
+    A line that is centred, right-aligned or stretched to the margin shows how long it was before.
+    So it starts on the nearest half letter size, and the spaces between its words get their usual width.
+    """
+    em = row[0].em or 1
+    step = STEP * em
+    has_spaces = any(c.get_text().isspace() for c in row)
+    edges: list[tuple[float, float]] = []
+    old_end = new_end = 0.0  # of the piece before
+    gap: _Gap | None = None
+
+    def close(end: float) -> None:
+        plan.boxes.append(gap.box(end, plan.labels, matrix))
+        edges.extend([(gap.chars[0].x0, gap.start), (old_end, end)])
+
+    def move(char, shift: float) -> None:
         if shift:
             a, b = char.matrix[:2]
             plan.shifts[char.place] = shift / ((a * a + b * b) ** 0.5 or 1)
-        before = char
-    if gap is not None:
-        plan.boxes.append(gap.box(gap.room(gap.chars[-1].x1 - gap.start), matrix))
+
+    for number, (goes, chars, spaces) in enumerate(_units(row, plan.labels)):
+        start = chars[0].x0
+        between = start - old_end
+        most = 3 if len(spaces) == 1 else 1.2 if spaces or not has_spaces else 0  # more is a column, not a space
+        if number == 0:
+            new_start = start if aligned else round(start / step) * step
+        elif 0.12 * em < between < most * em:
+            new_end = gap.end(step) if gap else new_end
+            new_start = new_end + SPACE * em
+        elif gap:
+            new_start = gap.end(step, start)
+            new_end = min(new_start, gap.end(step)) if between > 0.12 * em else new_start
+        else:
+            new_start = new_end + between
+        if gap:
+            close(new_end)
+            gap = None
+        for space in spaces if number else ():
+            move(space, new_end - old_end)
+        if goes:
+            gap = _Gap(chars, new_start)
+        else:
+            move(chars[0], new_start - start)
+            new_end = new_start + chars[0].x1 - start
+            edges += [(start, new_start), (chars[0].x1, new_end)]
+        old_end = max(c.x1 for c in chars)
+    if gap:
+        close(gap.end(step))
+    return edges
 
 
 def share_forms(pdf: pikepdf.Pdf, reads: list[PageRead], plans: dict[int, PagePlan]) -> None:
@@ -118,10 +181,57 @@ def share_forms(pdf: pikepdf.Pdf, reads: list[PageRead], plans: dict[int, PagePl
                     plans[number].labels.setdefault(((path, op), letter), label)
 
 
+def _whole_rows(read: PageRead) -> Iterator[tuple[tuple, list]]:
+    """The lines of a page. pdfminer cuts a line where the spaces in it are wide, so its parts are joined again."""
+    rows = [(block.matrix, sorted((c for c in row if getattr(c, "place", None)), key=lambda c: c.x0)) for block in read.blocks for row in block.rows]
+    held: tuple[tuple, list] | None = None
+    for matrix, row in sorted(((m, r) for m, r in rows if r), key=lambda pair: (pair[0], -round(pair[1][0].matrix[5]), pair[1][0].x0)):
+        if held is not None:
+            last, first = held[1][-1], row[0]
+            level = held[0] == matrix and abs(last.matrix[5] - first.matrix[5]) < 0.1 * first.em
+            most = 3 if last.place[0] == first.place[0] else 1.2  # one instruction seldom writes two columns
+            if level and -0.2 * first.em < first.x0 - last.x1 < most * first.em:
+                held[1].extend(row)
+                continue
+            yield held
+        held = matrix, row
+    if held is not None:
+        yield held
+
+
 def plan_gaps(read: PageRead, plan: PagePlan) -> None:
-    for block in read.blocks:
-        for row in block.rows:
-            _plan_row([c for c in row if getattr(c, "place", None)], block.matrix, plan)
+    rows = [(matrix, row, min(c.x0 for c in row), max(c.x1 for c in row)) for matrix, row in _whole_rows(read)]
+    ends: dict[tuple, set[int]] = defaultdict(set)  # where the lines that start at one place end
+    for matrix, _, start, end in rows:
+        ends[matrix, round(start)].add(round(end))
+    for matrix, row, start, end in rows:
+        if any(c.place in plan.labels for c in row):
+            edges = _plan_row(row, matrix, plan, len(ends[matrix, round(start)] | {round(end)}) > 1)
+            _plan_shapes(read, plan, row, matrix, edges)
+
+
+def _across(box: tuple, matrix: tuple) -> tuple[float, float, float, float]:
+    corners = [utils.apply_matrix_pt(matrix, (x, y)) for x in box[::2] for y in box[1::2]]
+    return min(x for x, _ in corners), min(y for _, y in corners), max(x for x, _ in corners), max(y for _, y in corners)
+
+
+def _plan_shapes(read: PageRead, plan: PagePlan, row: list, matrix: tuple, edges: list[tuple[float, float]]) -> None:
+    """A line under a name, or a colour behind it, is as long as the name. It gets the new length."""
+    em = row[0].em or 1
+    room = min(c.x0 for c in row) - 0.6 * em, min(c.y0 for c in row) - 0.5 * em, max(c.x1 for c in row) + 0.6 * em, max(c.y1 for c in row) + 0.5 * em
+    gone = [(c.x0, c.x1) for c in row if c.place in plan.labels]
+    for key, shape in read.shapes.items():
+        there = utils.mult_matrix(utils.mult_matrix(shape.matrix, inverse(read.matrix)), matrix)
+        new = list(plan.shapes.get(key) or shape.parts)
+        changed = False
+        for at, part in enumerate(shape.parts):
+            x0, y0, x1, y1 = _across(part, there)
+            if room[0] <= x0 and room[1] <= y0 and x1 <= room[2] and y1 <= room[3] and any(a < x1 and x0 < b for a, b in gone):
+                left, right = (min(edges, key=lambda e: abs(e[0] - x))[1] for x in (x0, x1))
+                new[at] = _across((left, y0, max(left, right), y1), inverse(there))
+                changed = True
+        if changed:
+            plan.shapes[key] = new if shape.plain else []
 
 
 # --- writing the page again ----------------------------------------------------------------------------
@@ -195,8 +305,7 @@ def _show(pen: _Pen, show: ShowText, gone: set[int], shifts: dict[int, float], c
                 pieces.append(-step)
                 pen.new += step * show.unit
             held += glyph.data if codes is None else codes[glyph.code]
-            # A space in a two-byte code gets no word step.
-            pen.new += (glyph.width + glyph.after - (glyph.word if codes is not None else 0.0)) * show.unit
+            pen.new += (glyph.width + glyph.after - glyph.word) * show.unit
         pen.old += (glyph.width + glyph.after) * show.unit
     pen.old += show.end * show.unit
     if held:
@@ -206,10 +315,10 @@ def _show(pen: _Pen, show: ShowText, gone: set[int], shifts: dict[int, float], c
     return out
 
 
-def rewrite(holder, shows: dict[int, ShowText], gone: dict[int, set[int]], shifts: dict[int, dict[int, float]], codes: dict[int, dict[int, bytes]]) -> tuple[bytes, int]:
+def rewrite(holder, shows: dict[int, ShowText], gone: dict[int, set[int]], shifts: dict[int, dict[int, float]], shapes: dict[int, list], codes: dict[int, dict[int, bytes]]) -> tuple[bytes, int]:
     """The instructions of a page or a form, without what goes and in the letters of the new fonts. Also counts the pictures in them."""
     out: list = []
-    pen, count, drawn = _Pen(), 0, 0
+    pen, count, drawn, painted = _Pen(), 0, 0, 0
     for instruction in pikepdf.parse_content_stream(holder):
         operator = str(instruction.operator)
         if operator == "INLINE IMAGE":
@@ -218,7 +327,16 @@ def rewrite(holder, shows: dict[int, ShowText], gone: dict[int, set[int]], shift
         operands = list(instruction.operands)
         if operator in {"BDC", "DP"} and len(operands) == 2 and isinstance(operands[1], pikepdf.Dictionary):
             operands[1] = pikepdf.Dictionary({k: v for k, v in operands[1].items() if k in {"/MCID"}})
-        if operator == "BT":
+        if operator in PAINT:
+            corners, painted = shapes.get(painted), painted + 1
+            if corners is not None:
+                while out and out[-1][1] in PATH:
+                    out.pop()
+                if operator == "n":
+                    continue  # it only cut out the place of the name
+                out += [([_short(v) for v in (x0, y0, x1 - x0, y1 - y0)], "re") for x0, y0, x1, y1 in corners]
+                operator = operator if corners else "n"
+        elif operator == "BT":
             pen.begin()
         elif operator == "q":
             pen.kept.append(pen.leading)
@@ -226,6 +344,8 @@ def rewrite(holder, shows: dict[int, ShowText], gone: dict[int, set[int]], shift
             pen.leading = pen.kept.pop()
         elif operator == "TL":
             pen.leading = float(operands[0])
+        elif operator == "Tw":
+            continue  # wider spaces fill a line up to the margin, and _show writes each step itself
         elif operator in {"Td", "TD"}:
             x, y = map(float, operands)
             if operator == "TD":
@@ -240,7 +360,7 @@ def rewrite(holder, shows: dict[int, ShowText], gone: dict[int, set[int]], shift
             continue
         elif operator in SHOW:
             if operator == '"':
-                out += [([operands[0]], "Tw"), ([operands[1]], "Tc")]
+                out.append(([operands[1]], "Tc"))
             if operator in {"'", '"'}:
                 pen.move(0, -pen.leading)
             show = shows.get(count)
@@ -252,8 +372,8 @@ def rewrite(holder, shows: dict[int, ShowText], gone: dict[int, set[int]], shift
     return pikepdf.unparse_content_stream([(operands, pikepdf.Operator(operator)) for operands, operator in out]), drawn
 
 
-def _in_one(shows: dict, plan: PagePlan, path: tuple) -> tuple[dict, dict, dict]:
-    """What concerns one stream of a page: its instructions, what goes from them and what moves in them."""
+def _in_one(shows: dict, plan: PagePlan, path: tuple) -> tuple[dict, dict, dict, dict]:
+    """What concerns one stream of a page: its instructions, what goes from them, what moves in them and which shapes change."""
     gone: dict[int, set[int]] = defaultdict(set)
     shifts: dict[int, dict[int, float]] = defaultdict(dict)
     for (at, op), letter in plan.labels:
@@ -262,7 +382,7 @@ def _in_one(shows: dict, plan: PagePlan, path: tuple) -> tuple[dict, dict, dict]
     for ((at, op), letter), shift in plan.shifts.items():
         if at == path:
             shifts[op][letter] = shift
-    return {op: show for (at, op), show in shows.items() if at == path}, gone, shifts
+    return {op: show for (at, op), show in shows.items() if at == path}, gone, shifts, {op: new for (at, op), new in plan.shapes.items() if at == path}
 
 
 def write_pages(pdf: pikepdf.Pdf, reads: list[PageRead], plans: dict[int, PagePlan], codes: dict[int, dict[int, bytes]]) -> int:

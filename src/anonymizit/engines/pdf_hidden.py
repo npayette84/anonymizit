@@ -19,9 +19,12 @@ from .pdf_text import SHOW
 
 KEEP_ROOT = {"/Type", "/Pages", "/PageMode", "/PageLayout", "/Lang", "/Outlines", "/ViewerPreferences", "/OCProperties", "/Version"}
 KEEP_PAGE = {"/Type", "/Parent", "/Contents", "/Resources", "/MediaBox", "/CropBox", "/BleedBox", "/TrimBox", "/ArtBox", "/Rotate", "/UserUnit", "/Group"}
-LOOSE_KEYS = ("/Metadata", "/PieceInfo", "/LastModified", "/OPI", "/Alternates", "/ActualText", "/Alt", "/E", "/Measure", "/PtData", "/AF", "/StructParent", "/StructParents")
+LOOSE_KEYS = ("/Metadata", "/PieceInfo", "/LastModified", "/OPI", "/Alternates", "/ActualText", "/Alt", "/Measure", "/PtData", "/AF", "/StructParent", "/StructParents")
 # What these show becomes part of the page. Links, comments and handwriting go.
 KEEP_NOTES = {"/Widget", "/FreeText", "/Stamp", "/Line", "/Square", "/Circle", "/Polygon", "/PolyLine", "/Highlight", "/Underline", "/StrikeOut", "/Squiggly"}
+# In these lists the keys are names that the page uses: a letter, a font, a picture. "/Alt" can be one of them.
+NAME_LISTS = {"/CharProcs", "/Font", "/XObject", "/ExtGState", "/ColorSpace", "/Pattern", "/Shading", "/Properties"}
+_USUAL_INKS = {"/All", "/None", "/Cyan", "/Magenta", "/Yellow", "/Black", "/Red", "/Green", "/Blue"}
 ATTACHED = {"/Filespec", "/EmbeddedFile"}
 
 
@@ -34,25 +37,26 @@ def open_pdf(source: Path) -> pikepdf.Pdf:
         raise Unsupported("this PDF cannot be opened. It may be damaged") from error
 
 
-def _nested(thing, depth: int = 0) -> Iterator[pikepdf.Object]:
-    """An object and everything written inside it. What it only points to is an object of its own."""
-    yield thing
+def _placed(thing, key: str = "", depth: int = 0) -> Iterator[tuple[pikepdf.Object, str]]:
+    """An object and everything written inside it, each with the key it stands under. What it only points to is an object of its own."""
+    yield thing, key
     if depth > 20:
         return
     if isinstance(thing, pikepdf.Array):
-        inside = list(thing)
+        inside = [(item, "") for item in thing]
     elif isinstance(thing, (pikepdf.Dictionary, pikepdf.Stream)):
-        inside = [thing[key] for key in thing.keys()]
+        inside = [(thing[name], name) for name in thing.keys()]
     else:
         return
-    for item in inside:
+    for item, name in inside:
         if isinstance(item, pikepdf.Object) and not item.is_indirect:
-            yield from _nested(item, depth + 1)
+            yield from _placed(item, name, depth + 1)
 
 
 def everything(pdf: pikepdf.Pdf) -> Iterator[pikepdf.Object]:
     for thing in pdf.objects:
-        yield from _nested(thing)
+        for item, _ in _placed(thing):
+            yield item
 
 
 # --- step by step -----------------------------------------------------------------------------------
@@ -101,13 +105,34 @@ def _is_layer(thing) -> bool:
     return isinstance(thing, pikepdf.Dictionary) and thing.get("/Type") in {"/OCG", "/OCMD"}
 
 
+def _rename_inks(thing, names: dict[str, str]) -> None:
+    """Special colours carry a name, and a brand colour can carry the brand's."""
+    if not isinstance(thing, pikepdf.Array) or len(thing) < 4 or thing[0] not in ("/Separation", "/DeviceN"):
+        return
+
+    def new(name) -> pikepdf.Name:
+        old = str(name)
+        return pikepdf.Name(old if old in _USUAL_INKS else names.setdefault(old, f"/Colour{len(names) + 1}"))
+
+    thing[1] = new(thing[1]) if thing[0] == "/Separation" else pikepdf.Array([new(name) for name in thing[1]])
+
+
 def _clean_objects(pdf: pikepdf.Pdf) -> None:
-    for thing in list(everything(pdf)):
+    lists = {
+        thing[key].objgen for thing in everything(pdf) if isinstance(thing, (pikepdf.Dictionary, pikepdf.Stream))
+        for key in NAME_LISTS if isinstance(thing.get(key), pikepdf.Dictionary) and thing[key].is_indirect
+    }
+    inks: dict[str, str] = {}
+    for thing, place in [placed for item in pdf.objects for placed in _placed(item)]:
+        _rename_inks(thing, inks)
         if not isinstance(thing, (pikepdf.Dictionary, pikepdf.Stream)):
             continue
-        for key in LOOSE_KEYS:
+        is_list = thing.objgen in lists if thing.is_indirect else place in NAME_LISTS
+        for key in LOOSE_KEYS if not is_list else ():
             if key in thing:
                 del thing[key]
+        if thing.get("/Type") == "/OCG" and not str(thing.get("/Name", "")).startswith("Layer "):
+            thing.Name = pikepdf.String("Layer")
         # Named lists of properties can hold text that replaces the text of the page.
         properties = thing.get("/Properties")
         if isinstance(properties, pikepdf.Dictionary):
@@ -120,6 +145,16 @@ def _clean_objects(pdf: pikepdf.Pdf) -> None:
             for key in list(fonts.keys()):
                 if isinstance(fonts[key], pikepdf.Dictionary) and not fonts[key].is_indirect:
                     fonts[key] = pdf.make_indirect(fonts[key])
+
+
+def _number_fonts(pdf: pikepdf.Pdf) -> None:
+    """A font can be written into the page itself. As an object of its own it can be found by number."""
+    for thing in list(everything(pdf)):
+        fonts = thing.get("/Font") if isinstance(thing, (pikepdf.Dictionary, pikepdf.Stream)) else None
+        if isinstance(fonts, pikepdf.Dictionary):
+            for name, font in list(fonts.items()):
+                if isinstance(font, pikepdf.Dictionary) and not font.is_indirect:
+                    fonts[name] = pdf.make_indirect(font)
 
 
 def strip_hidden(pdf: pikepdf.Pdf, report: Report) -> None:
@@ -143,6 +178,7 @@ def strip_hidden(pdf: pikepdf.Pdf, report: Report) -> None:
                 del page.obj[key]
     _clean_layers(pdf, report)
     _clean_objects(pdf)
+    _number_fonts(pdf)
 
 
 # --- the outline --------------------------------------------------------------------------------------
@@ -170,6 +206,8 @@ def clean_outline(pdf: pikepdf.Pdf, finder: Finder) -> None:
         for key in ("/A", "/AA", "/SE"):
             if key in item:
                 del item[key]
+        if isinstance(item.get("/Dest"), (pikepdf.String, pikepdf.Name)):
+            del item["/Dest"]  # a name for a place, and the list of those names is gone
 
 
 # --- text in places that the page only points to --------------------------------------------------------
@@ -206,21 +244,26 @@ def text_in_patterns(page) -> bool:
 # --- the last look ----------------------------------------------------------------------------------------
 
 
-def _check_pages(data: bytes, finder: Finder) -> None:
+def leaking_pages(data: bytes, finder: Finder) -> dict[int, list[str]]:
+    """Read the finished pages with another reader. Gives what can still be read, by page."""
+    found: dict[int, list[str]] = {}
     document = pdfium.PdfDocument(data)
     try:
         for number in range(len(document)):
             text = document[number].get_textpage().get_text_range()
-            for reading in (text, re.sub(r"\s*[\r\n]+\s*", " ", text)):
-                stop_on_leaks(finder.leaks(reading), f"page {number + 1}")
-                stop_on_leaks(contact_left(reading), f"page {number + 1}")
+            readings = (text, re.sub(r"\s*[\r\n]+\s*", " ", text))
+            leaks = sorted({leak for reading in readings for leak in [*finder.leaks(reading), *contact_left(reading)]})
+            if leaks:
+                found[number] = leaks
     finally:
         document.close()
+    return found
 
 
 def check(data: bytes, finder: Finder) -> None:
     """Read the finished file with another reader, then go through every object in it."""
-    _check_pages(data, finder)
+    for number, leaks in leaking_pages(data, finder).items():
+        stop_on_leaks(leaks, f"page {number + 1}")
     with pikepdf.open(io.BytesIO(data)) as pdf:
         if set(pdf.trailer.keys()) & {"/Info", "/DocChecksum"}:
             raise AnonymizitError("file properties are still there")
@@ -234,4 +277,4 @@ def check(data: bytes, finder: Finder) -> None:
                 words.append(thing.read_bytes().decode("latin-1"))
             elif isinstance(thing, (pikepdf.String, pikepdf.Name)):
                 words.append(str(thing).lstrip("/"))
-        stop_on_leaks(finder.leaks("\n".join(words)), "the hidden parts of the PDF")
+        stop_on_leaks([*finder.leaks("\n".join(words)), *contact_left("\n".join(w for w in words if len(w) < 2000))], "the hidden parts of the PDF")

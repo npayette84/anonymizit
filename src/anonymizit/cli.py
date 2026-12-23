@@ -16,7 +16,7 @@ from .settings import FACE_MODES, TEXT_MODES, VOICE_MODES, Settings
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anonymizit", description="Anonymize documents and videos on your own computer.")
     parser.add_argument("files", nargs="+", type=Path, help="Word, PowerPoint, PDF, picture, text or video files")
-    parser.add_argument("-o", "--output", type=Path, help="where to write the result: a file for one source, a folder for several")
+    parser.add_argument("-o", "--output", dest="output_text", metavar="PLACE", help="where to write the result: a file for one source, a folder for several")
     parser.add_argument("--known", type=Path, metavar="FILE", help="names that must always go, one per line, aliases split by |")
     parser.add_argument("--name", action="append", default=[], metavar="NAME", help="one such name, can be repeated")
     parser.add_argument("--text", choices=TEXT_MODES, default="label", help="what takes the place of a finding (default: label)")
@@ -63,18 +63,29 @@ def _report_of(output: Path) -> Path:
     return output.with_name(output.stem + ".report.md")
 
 
+def _is_ours(output: Path) -> bool:
+    """The report beside a file says that this command made it."""
+    try:
+        return _report_of(output).read_text(encoding="utf-8").startswith("# Anonymization report")
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def _jobs(args: argparse.Namespace) -> list[_Job]:
     """What to write where. No source is ever replaced, and no other file without a word."""
     jobs = []
+    sources = {source.resolve() for source in args.files}
+    many = len(args.files) > 1
+    into_folder = args.output is not None and (many or args.output.is_dir() or args.output_text.endswith(("/", "\\")))
     for number, source in enumerate(args.files, 1):
         kind = "video" if source.suffix.lower() in VIDEOS else "document"
-        name = f"{kind}-{number}-anonymized" if len(args.files) > 1 else f"{kind}-anonymized"
-        folder = args.output if len(args.files) > 1 else None
-        output = args.output if args.output and not folder else (folder or source.parent) / (name + result_suffix(source))
-        if output.resolve() in {other.resolve() for other in args.files}:
-            raise AnonymizitError(f"{output} is one of the sources. Choose another place with -o")
-        if output.exists() and not args.overwrite and not _report_of(output).exists():
-            raise AnonymizitError(f"{output} is already there. Choose another place with -o, or add --overwrite")
+        name = f"{kind}-{number}-anonymized" if many else f"{kind}-anonymized"
+        output = args.output if args.output and not into_folder else (args.output or source.parent) / (name + result_suffix(source))
+        beside = [output, _report_of(output), _report_of(output).with_suffix(".json")]
+        if sources & {path.resolve() for path in beside}:
+            raise AnonymizitError(f"{output} or its report would replace one of the sources. Choose another place with -o")
+        if any(path.exists() for path in beside) and not args.overwrite and not _is_ours(output):
+            raise AnonymizitError(f"{output} or its report is already there. Choose another place with -o, or add --overwrite")
         jobs.append(_Job(source, output))
     # Videos take long. They come last, when the names in the documents are known.
     return sorted(jobs, key=lambda job: job.is_video)
@@ -98,6 +109,7 @@ def _names_known(finder: Finder) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    args.output = Path(args.output_text) if args.output_text else None  # a path forgets the slash behind a folder
     try:
         finder = _finder(args)
         jobs = _jobs(args)

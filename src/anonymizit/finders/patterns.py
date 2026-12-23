@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from bisect import bisect_right
+from collections.abc import Iterable
 
 from ..labels import COMPANY_SUFFIXES
 from .base import Span
@@ -28,7 +30,7 @@ _ENDINGS = (
     "|support|education|academy|school|university|travel|pro|email|blog|page|link|one|inc|ltd|llc|gmbh|sarl"
 )
 # These are words too. "Signed.In" is a missing space, "acme.in" is an address.
-_ENDINGS_LIKE_WORDS = "in|it|me|be|at|to|so|la|is|as|am|pl|ru"
+_ENDINGS_LIKE_WORDS = "in|it|me|be|at|la|pl|ru"
 URL = re.compile(
     r"(?:\b[a-z][a-z0-9+.-]{1,15}://|www\.)[^\s<>\"')\]]+[^\s<>\"')\].,;:!?]"
     rf"|(?<![\w@.])[\w-]{{1,63}}(?:\.[\w-]{{1,63}}){{0,8}}\.(?:{_ENDINGS}|(?-i:{_ENDINGS_LIKE_WORDS}))(?:/[^\s<>\"')\]]*)?(?![\w@])",
@@ -36,17 +38,18 @@ URL = re.compile(
 )
 # The name of the person in C:\Users\jdupuis\Desktop and /home/jdupuis.
 HOME_FOLDER = re.compile(r"(?:\b[a-z]:\\(?:users|documents and settings)\\|(?<![\w.])/(?:users|home)/|(?<![\w\\])\\\\)(?P<v>[^\s\\/:*?\"<>|]+)", re.I)
-_GAP = r"[ .\-\u00a0\u202f]"
+_GAP = r"(?:[ \u00a0\u202f]?[.\-\u2012-\u2015/][ \u00a0\u202f]?|[ \u00a0\u202f])"
 PHONE = re.compile(
     rf"(?<![\w-])(?:\+?1{_GAP}?)?(?:\(\d{{3}}\)|\d{{3}}){_GAP}?\d{{3}}{_GAP}\d{{4}}(?:\s?(?:x|ext\.?|poste)\s?\d{{1,6}})?(?![\w-])"
-    rf"|(?:(?<!\w)\+|(?<![\w.,-])00{_GAP}?(?=[1-9]))\d{{1,3}}(?:{_GAP}?\(?\d{{1,4}}\)?){{2,5}}(?![\w-])"
+    rf"|(?:(?<!\w)\+|(?<![\w.,-])00{_GAP}?(?=[1-9]))\d{{1,3}}(?:{_GAP}?\(?\d{{1,4}}\)?){{2,7}}(?![\w-])"
+    r"|(?<![\w.,-])(?:\+?1)?[2-9]\d{2}[2-9]\d{6}(?![\w-]|[.,]\d)"  # 5145550142
     rf"|(?<![\w.,-])0[1-9](?:{_GAP}?\d{{2}}){{4}}(?![\w-])"  # 01 42 68 53 00
     rf"|(?<![\w.,-])\(?0\d{{2,4}}\)?{_GAP}\d{{3,4}}{_GAP}?\d{{3,4}}(?![\w-])",  # 020 7946 0958
     re.I,
 )
-CARD = re.compile(r"(?<![\w-])(?:\d[ -]?){13,19}(?![\w-])")
-NINE = re.compile(r"(?<![\w-])\d{3}[ -]?\d{3}[ -]?\d{3}(?![\w-])")
-SSN = re.compile(r"(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])")
+CARD = re.compile(r"(?<![\w-])(?:\d[ \u00a0\u202f\-\u2012-\u2015]?){13,19}(?![\w-])")
+NINE = re.compile(r"(?<![\w-])\d{3}[ \u00a0\u202f\-\u2012-\u2015]?\d{3}[ \u00a0\u202f\-\u2012-\u2015]?\d{3}(?![\w-])")
+SSN = re.compile(r"(?<![\w-])\d{3}[\-\u2012-\u2015]\d{2}[\-\u2012-\u2015]\d{4}(?![\w-])")
 BUSINESS_NUMBER = re.compile(r"(?<!\w)\d{9}\s?(?:RT|RC|RP|RR|TQ)\s?\d{4}(?!\w)")
 IBAN = re.compile(r"(?<!\w)[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?(?!\w)")
 IP = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])|(?<![\w:-])[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}(?![\w:-])", re.I)
@@ -88,7 +91,7 @@ _TAIL = (
     rf"(?:,?\s*\(?(?:Qu[ée]bec|Ontario|Alberta|Manitoba|Saskatchewan|British Columbia|Nova Scotia|New Brunswick|QC|ON|AB|MB|SK|BC|NS|NB|NL|PE)\)?)?"
     rf"(?:,?\s*{POSTAL})?"
 )
-STREET_EN = re.compile(rf"(?<![\w$])\d{{1,6}}[A-Za-z]?(?:-[A-Z0-9]{{1,5}})?,?\s+(?:{_NAME}\s+){{1,4}}(?:{_EN_ROAD})\b\.?(?:\s+(?:North|South|East|West|N|S|E|W)\b\.?)?{_UNIT}{_TAIL}")
+STREET_EN = re.compile(rf"(?<![\w$])\d{{1,6}}[A-Za-z]?(?:-[A-Z0-9]{{1,5}}|\s?\d/\d|\s?[¼-¾])?,?\s+(?:{_NAME}\s+){{1,4}}(?:{_EN_ROAD})\b\.?(?:\s+(?:North|South|East|West|N|S|E|W)\b\.?)?{_UNIT}{_TAIL}")
 STREET_FR = re.compile(
     rf"(?<![\w$])\d{{1,6}}[A-Za-z]?(?:-[A-Z0-9]{{1,5}})?,?\s+(?i:{_FR_ROAD})\s+(?:(?i:de la|de l['’]|du|des|de|d['’]|la|le|les|l['’])\s*)*"
     rf"{_NAME}(?:[ -](?:(?:de|du|des|la|le)[ -])?{_NAME}){{0,4}}(?:\s+(?:Nord|Sud|Est|Ouest|N\.|S\.|E\.|O\.))?{_UNIT}{_TAIL}"
@@ -106,7 +109,7 @@ _NOT_COMPANY_START = re.compile(
 
 # --- traceable details (hide_details) ---------------------------------------------------------
 
-_NUM = rf"\d{{1,3}}(?:(?:,|{SP}|['’.])\d{{3}})+(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d+)?"
+_NUM = rf"\d{{1,3}}(?:(?:,|{SP}|['’.])\d{{3}}){{1,6}}(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d+)?"
 _SCALE = rf"(?:{SP}?(?:k|K|M|MM|B|G|bn|Bn|thousand|million|billion|millions|milliards?|mille|M\$|k\$)(?![\w]))?"
 _CUR = r"(?:CA\$|C\$|US\$|\$CA|\$US|[$€£¥])"
 _ISO = r"(?:CAD|USD|EUR|GBP|CHF|AUD)"
@@ -173,7 +176,7 @@ TELLING_WORDS = re.compile(
 )
 # Whatever number is still there. It goes, unless it plainly says nothing about anybody.
 TEAM_OF = re.compile(rf"\b(?:team|crew|staff|group|workforce|fleet|équipe|effectif|groupe|flotte){SP}(?:of|de){SP}(?P<v>\d+)\b", re.I)
-ANY_NUMBER = re.compile(rf"(?<![\w.,/-])(?:[A-Za-z]{{1,8}}[-_/.]){{0,3}}(?:\d{{1,3}}(?:{SP}\d{{3}})+(?!\w)|\w*\d\w*)(?:[-_/.,:](?:[A-Za-z]{{1,4}}-)?\w*\d\w*)*")
+ANY_NUMBER = re.compile(rf"(?<![\w.,/-])(?:[A-Za-z]{{1,8}}[-_/.]){{0,3}}(?:\d{{1,3}}(?:{SP}\d{{3}}){{1,6}}(?!\w)|\w*\d\w*)(?:[-_/.,:](?:[A-Za-z]{{1,4}}-)?\w*\d\w*)*")
 _PLAIN_CODES = re.compile(r"(?:[A-Z]\d|\d[A-Z]|B2[BCG]|24/7|MP[34]|CO2|H2O|H1N1|COVID-?19|[45]G|v\d+(?:\.\d+)*|\d{1,2}(?:st|nd|rd|th|er|re|e|ère|ème)|1/2|1/4|3/4|\d{1,2}[hx]\d{0,2}|40[13])", re.I)
 _BEFORE_PLAIN = re.compile(r"\b(?:ISO|IEC|CSA|ANSI|ASTM|IFRS|IAS|RFC|SOC|PCI|Windows|Office|Python|Java|HTML|Level|Niveau|Phase|Option|Part|Partie|Type|Class|Classe|Item|Point|Note|Question|Rule|Règle|Volume|Tier|Stage)[ \u00a0-]*$", re.I)
 _AFTER_PLAIN = re.compile(
@@ -190,7 +193,7 @@ MONEY_CONTEXT = re.compile(
 BARE_NUMBER = re.compile(rf"(?<![\w.,-])(?:{_NUM})(?![\w%])")
 
 # In a sentence about money, a number this large is an amount. A year is not.
-BIG_NUMBER = re.compile(rf"(?<![\w.,-])(?:\d{{1,3}}(?:(?:,|{SP}|['’])\d{{3}})+(?:[.,]\d{{1,2}})?|(?!(?:19|20)\d\d(?!\d|[.,]\d))\d{{4,}}(?:[.,]\d{{1,2}})?|\d+[.,]\d{{2}})(?![\w%])")
+BIG_NUMBER = re.compile(rf"(?<![\w.,-])(?:\d{{1,3}}(?:(?:,|{SP}|['’])\d{{3}}){{1,6}}(?:[.,]\d{{1,2}})?|(?!(?:19|20)\d\d(?!\d|[.,]\d))\d{{4,}}(?:[.,]\d{{1,2}})?|\d+[.,]\d{{2}})(?![\w%])")
 
 
 def luhn(digits: str) -> bool:
@@ -234,12 +237,12 @@ def always(text: str) -> list[Span]:
         if sum(c.isdigit() for c in m.group()) >= 10:
             out.append(Span(m.start(), m.end(), "ID_NUMBER", 86, m.group()))
     for m in CARD.finditer(text):
-        value = m.group().rstrip(" -")
+        value = m.group().rstrip(" -\u00a0\u202f\u2012\u2013\u2014\u2015")
         if luhn(re.sub(r"\D", "", value)):
             out.append(Span(m.start(), m.start() + len(value), "CARD", 87, value))
     for m in NINE.finditer(text):
         near = text[max(0, m.start() - 60) : m.start()]
-        if SIN_WORDS.search(near) or (re.search(r"[ -]", m.group()) and luhn(re.sub(r"\D", "", m.group()))):
+        if SIN_WORDS.search(near) or (re.search(r"\D", m.group()) and luhn(re.sub(r"\D", "", m.group()))):
             out.append(Span(m.start(), m.end(), "ID_NUMBER", 86, m.group()))
     out += _each(PHONE, text, "PHONE", 85)
     for pattern in (STREET_EN, STREET_FR, PO_BOX, POSTAL_CODE):
@@ -278,12 +281,30 @@ def details(text: str, context: str = "") -> list[Span]:
     return [s for s in out if s.value.strip()]
 
 
+class _Places:
+    """Stretches of a text, for quick questions about one position."""
+
+    def __init__(self, spans: Iterable[tuple[int, int]]) -> None:
+        self._starts: list[int] = []
+        self._ends: list[int] = []
+        for start, end in sorted(spans):
+            if self._ends and start <= self._ends[-1]:
+                self._ends[-1] = max(end, self._ends[-1])
+            else:
+                self._starts.append(start)
+                self._ends.append(end)
+
+    def __contains__(self, at: int) -> bool:
+        found = bisect_right(self._starts, at) - 1
+        return found >= 0 and at < self._ends[found]
+
+
 def any_number(text: str) -> list[Span]:
-    plain_places = [m.span() for m in _STRUCTURE.finditer(text)]
+    plain = _Places(m.span() for m in _STRUCTURE.finditer(text))
     out = []
     for m in ANY_NUMBER.finditer(text):
         value = m.group().rstrip("_")
-        if any(a <= m.start() < b for a, b in plain_places) or _PLAIN_CODES.fullmatch(value) or _BEFORE_PLAIN.search(text[max(0, m.start() - 30) : m.start()]):
+        if m.start() in plain or _PLAIN_CODES.fullmatch(value) or _BEFORE_PLAIN.search(text[max(0, m.start() - 30) : m.start()]):
             continue
         if re.match(r"(?:ISO|IEC|COVID)\b", value) or (re.fullmatch(r"\d{1,3}(?:[.,]\d+)?", value) and _AFTER_PLAIN.match(text, m.end())):
             continue
@@ -313,14 +334,14 @@ _STRUCTURE = re.compile(
 
 def numbers_left(text: str, spans: list[Span]) -> int:
     """How many numbers stay in the text, page and clause numbers aside."""
-    taken = [(s.start, s.end) for s in spans] + [m.span() for m in _STRUCTURE.finditer(text)]
-    return sum(1 for m in re.finditer(r"\d[\d.,\u00a0\u202f]*", text) if not any(a <= m.start() < b for a, b in taken))
+    taken = _Places([*((s.start, s.end) for s in spans), *(m.span() for m in _STRUCTURE.finditer(text))])
+    return sum(1 for m in re.finditer(r"\d[\d.,\u00a0\u202f]*", text) if m.start() not in taken)
 
 
 # Written apart from the patterns above, so that a mistake in those does not hide itself.
 _LOOKS_LIKE = {
     "an e-mail address": re.compile(r"[^\s@<>\"']@[^\W\d_][^\s@<>\"']*\.[^\W\d_]{2,}"),
-    "a phone number": re.compile(r"(?<![\d.,-])(?:\(\d{3}\)\s?|\d{3}[ .\-\u00a0\u2011])\d{3}[ .\-\u00a0\u2011]\d{4}(?![\d.,-]*\d)"),
+    "a phone number": re.compile(r"(?<![\d.,/-])(?:\(\d{3}\)\s?|\d{3}\s?[ .\-\u00a0\u2010-\u2015/]\s?)\d{3}\s?[ .\-\u00a0\u2010-\u2015/]\s?\d{4}(?![\d.,/-]*\d)"),
 }
 
 

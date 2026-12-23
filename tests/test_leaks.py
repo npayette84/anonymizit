@@ -209,6 +209,34 @@ def test_comments_are_removed(tmp_path):
     assert survivors(tmp_path / "in.docx", ["plant is closing"]) == []
 
 
+@pytest.mark.parametrize("between", [
+    '<w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/>',
+    '<w:sym w:font="Wingdings" w:char="F028"/>',
+    '<w:footnoteReference w:id="1"/>',
+])
+def test_two_values_with_a_mark_between_them(tmp_path, between):
+    """The mark was read as nothing, so both values ran together and neither was found."""
+    source = word(tmp_path, run("Jean Dupuis") + f"<w:r>{between}</w:r>" + run("514-555-0142"))
+    assert survivors(source, ["Dupuis", "555-0142"], known_names=["person: Jean Dupuis"]) == []
+
+
+@pytest.mark.parametrize("part, end, inside", [
+    ("word/settings.xml", b"</w:settings>", b'<w:attachedSchema w:val="http://intranet.dupuis.example/hr"/>'),
+    ("word/settings.xml", b"</w:settings>", b'<w:captions><w:caption w:name="Dupuis"/></w:captions>'),
+    ("word/styles.xml", b"</w:styles>", b'<w:style w:type="paragraph" w:styleId="Dupuis"><w:name w:val="Dupuis Heading"/></w:style>'),
+])
+def test_names_in_settings_and_styles(tmp_path, part, end, inside):
+    source = rebuilt(word(tmp_path, run("Hello")), lambda held: held.update({part: held[part].replace(end, inside + end)}))
+    assert survivors(source, ["dupuis", "Dupuis"]) == []
+
+
+def test_choice_in_an_old_form_stays_readable(tmp_path):
+    """A field goes, but what the reader saw in it has to stay."""
+    choices = '<w:ffData><w:ddList><w:result w:val="1"/><w:listEntry w:val="Approved"/><w:listEntry w:val="Refused"/></w:ddList></w:ffData>'
+    source = word(tmp_path, run("Decision: ") + field(" FORMDROPDOWN ", "").replace('<w:fldChar w:fldCharType="begin"/>', f'<w:fldChar w:fldCharType="begin">{choices}</w:fldChar>'))
+    assert survivors(source, ["Refused", "Approved"]) == ["Refused"]
+
+
 # --- Office: parts that are kept without a look ---------------------------------------------------------
 
 
@@ -284,11 +312,16 @@ def test_slide_comment_date(slide):
     ("The Gri\ufb03n plant.", "Gri\ufb03n"),
     ("The offer of Zentri-\nxon was kept.", "xon"),
     ("Z E N T R I X O N", "Z E N"),
+    ("Zen trix on signs.", "trix"),
+    ("H.C.D. signs.", "H.C"),
+    ("W E I ß M A N N signs.", "M A N N"),
+    ("BorealFreight signs.", "Freight"),
+    ("Boreal - Freight signs.", "Freight"),
 ])
 def test_listed_name_written_another_way(tmp_path, text, secret):
     source = tmp_path / "in.txt"
     source.write_text(text, encoding="utf-8")
-    assert survivors(source, [secret], known_names=["person: Hélène Côté", "Zentrixon", "Griffin"]) == []
+    assert survivors(source, [secret], known_names=["person: Hélène Côté", "Zentrixon", "Griffin", "HCD", "Weißmann", "Boreal Freight"]) == []
 
 
 # --- numbers and contact details ------------------------------------------------------------------------
@@ -300,6 +333,7 @@ def test_listed_name_written_another_way(tmp_path, text, secret):
     ("95\u202f000 par année", "95"),
     ("Appelez-moi au 01 42 68 53 00.", "42 68"),
     ("Visit borealfreight.tech today.", "borealfreight"),
+    ("The house at 9 1/2 Mill Street.", "9 1/"),
     ("Une hausse de vingt-cinq pour cent.", "vingt-cinq"),
 ])
 def test_values_in_other_formats(tmp_path, text, secret):
@@ -312,9 +346,15 @@ def test_values_in_other_formats(tmp_path, text, secret):
     ("NAM: TREM 5503 0412", "5503"),
     ("EIN 12-3456789", "3456789"),
     ("Passport GA302922", "GA302922"),
+    ("Call 514–555–0142.", "0142"),
+    ("Call (514) 555 - 0142.", "0142"),
+    ("Call 514/555-0142.", "0142"),
+    ("Call 5145550142.", "5145550142"),
+    ("Appelez le +33 (0)1 42 68 53 00.", "53 00"),
+    ("Card 4111–1111–1111–1111", "1111"),
 ])
-def test_id_numbers_go_even_when_details_stay(tmp_path, text, secret):
-    """The README puts ID numbers under "always replaced", whatever --keep-details says."""
+def test_ids_and_contacts_go_even_when_details_stay(tmp_path, text, secret):
+    """The README puts them under "always replaced", whatever --keep-details says."""
     source = tmp_path / "in.txt"
     source.write_text(text, encoding="utf-8")
     assert survivors(source, [secret], hide_details=False) == []
@@ -340,6 +380,14 @@ def test_damaged_file_is_refused_cleanly(tmp_path):
     source.write_bytes(raw)
     with pytest.raises(Unsupported):
         anonymize(source, tmp_path / "out.docx", **OPTIONS)
+
+
+@pytest.mark.parametrize("raw", ["Hélène signe".encode("cp850"), b"Quill pays Jean Dupuis\0"])
+def test_text_with_other_letters_is_refused(tmp_path, raw):
+    """Read the wrong way, a name is not a name any more. It would stay, and anybody could turn it back."""
+    (tmp_path / "in.txt").write_bytes(raw)
+    with pytest.raises(Unsupported):
+        anonymize(tmp_path / "in.txt", tmp_path / "out.txt", **OPTIONS)
 
 
 def test_unreadable_text_is_refused_cleanly(tmp_path):
@@ -476,6 +524,80 @@ def test_text_in_a_repeating_pattern(tmp_path):
     assert _inside_pdf(_pdf(tmp_path, b"BT /F 12 Tf 20 200 Td (Hello) Tj ET /Pattern cs /P1 scn 0 0 400 100 re f", change), SECRETS) == []
 
 
+def test_lines_and_colours_do_not_show_how_long_a_name_was(tmp_path):
+    """Underlined, highlighted, centred, right-aligned, and in a line that is stretched to the margin."""
+    from fonts import FONT
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen import canvas
+
+    pdfmetrics.registerFont(TTFont("Page", FONT))
+    results = set()
+    for number, name in enumerate(("Marie Tremblay", "Mario Tremblay", "Lucie Trembley")):
+        source, target = tmp_path / f"{number}.pdf", tmp_path / f"{number}-out.pdf"
+        page = canvas.Canvas(str(source), invariant=1)
+        page.setFont("Page", 12)
+        width = pdfmetrics.stringWidth(name, "Page", 12)
+        page.setFillColorRGB(1, 1, 0)
+        page.rect(72, 696, width, 14, stroke=0, fill=1)
+        page.setFillColorRGB(0, 0, 0)
+        page.drawString(72, 700, f"{name} signs here.")
+        page.line(72, 678, 72 + width, 678)
+        page.drawString(72, 680, f"{name} pays.")
+        page.drawCentredString(300, 660, f"Contract with {name}")
+        page.drawRightString(520, 640, f"With {name}")
+        line = page.beginText(72, 620)
+        text = f"This is what {name} said about it"
+        line.setWordSpace((270 - pdfmetrics.stringWidth(text, "Page", 12)) / text.count(" "))
+        line.textOut(text)
+        page.drawText(line)
+        page.save()
+        anonymize(source, target, known_names=[f"person: {name}"], **OPTIONS)
+        results.add(target.read_bytes())
+    assert len(results) == 1
+
+
+def _font_with_own_codes(pdf, page, font):
+    """A program can number the letters in the order in which the text uses them."""
+    import pikepdf
+
+    names = [pikepdf.Name(f"/{letter}" if letter != " " else "/space") for letter in dict.fromkeys("Hi Marie Tremblay")]
+    page.Resources.Font.F.Encoding = pikepdf.Dictionary(Type=pikepdf.Name.Encoding, Differences=pikepdf.Array([65, *names]))
+    del page.Resources.Font.F.Type  # and some leave this out
+
+
+def test_a_font_outside_the_file_keeps_no_list_of_letters(tmp_path):
+    letters = list(dict.fromkeys("Hi Marie Tremblay"))
+    text = "".join(chr(65 + letters.index(c)) for c in "Hi Marie Tremblay").encode()
+    source = _pdf(tmp_path, b"BT /F 12 Tf 20 200 Td (" + text.replace(b"\\", b"\\\\") + b") Tj ET", _font_with_own_codes)
+    out = anonymize(source, tmp_path / "out.pdf", known_names=["person: Marie Tremblay"], **OPTIONS).output
+    assert b"/T" not in b"".join(_differences(out)) and b"/H" in b"".join(_differences(out))
+
+
+def _differences(path):
+    import pikepdf
+
+    with pikepdf.open(path) as pdf:
+        return [str(name).encode() + b" " for thing in pdf.objects if isinstance(thing, pikepdf.Dictionary) and "/Encoding" in thing and isinstance(thing.Encoding, pikepdf.Dictionary) for name in thing.Encoding.Differences]
+
+
+def test_names_of_layers_colours_and_places(tmp_path):
+    import pikepdf
+
+    def change(pdf, page, font):
+        tint = pdf.make_stream(b"{0 0 0 4 -1 roll}", FunctionType=4, Domain=pikepdf.Array([0, 1]), Range=pikepdf.Array([0, 1] * 4))
+        page.Resources.ColorSpace = pikepdf.Dictionary(C=pikepdf.Array([pikepdf.Name.Separation, pikepdf.Name("/Dupuis Blue"), pikepdf.Name.DeviceCMYK, tint]))
+        page.Resources.Properties = pikepdf.Dictionary(L=pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.OCG, Name="Offer of Dupuis")))
+        entry = pdf.make_indirect(pikepdf.Dictionary(Title="Start", Dest="to-dupuis"))
+        pdf.Root.Outlines = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Outlines, First=entry, Last=entry, Count=1))
+        entry.Parent = pdf.Root.Outlines
+
+    content = b"/C cs 1 scn /OC /L BDC BT /F 12 Tf 20 200 Td (Hello) Tj ET EMC"
+    source = _pdf(tmp_path, content, change)
+    anonymize(source, tmp_path / "x.pdf", **OPTIONS)  # it is not refused
+    assert _inside_pdf(source, ["Dupuis", "dupuis"]) == []
+
+
 @pytest.mark.parametrize("content, secret", [
     (b"BT /F 12 Tf 14 TL 20 200 Td (The offer signed by Zentri-) Tj T* (xon is kept for a long time.) Tj ET", "xon"),
     (b"BT /F 12 Tf 20 200 Td (HELENE COTE signs) Tj ET", "HELENE"),
@@ -501,8 +623,19 @@ def test_qr_code(tmp_path):
     assert cv2.QRCodeDetector().detectAndDecode(cv2.imread(str(out)))[0] == ""
 
 
+def test_light_qr_code_on_a_dark_ground(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    import numpy as np
+
+    code = cv2.resize(cv2.QRCodeEncoder_create().encode("Jean Dupuis 514-555-0134"), (240, 240), interpolation=cv2.INTER_NEAREST)
+    page = np.full((500, 900), 255, np.uint8)
+    page[130:370, 300:540] = code
+    assert codes.find(np.repeat(255 - page[..., None], 3, axis=2))
+
+
 @pytest.mark.skipif(not ocr.available(), reason="needs anonymizit[ocr,video]")
-def test_name_typed_on_the_screen(tmp_path):
+@pytest.mark.parametrize("behind", ["", " signs the contract"])
+def test_name_typed_on_the_screen(tmp_path, behind):
     """Neither the whole name nor its first letters while somebody types it and takes it away again."""
     av = pytest.importorskip("av")
     import numpy as np
@@ -518,7 +651,7 @@ def test_name_typed_on_the_screen(tmp_path):
             picture = Image.new("RGB", (960, 540), (245, 245, 245))
             draw = ImageDraw.Draw(picture)
             draw.text((80, 60), "Quarterly results", font=letters, fill=(20, 20, 20))
-            draw.text((80, 200), name[: n // 3], font=letters, fill=(20, 20, 20))
+            draw.text((80, 200), name[: n // 3] + behind, font=letters, fill=(20, 20, 20))
             film.mux(stream.encode(av.VideoFrame.from_ndarray(np.asarray(picture), format="rgb24")))
         film.mux(stream.encode(None))
     out = anonymize(tmp_path / "in.mp4", tmp_path / "out.mp4", known_names=["person: Marie Tremblay"], find_names=False).output

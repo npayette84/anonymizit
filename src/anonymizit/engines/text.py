@@ -23,15 +23,23 @@ _MARKS = (
 # Nothing but these below the space belongs in a text.
 _NOT_TEXT = re.compile(r"[\x00-\x08\x0e-\x1a\x1c-\x1f\ufffe\uffff]")
 
+# What accents of old DOS programs turn into when they are read as Windows text: "H‚lŠne".
+_OLD_DOS = re.compile(r"[a-z][‚„†‡ˆ‰Š‹][a-z]")
+
 
 def _encodings(raw: bytes) -> list[str]:
     for mark, name in _MARKS:
         if raw.startswith(mark):
             return [name]
-    if b"\0" in raw:
-        # Text without a mark that uses two or four bytes for a letter. Zeros say in which order.
-        return ["utf-32-le", "utf-32-be", *(["utf-16-le", "utf-16-be"] if raw[1::2].count(0) >= raw[::2].count(0) else ["utf-16-be", "utf-16-le"])]
-    return ["utf-8", "cp1252"]
+    if b"\0" not in raw:
+        return ["utf-8", "cp1252"]
+    # Text without a mark that uses two or four bytes for a letter. In most of its letters one side is zero, and always the same one.
+    zeros = [raw[at::4].count(0) / max(1, len(raw) // 4) for at in range(4)]
+    often, never = [z > 0.3 for z in zeros], [z < 0.05 for z in zeros]
+    for name, sides in (("utf-32-le", (0, 1, 1, 1)), ("utf-32-be", (1, 1, 1, 0)), ("utf-16-le", (0, 1, 0, 1)), ("utf-16-be", (1, 0, 1, 0))):
+        if len(raw) % 2 == 0 and all(often[i] if side else never[i] for i, side in enumerate(sides)):
+            return [name]
+    return []
 
 
 def decode(raw: bytes) -> str:
@@ -41,7 +49,7 @@ def decode(raw: bytes) -> str:
             text = raw.decode(name)
         except UnicodeDecodeError:
             continue
-        if not _NOT_TEXT.search(text):
+        if not _NOT_TEXT.search(text) and not (name == "cp1252" and _OLD_DOS.search(text)):
             return text
     raise Unsupported("the letters in this text file cannot be read. Save it as UTF-8 and try again")
 

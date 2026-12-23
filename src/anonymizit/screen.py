@@ -435,14 +435,15 @@ def _longer(box, other) -> bool:
 
 
 def _grew(old: Sighting, new: Sighting) -> bool:
-    """The same line while somebody types in it or takes letters away: one text is the start of the other."""
+    """The same line while somebody types in it or takes letters away, at its end or anywhere else."""
     if not old.line or not new.line or old.last < new.first - 2:
         return False
-    a, b = old.line.text.replace(" ", ""), new.line.text.replace(" ", "")
+    a, b = (sighting.line.text.replace(" ", "").casefold() for sighting in (old, new))
     tall = new.box[3] - new.box[1]
     if a == b or abs(old.box[1] - new.box[1]) > tall * 0.5 or abs(old.box[0] - new.box[0]) > tall:
         return False
-    same = len(commonprefix([a.casefold(), b.casefold()]))
+    start = len(commonprefix([a, b]))
+    same = start + len(commonprefix([a[start:][::-1], b[start:][::-1]]))
     # The last letter is often misread while it is drawn.
     return same >= min(len(a), len(b)) - 2 and same >= 1
 

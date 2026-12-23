@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import posixpath
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator
@@ -20,9 +21,10 @@ from . import image as pictures
 from . import office_hidden as hidden
 from .ooxml import CX, RECIPES, XML_SPACE, A, C, Package, R, W, drop, is_picture, link_kind, local, open_clean
 
+VML = "{urn:schemas-microsoft-com:vml}"
 COVER_PART = "media/anonymizit-cover.png"
-EDGE_PART = re.compile(r"^word/(?:header|footer)\d*\.xml$|^ppt/(?:slideMasters|slideLayouts|notesMasters|handoutMasters|theme)/|^word/theme/")
-_TEMPLATE_PART = re.compile(r"ppt/(?:slide|notes|handout)(?:Masters|Layouts)/")
+TEMPLATES = {"slideMaster", "slideLayout", "notesMaster", "handoutMaster"}
+EDGES = {*TEMPLATES, "header", "footer", "theme", "themeOverride"}  # where letterheads and logos sit
 
 
 # --- text ------------------------------------------------------------------------------------------
@@ -41,8 +43,10 @@ class Paragraph:
                 value = node.text or ""
                 self.pieces.append((node, len(text), len(text) + len(value)))
                 text += value
-            elif name == "tab" and node.getparent().tag == f"{{{W}}}r":
+            elif name == "ptab" or name == "tab" and node.getparent().tag == f"{{{W}}}r":
                 text += "\t"
+            elif name in {"sym", "footnoteReference", "endnoteReference"}:
+                text += " "  # a sign or a small number stands between the two words
             elif name in {"br", "cr"}:
                 text += "\n"
             elif name == "noBreakHyphen":
@@ -106,6 +110,13 @@ _WORDS = {"descr", "title", "alt", "string", "prompt"}
 _CODE_ELEMENTS = {"attrName", "posOffset", "align", "instrText", "formatCode", "f"}
 
 
+def is_code(element, value: str) -> bool:
+    """A word of the file format, like wrap="square" or a table style that comes with Word. It is no name, also when a name reads the same."""
+    if re.fullmatch(r"[a-z][A-Za-z0-9]*|[a-z]+:[a-z]+", value) or value.startswith(("http://schemas.", "http://www.w3.org/", "urn:schemas", "{")):
+        return True
+    return local(element) in {"name", "lsdException"} and bool(hidden.BUILT_IN_STYLE.fullmatch(value))
+
+
 def _holds_words(element, key: str, value: str) -> bool:
     short = key.rsplit("}", 1)[-1]
     if short in _WORDS:
@@ -140,16 +151,18 @@ def _chart_strings(root) -> Iterator[object]:
 # --- steps -----------------------------------------------------------------------------------------
 
 
-def _where(part: str) -> str:
-    for start, name in (
-        ("word/document", "the body"), ("word/header", "a header"), ("word/footer", "a footer"), ("word/footnotes", "a footnote"), ("word/endnotes", "an endnote"),
-        ("word/charts", "a chart"), ("ppt/charts", "a chart"), ("ppt/notesSlides", "the speaker notes"), ("ppt/slideMasters", "a slide master"),
-        ("ppt/slideLayouts", "a slide layout"), ("ppt/diagrams", "a diagram"), ("word/diagrams", "a diagram"),
-    ):
-        if part.startswith(start):
-            return name
-    slide = re.match(r"ppt/slides/slide(\d+)\.xml", part)
-    return f"slide file {slide.group(1)}" if slide else "another part of the file"
+_ROLES = {
+    "main": "the body", "header": "a header", "footer": "a footer", "footnotes": "a footnote", "endnotes": "an endnote", "notesSlide": "the speaker notes",
+    "slideMaster": "a slide master", "slideLayout": "a slide layout", "slide": "a slide",
+}
+
+
+def _where(package: Package, part: str) -> str:
+    role = package.role(part)
+    if role.startswith(("chart", "diagram")):
+        return "a chart" if role.startswith("chart") else "a diagram"
+    slide = re.search(r"slide(\d+)\.xml$", part) if role == "slide" else None
+    return f"slide file {slide.group(1)}" if slide else _ROLES.get(role, "another part of the file")
 
 
 def drop_embedded(package: Package) -> None:
@@ -197,8 +210,11 @@ def _hide_chart_numbers(root) -> int:
         code.text = "General"
     for code in root.iter(f"{{{C}}}numFmt", f"{{{CX}}}numFmt"):
         code.set("formatCode", "General")
-    for axis in list(root.iter(f"{{{C}}}max", f"{{{C}}}min", f"{{{C}}}majorUnit", f"{{{C}}}minorUnit")):
-        drop(axis)
+    for part in ("max", "min", "majorUnit", "minorUnit", "crossesAt", "intercept", "forward", "backward", "dispUnits"):
+        for setting in list(root.iter(f"{{{C}}}{part}")):
+            drop(setting)
+    for bars in [e for e in root.iter(f"{{{C}}}errBars") if e.find(f"{{{C}}}val") is not None]:
+        drop(bars)
     return sum(map(len, groups.values()))
 
 
@@ -221,6 +237,7 @@ class _Texts:
     """Every piece of text in the file. All of it is read before any of it is changed."""
 
     def __init__(self, package: Package) -> None:
+        self.package = package
         self.paragraphs: list[tuple[str, Paragraph, Block]] = []
         self.loose: list[tuple[object, str | None]] = []
         for name, root in package.xml.items():
@@ -258,12 +275,13 @@ def clean_text(package: Package, finder: Finder, settings: Settings, report: Rep
 def _clean_paragraphs(texts: _Texts, finder: Finder, settings: Settings, report: Report) -> None:
     left: Counter = Counter()
     maybe: Counter = Counter()
+    where = {name: _where(texts.package, name) for name in {name for name, _, _ in texts.paragraphs}}
     for name, paragraph, block in texts.paragraphs:
         spans = finder.spans(block.text, block.context)
         report.replaced.update(Counter(s.kind for s in spans))
-        if not _TEMPLATE_PART.match(name):
-            maybe[_where(name)] += len(finder.maybe_names(block.text, block.context))
-            left[_where(name)] += finder.numbers_left(block.text, block.context) if settings.hide_details else 0
+        if texts.package.role(name) not in TEMPLATES:
+            maybe[where[name]] += len(finder.maybe_names(block.text, block.context))
+            left[where[name]] += finder.numbers_left(block.text, block.context) if settings.hide_details else 0
         for span in reversed(spans):
             paragraph.replace(span.start, span.end, finder.replacement(span))
     if +maybe:
@@ -285,7 +303,7 @@ def _sweep_codes(package: Package, finder: Finder) -> None:
             if element.text:
                 element.text = finder.sweep(element.text)
             for key, value in element.attrib.items():
-                if not key.startswith(f"{{{R}}}") and any(c.isalpha() for c in value):
+                if not key.startswith(f"{{{R}}}") and any(c.isalpha() for c in value) and not is_code(element, value):
                     swept = finder.sweep(value)
                     if swept != value:
                         element.set(key, re.sub(r"\s", "_", swept) if " " not in value else swept)
@@ -300,6 +318,7 @@ class _Uses:
     def __init__(self, package: Package) -> None:
         self.places: dict[str, list] = defaultdict(list)  # name of the picture part: the relationships that point to it
         self.linked: list = []  # relationships to a picture that is kept somewhere else
+        self._package = package
         self._owners: dict[str, set[str]] = defaultdict(set)
         self._times: Counter = Counter()
         for _, owner, rel in package.relationships():
@@ -319,7 +338,7 @@ class _Uses:
         return 0 if root is None else sum(any(k.startswith(f"{{{R}}}") and v == key for k, v in e.attrib.items()) for e in root.iter() if isinstance(e.tag, str))
 
     def why_covered(self, name: str, code: str) -> str:
-        if any(EDGE_PART.match(owner) for owner, _ in self.places[name]):
+        if any(self._package.role(owner) in EDGES for owner, _ in self.places[name]):
             return "in a header, a footer or a slide master"
         if len(self._owners[code]) > 1 or self._times[code] > 1:
             return "the same picture is used more than once"
@@ -355,7 +374,7 @@ def clean_pictures(package: Package, finder: Finder, settings: Settings, report:
 
 def _point_to_cover(package: Package, relationships: list) -> str:
     """One plain grey picture stands in for every covered one."""
-    part = f"{'word' if any(n.startswith('word/') for n in package.raw) else 'ppt'}/{COVER_PART}"
+    part = f"{posixpath.dirname(package.main_part() or '') or 'word'}/{COVER_PART}"
     out = io.BytesIO()
     Image.new("RGB", (64, 64), pictures.COVER).save(out, "PNG")
     package.raw[part] = out.getvalue()
@@ -366,16 +385,38 @@ def _point_to_cover(package: Package, relationships: list) -> str:
     return part
 
 
+def _outlines(root) -> Iterator[object]:
+    """Shapes drawn point by point, in the new and in the old way of drawing."""
+    yield from root.iter(f"{{{A}}}custGeom")
+    for shape in root.iter(f"{VML}shape", f"{VML}shapetype", f"{VML}polyline", f"{VML}curve"):
+        kind = local(shape)
+        # The outlines that come with the program are called _x0000_t75 and the like.
+        if kind in {"polyline", "curve"} or shape.get("path") and not (kind == "shapetype" and re.fullmatch(r"_x0000_t\d+", shape.get("id", ""))):
+            yield shape
+
+
+def _holder(shape):
+    """The whole drawing, with the copy that older programs show."""
+    found = None
+    for above in shape.iterancestors():
+        if local(above) in {"sp", "cxnSp", "drawing", "wsp", "pict", "AlternateContent"}:
+            found = above
+        if local(above) in {"r", "spTree", "body", "hdr", "ftr"}:
+            break
+    return found
+
+
 def drop_drawings(package: Package, report: Report) -> None:
     """A shape drawn point by point is often a logo. In a header it goes, elsewhere a person has to look."""
     drawn: Counter = Counter()
     removed = 0
     for name, root in package.xml.items():
-        for shape in list(root.iter(f"{{{A}}}custGeom")):
-            if not EDGE_PART.match(name):
-                drawn[_where(name)] += 1
+        edge = package.role(name) in EDGES
+        for shape in list(_outlines(root)):
+            if not edge:
+                drawn[_where(package, name)] += 1
                 continue
-            holder = next((a for a in shape.iterancestors() if local(a) in {"sp", "cxnSp", "drawing", "wsp"}), None)
+            holder = _holder(shape)
             if holder is not None and holder.getparent() is not None:
                 drop(holder)
                 removed += 1
@@ -395,7 +436,7 @@ def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
         for element in root.iter():
             texts += [t for t in (element.text, element.tail) if t and t.strip()]
             if isinstance(element.tag, str):
-                texts += element.attrib.values()
+                texts += [value for key, value in element.attrib.items() if key in _WORDS or not is_code(element, value)]
         yield name, "\n".join(texts)
 
 
@@ -403,8 +444,8 @@ def check(target: Path, finder: Finder, extension: str) -> None:
     """Open the result again, and look for what was found and for anything that is plainly an address or a number of somebody."""
     again = open_clean(target, extension, Report())
     for name, text in everything_readable(again):
-        stop_on_leaks(finder.leaks(text), _where(name))
-        stop_on_leaks(contact_left(text.replace(hidden.DEAD_LINK, "")), _where(name))
+        stop_on_leaks(finder.leaks(text), _where(again, name))
+        stop_on_leaks(contact_left(text.replace(hidden.DEAD_LINK, "")), _where(again, name))
     for name in again.raw:
         stop_on_leaks(finder.leaks(name), "the name of a part")
 

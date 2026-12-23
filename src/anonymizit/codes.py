@@ -48,8 +48,10 @@ def find(image: Image.Image | np.ndarray, scales: tuple[float, ...] = (1, 2, 0.5
     for scale in scales:
         if max(grey.shape) * scale > MAX_SIDE or min(grey.shape) * scale < 21:
             continue
-        shown = grey if scale == 1 else cv2.resize(grey, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
-        for reader, calm in ((square.detectMulti, 20), (square.detect, 20), (striped.detectMulti, 50)):
+        dark = grey if scale == 1 else cv2.resize(grey, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+        light = 255 - dark  # a phone also reads a white code on a dark ground
+        ways = ((square.detectMulti, 20, dark), (square.detect, 20, dark), (square.detectMulti, 20, light), (square.detect, 20, light), (striped.detectMulti, 50, dark))
+        for reader, calm, shown in ways:
             try:
                 found = _corners(reader(shown))
             except cv2.error:

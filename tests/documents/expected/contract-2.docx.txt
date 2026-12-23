@@ -1,4 +1,3 @@
-Check with PERSON_1 first.
 Document de travail
 Notre équipe a essayé le nouveau processus deux fois sans problème.
 Prêt de 2 à AMOUNT_1 à PERCENT_1, garanti par l'immeuble du ADDRESS_1.

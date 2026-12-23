@@ -31,7 +31,7 @@ MAX_UNPACKED = 1_000_000_000
 MAX_XML = 40_000_000  # a long book is far below this, and lxml needs up to a hundred times as much memory
 
 _OFFICE = "application/vnd.openxmlformats-officedocument."
-_WORD = "document.main header footer footnotes endnotes settings webSettings styles numbering fontTable document.glossary".split()
+_WORD = "document.main header footer footnotes endnotes settings webSettings styles numbering fontTable".split()
 _SLIDES = "presentation.main slide slideLayout slideMaster notesSlide notesMaster handoutMaster presProps viewProps tableStyles".split()
 _DRAWING = "chart chartshapes diagramData diagramLayout diagramStyle diagramColors".split()
 ALLOWED = {
@@ -65,6 +65,7 @@ _REFUSED_LINKS = {"video", "audio", "media"}
 _GONE = (
     (re.compile(r"comments|people|[aA]uthors", re.I), "Comments and who wrote them"),
     (re.compile(r"customXml|custom-properties|custom\.xml", re.I), "Custom data stored behind the document"),
+    (re.compile(r"glossary", re.I), "Building blocks: pieces of text stored for later use"),
     (re.compile(r"thumbnail", re.I), "The preview picture of the first page"),
     (re.compile(r"^docMetadata/", re.I), "The label that says which organization the file belongs to"),
     (re.compile(r"font", re.I), "Fonts stored in the file"),
@@ -165,6 +166,14 @@ class Package:
                 found = entry.get("ContentType", "")
         return found
 
+    def word_parts(self) -> list[tuple[str, etree._Element]]:
+        """Every part written in Word's own language, wherever the file keeps it."""
+        return [(name, root) for name, root in self.xml.items() if isinstance(root.tag, str) and root.tag.startswith(f"{{{W}}}")]
+
+    def role(self, name: str) -> str:
+        """What a part is for: header, slideMaster, theme. Taken from its type, because a name can be anything."""
+        return self.type_of(name).removesuffix("+xml").rsplit(".", 1)[-1]
+
     # --- which part points to which -----------------------------------------------------------------
 
     @staticmethod
@@ -210,6 +219,8 @@ class Package:
         """No relationship or content type may point to a part that is gone."""
         dead: dict[str, set[str]] = defaultdict(set)
         for _, owner, rel in self.relationships():
+            if rel.get("Target", "").startswith("#"):
+                rel.set("TargetMode", "External")  # a place in the same document, written the wrong way
             if rel.get("TargetMode") != "External" and self.resolve(owner, rel.get("Target", "")) not in self.raw:
                 dead[owner].add(rel.get("Id"))
                 rel.getparent().remove(rel)
@@ -218,7 +229,8 @@ class Package:
             if root is None:
                 continue
             for element in [e for e in root.iter() if isinstance(e.tag, str) and any(k.startswith(f"{{{R}}}") and v in ids for k, v in e.attrib.items())]:
-                drop(element)
+                # A link without a target is still text.
+                unwrap(element) if local(element) == "hyperlink" else drop(element)
         types = self.xml["[Content_Types].xml"]
         for entry in list(types):
             if local(entry) == "Override" and entry.get("PartName", "").lstrip("/") not in self.raw:
