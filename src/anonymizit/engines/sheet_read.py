@@ -65,6 +65,10 @@ class Workbook:
     tables: list[tuple[str, Table]]  # the part, and the table in it
     literals: set[Cell]  # numbers written as a sum, like =1200+300
     turned: int = 0  # formulas that had to become plain values
+    gone: set[str] = field(default_factory=set)  # names that stood for something in another file
+
+    def uses_gone(self, text: str) -> bool:
+        return _uses(text, self.gone)
 
 
 def strings_part(package: Package, main: str) -> str | None:
@@ -107,6 +111,14 @@ def reads_elsewhere(text: str) -> bool:
         return any(piece.kind == "sheet" and "[" in piece.text or piece.kind == "other" and piece.text == "#" for piece in pieces(text) if piece.kind in {"sheet", "other"})
     except NotReadable:
         return True
+
+
+def _uses(text: str, gone: set[str]) -> bool:
+    """The name of a range in another file, a pivot table or a data cube. None of them is in the result."""
+    try:
+        return any(p.kind in {"name", "function"} and (p.text.casefold().rstrip("( ") in gone or p.function in _GONE) for p in pieces(text))
+    except NotReadable:
+        return False
 
 
 def _values(cell, kind: str, strings: list, starts_1904: bool) -> object:
@@ -172,7 +184,7 @@ class Reader:
             raise Unsupported("this workbook has no sheets")
         tables = self._tables(parts)
         book = Book(sheets, names, [table for _, table in tables], self.starts_1904)
-        return Workbook(self.package, self.main, book, parts, self.shapes, self.strings, self.saved, tables, self.literals, self.turned)
+        return Workbook(self.package, self.main, book, parts, self.shapes, self.strings, self.saved, tables, self.literals, self.turned, self.gone)
 
     # --- one sheet ----------------------------------------------------------------------------------------
 
@@ -222,7 +234,7 @@ class Reader:
                 sheet.values[row, column] = value
             return
         formula = self._formula(written, row, column, shared, filled)
-        if formula is None or self._needs_what_is_gone(formula.text):
+        if formula is None or _uses(formula.text, self.gone):
             # What it showed becomes a typed value, and is then treated like one.
             cell.remove(written)
             self.turned += 1
@@ -239,10 +251,6 @@ class Reader:
         sheet.formulas[row, column] = formula
         if value is not None:
             self.saved[number, row, column] = value
-
-    def _needs_what_is_gone(self, text: str) -> bool:
-        """The name of a range in another file, a pivot table or a data cube. None of them is in the result."""
-        return any(p.kind in {"name", "function"} and (p.text.casefold().rstrip("( ") in self.gone or p.function in _GONE) for p in pieces(text))
 
     def _formula(self, written, row: int, column: int, shared: dict, filled: list) -> Formula | None:
         kind, text, area = written.get("t", "normal"), written.text or "", written.get("ref")
@@ -270,16 +278,16 @@ class Reader:
     # --- names and tables ------------------------------------------------------------------------------------
 
     def _names(self) -> dict[tuple[int | None, str], str]:
-        out: dict[tuple[int | None, str], str] = {}
-        for element in list(self.package.xml[self.main].iterfind(f"{MAIN}definedNames/{MAIN}definedName")):
-            text = element.text or ""
-            if not text or reads_elsewhere(text):
-                element.getparent().remove(element)
+        elements = list(self.package.xml[self.main].iterfind(f"{MAIN}definedNames/{MAIN}definedName"))
+        for _ in range(len(elements)):  # a name can use another one that goes
+            going = [e for e in elements if not e.text or reads_elsewhere(e.text) or _uses(e.text, self.gone)]
+            if not going:
+                break
+            for element in going:
                 self.gone.add(element.get("name", "").casefold())
-                continue
-            sheet = element.get("localSheetId")
-            out[int(sheet) if sheet else None, element.get("name", "")] = text
-        return out
+                element.getparent().remove(element)
+            elements = [e for e in elements if e not in going]
+        return {(int(sheet) if (sheet := e.get("localSheetId")) else None, e.get("name", "")): e.text for e in elements}
 
     def _tables(self, parts: list[SheetPart]) -> list[tuple[str, Table]]:
         numbers = {part.part: i for i, part in enumerate(parts)}

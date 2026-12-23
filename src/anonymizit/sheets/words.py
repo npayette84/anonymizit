@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 
+from ..finders.patterns import MONTHS
 from ..labels import plain
 from .book import Book, Cell
 
@@ -39,7 +40,9 @@ CODE = re.compile(
     rf"(?:id|ids|code|codes|no|nos|num|number|numero|nbr|matricule|reference|ref|postal code|zip|zip code|account|acct|invoice|po|gl|sku|phone|telephone|tel|mobile|cell|fax|sin|ssn|serial|compte|facture|commande|cellulaire|telecopieur|nas|code postal|tracking)"
     rf"|(?:{_NUMBERED}) (?:id|ids|code|codes|no|nos|num|number|numbers|nbr|n|ref|reference)|(?:id|no|n|num|numero|code|ref|reference|number) (?:(?:de|du|d|of|the|la|l) )*(?:{_NUMBERED})s?"
 )
-BIRTH = _words(r"birth ?(?:date|day)|date of birth|dob|born", r"naissance|ne le|ddn")
+# "3/15/2024", "15 mars 2024" and "12%" inside a formula. The dates and rates in the cells stay, so these have to stay too.
+DAY = re.compile(rf"\d{{1,4}}[-/.]\d{{1,2}}[-/.]\d{{1,4}}(?:[ T]\d\d?:\d\d(?::\d\d)?)?|\d{{1,2}}[ -](?:{MONTHS})\.?[ -,]*(?:\d{{2,4}})?|(?:{MONTHS})\.? \d{{1,2}}(?:,? \d{{4}})?|(?:{MONTHS})\.?[ -]\d{{2,4}}|\d+(?:[.,]\d+)? ?%", re.I)
+BIRTH = _words(r"birth\w*|dob|d o b|born", r"naissance|naiss|nee? (?:e )?le|ddn|anniversaire")
 RATE = _words(r"rate|share|percent|percentage|pct|factor|ratio|probability|discount|tax|margin|growth|taux|part|pourcentage|facteur|probabilite|rabais|taxe|marge|croissance")
 YEAR = _words(r"years?|fy|fiscal|annees?|ans?|exercices?|period|periode")
 INDEX = _words(r"line|row|item|rank|no|n|num|number|week|month|day|quarter|period|step|version|ligne|rang|semaine|mois|jour|trimestre|periode|etape")

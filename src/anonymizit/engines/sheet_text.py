@@ -13,14 +13,13 @@ from lxml import etree
 from ..finders import Block, Finder, Span
 from ..finders.base import merge
 from ..finders.engine import all_ordinary
-from ..finders.patterns import MONTHS
 from ..labels import NAME_KINDS, plain
 from ..report import Report
 from ..settings import Settings
 from ..sheets.book import Cell, Table, plain_column, table_column
 from ..sheets.formula import NotReadable, Piece, pieces, quote_sheet, rewrite, unquote_sheet
 from ..sheets.functions import FUNCTIONS, wildcard
-from ..sheets.words import NO_NAME, Labels, name_head
+from ..sheets.words import DAY, NO_NAME, Labels, name_head
 from ..spelling import in_words
 from .office import Paragraph
 from .ooxml import XML_SPACE, Package
@@ -30,8 +29,6 @@ from .sheet_read import MAIN, Workbook, decoded, is_sheet_part, local, reads_els
 _CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3}|[A-Za-z&])")
 # "#,##0.00" and "yyyy-mm-dd" say how a number looks. They stand in TEXT().
 _LOOK = re.compile(r"(?:[#0?.,%$€£ ()/:;_*+ymdhsYMDHS-]|AM/PM)+")
-# "3/15/2024", "15 mars 2024" and "12%". The dates and rates in the cells stay, so the ones in formulas have to stay too.
-_DAY = re.compile(rf"\d{{1,4}}[-/.]\d{{1,2}}[-/.]\d{{1,4}}(?:[ T]\d\d?:\d\d(?::\d\d)?)?|\d{{1,2}}[ -](?:{MONTHS})\.?[ -,]*(?:\d{{2,4}})?|(?:{MONTHS})\.? \d{{1,2}}(?:,? \d{{4}})?|(?:{MONTHS})\.?[ -]\d{{2,4}}|\d+(?:[.,]\d+)? ?%", re.I)
 _SIGN = re.compile(r"<=|>=|<>|[=<>]")
 _NUMBER = re.compile(r"[\s\d.,-]*")
 _AMOUNT_AS_TEXT = re.compile(r"(?P<a>\s*[$€£]?\s?-?)(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?|\d+\.\d+)(?P<z>\s*[$€£]?\s*)", re.ASCII)
@@ -49,7 +46,7 @@ def looks_like_format(text: str) -> bool:
     return bool(_LOOK.fullmatch(text)) and not text.strip(" .,-").isdigit()
 
 
-_LOOKS = {"VLOOKUP", "HLOOKUP", "XLOOKUP", "LOOKUP", "MATCH", "XMATCH", "SUMIF", "SUMIFS", "COUNTIF", "COUNTIFS", "AVERAGEIF", "AVERAGEIFS", "MAXIFS", "MINIFS", "FILTER"}
+_LOOKS = {"VLOOKUP", "HLOOKUP", "XLOOKUP", "LOOKUP", "MATCH", "XMATCH", "SUMIF", "SUMIFS", "COUNTIF", "COUNTIFS", "AVERAGEIF", "AVERAGEIFS", "MAXIFS", "MINIFS", "FILTER", "SWITCH"}
 
 
 def _looked_for(text: str) -> set[int]:
@@ -57,6 +54,7 @@ def _looked_for(text: str) -> set[int]:
     found, around = set(), [""]
     whole = pieces(text)
     shown = [i for i, piece in enumerate(whole) if piece.kind != "space"]
+    listed = False  # inside {61234,61235}, which something is compared with
     for n, i in enumerate(shown):
         piece = whole[i]
         before = whole[shown[n - 1]].text if n else ""
@@ -65,6 +63,12 @@ def _looked_for(text: str) -> set[int]:
             around.append(piece.function or around[-1])
         elif piece.text == ")" and len(around) > 1:
             around.pop()
+        elif piece.text == "{":
+            listed = before in {"=", "<>"} or around[-1] in _LOOKS
+        elif piece.text == "}":
+            listed = False
+        elif piece.kind == "number" and listed:
+            found.add(i)
         elif piece.kind == "number" and before not in _COUNTS and after not in _COUNTS and ({before, after} & {"=", "<>"} or around[-1] in _LOOKS):
             found.add(i)
     return found
@@ -137,6 +141,7 @@ class Texts:
             if isinstance(value, str) and value.strip():
                 self._contexts[value].add("")
         self._moved: set[str] = set()
+        self.long_lists = 0  # taken out, because their labels made them too long
         self.sheets: dict[str, str] = {}
         self.names: dict[str, str] = {}
         self._taken: set[str] = set()
@@ -343,7 +348,7 @@ class Texts:
             return self.clean(text)
         sign = _SIGN.match(text)
         head, rest = (sign.group(), text[sign.end() :]) if sign else ("", text)
-        if not rest.strip() or _NUMBER.fullmatch(rest) or _LOOK.fullmatch(rest) or _DAY.fullmatch(rest.strip()):
+        if not rest.strip() or _NUMBER.fullmatch(rest) or _LOOK.fullmatch(rest) or DAY.fullmatch(rest.strip()):
             return text
         return head + (self._wildcard(rest) if re.search(r"[*?]", rest) else self.clean(rest))
 
@@ -554,10 +559,11 @@ def write_formulas(workbook: Workbook, texts: Texts) -> None:
     owners = {id(root): tables.get(name) for name, root in package.xml.items()}
     for element, as_list in list(formula_places(package)):
         try:
-            if reads_elsewhere(element.text):
+            if reads_elsewhere(element.text) or workbook.uses_gone(element.text):
                 raise NotReadable("another file")
             element.text = texts.formula(element.text, owners.get(id(element.getroottree().getroot())), as_list=as_list)
             if as_list and element.text.startswith('"') and len(element.text) > _LONGEST_LIST:
+                texts.long_lists += 1
                 raise NotReadable("Excel does not open a list that is this long")
         except NotReadable:
             holder = element.getparent()

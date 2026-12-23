@@ -475,3 +475,124 @@ def test_many_codes_do_not_take_minutes(go):
     start = time.time()
     go([["Item", "Amount"], *([f"p{1000 + i}", 1000 + i * 7] for i in range(1000))])
     assert time.time() - start < 40
+
+
+# --- and what was still open after that ---------------------------------------------------------------------------------------
+
+
+def _moved_apart(real, now):
+    """Not one shift for all, which a reader can solve."""
+    return len({round(b - a, 2) for a, b in zip(real, now)}) > 1
+
+
+def test_sums_by_a_text_that_ends_in_a_year(go):
+    rows = [["Phase", "Cost"], ["Phase 2024", 5100], ["Phase 2025", 4870], ["Phase 2024", 7300], ["Phase 2024", 12000, "=SUMIF(A2:A4,A5,B2:B4)", "=B5-C5"]]
+    out = go([["Phase", "Cost", "Spent", "Variance"], *rows[1:]])
+    assert out.grid()[4][3] == -400
+
+
+def test_small_numbers_that_add_up(go):
+    real = [[12, 15, 11, 14, 52], [21, 18, 24, 19, 82], [8, 9, 7, 11, 35]]
+    now = [row[1:] for row in go([["Product (M$)", "Q1", "Q2", "Q3", "Q4", "Full year"], *([f"p{i}", *row] for i, row in enumerate(real))]).grid()[1:]]
+    assert all(sum(row[:4]) == row[4] for row in now) and now != real
+
+
+@pytest.mark.parametrize("formula,shown", [('=SWITCH(A2,50000,"Cash",61234,"Rent","?")', "Cash"), ('=IF(OR(A3={61234,61235}),"Rent","?")', "Rent")])
+def test_account_numbers_in_a_list_inside_a_formula(go, formula, shown):
+    out = go([["Account no", "Spent", "Name"], [50000, 48123, (formula, shown)], [61234, 52123]])
+    assert out.grid()[1][2] == shown and not re.search("50000|61234", out.parts[SHEET].decode())
+
+
+def test_a_typed_rate_that_fits_by_chance_stays(go):
+    rows = [["Hours", "Price", "Discount rate", "Net"], *([h, p, 0.1, f"=A{i}*B{i}*(1-C{i})"] for i, (h, p) in enumerate([(8, 80), (5, 95), (7, 140), (6, 75)], 2))]
+    assert [row[2] for row in go(rows).grid()[1:]] == [0.1] * 4
+
+
+def test_two_tables_below_each_other(go):
+    second = [455120, 612870, 390410]
+    rows = [["Item", "Amount"], ["a", 481230], ["b", 512870], ["c", 390410], ["Total", "=SUM(B2:B4)"], [], ["Item", "Amount"], *([f"d{i}", v] for i, v in enumerate(second)), ["Total", sum(second)]]
+    now = [row[1] for row in go(rows).grid()[7:]]
+    assert sum(now[:3]) == now[3] and now[0] != second[0]
+
+
+@pytest.mark.parametrize("off", [1, -2])
+def test_a_typed_total_of_rounded_numbers(go, off):
+    real = [481, 513, 390, 610, 455]
+    now = [row[1] for row in go([["Cost", "Amount"], *([f"c{i}", v] for i, v in enumerate(real)), ["Total costs", sum(real) + off]]).grid()[1:]]
+    assert now[5] - sum(now[:5]) == off and now[0] != real[0]
+
+
+@pytest.mark.parametrize("bonus", [False, True])
+def test_a_raise_with_one_promotion_or_a_bonus_between(go, bonus):
+    pay = [92767, 50312, 41809, 38718, 32597, 82637]
+    new = [round(v * (1.1 if i == 2 else 1.03)) for i, v in enumerate(pay)]
+    middle = [[4000 + 137 * i] for i in range(6)] if bonus else [[]] * 6
+    now = go([["Who", "Current salary", *(["Bonus"] if bonus else []), "New salary"], *([f"p{i}", a, *m, b] for i, (a, m, b) in enumerate(zip(pay, middle, new)))]).grid()[1:]
+    assert _moved_apart([pay[0], new[0]], [now[0][1], now[0][-1]])
+
+
+def test_steady_growth(go):
+    real = [812345, 877333, 947519, 1023321]
+    assert _moved_apart(real, go([["Year", "2021 a", "2022 a", "2023 a", "2024 a"], ["Revenue", *real]]).grid()[1][1:])
+
+
+def test_typed_shares_without_a_total_and_in_hundreds(go):
+    whole = sum(SALES)
+    now = go([["Region", "Sales", "Share"], *([f"r{i}", v, round(v / whole, 4)] for i, v in enumerate(SALES))]).grid()[1:]
+    assert abs(now[0][2] - now[0][1] / sum(row[1] for row in now)) < 0.0001
+    now = go([["Region", "Sales", "Share %"], *([f"r{i}", v, round(100 * v / whole, 1)] for i, v in enumerate(SALES)), ["Total", whole, 100]]).grid()[1:]
+    assert abs(now[0][2] - 100 * now[0][1] / now[-1][1]) < 0.1 and now[0][1] != SALES[0]
+
+
+def test_a_commission_with_its_rate_typed_as_5(go):
+    rates = [5, 7, 4, 6, 5]
+    now = go([["Seller", "Sales", "Rate %", "Commission"], *([f"s{i}", v, r, round(v * r / 100, 2)] for i, (v, r) in enumerate(zip(SALES, rates)))]).grid()[1:]
+    assert all(abs(row[3] - row[1] * row[2] / 100) < 0.01 for row in now) and now[0][1] != SALES[0]
+
+
+@pytest.mark.parametrize("two", [False, True])
+def test_a_bank_statement_with_typed_balances(go, two):
+    changes = [-1234.5, 8200, -310.25, -4477.1, 6150, -95.4]
+    balance, rows = 50000, [["Text", *(["Money out", "Money in"] if two else ["Amount"]), "Balance"], ["Opening", *([None, None] if two else [None]), 50000]]
+    for i, change in enumerate(changes):
+        balance = round(balance + change, 2)
+        rows.append([f"x{i}", *([-change if change < 0 else None, change if change > 0 else None] if two else [change]), balance])
+    now = [row[-1] for row in go(rows).grid()[1:]]
+    assert all(abs((b - a) - change) > 0.02 for a, b, change in zip(now, now[1:], changes))
+
+
+def test_a_name_from_another_file_in_rules_lists_and_names(go):
+    def more(book, sheet):
+        book.define_name("Harbo_rates", "=Sheet1!$A$2:$A$4")
+        book.define_name("Second", "=OFFSET(Harbo_rates,1,0)")
+        sheet.data_validation("D1", {"validate": "list", "source": "=Harbo_rates"})
+        sheet.conditional_format("B2:B4", {"type": "formula", "criteria": "=B2>MAX(Harbo_rates)", "format": book.add_format({"bold": True})})
+
+    def inject(held):
+        held["xl/workbook.xml"] = held["xl/workbook.xml"].replace(b">Sheet1!$A$2:$A$4<", b">[1]Rates!$A$1:$A$4<")
+
+    assert "Harbo" not in go(BASE, more, inject).text
+
+
+def test_a_new_kind_of_chart_from_another_workbook(go):
+    chart = WATERFALL.replace("<cx:chart>", "<cx:chartData><cx:data id=\"0\"><cx:strDim type=\"cat\"><cx:f>'[Harbo budget.xlsx]Vexa'!$A$2:$A$4</cx:f></cx:strDim></cx:data></cx:chartData><cx:chart>")
+    assert "Harbo" not in go(BASE, inject=lambda held: add_part(held, "xl/charts/chartEx9.xml", chart, "application/vnd.ms-office.chartex+xml", SHEET, "chart")).text
+
+
+@pytest.mark.parametrize("head", ["D.O.B.", "Née le", "Né(e) le", "Birth", "Date de naiss."])
+def test_days_of_birth_under_other_heads(go, head):
+    def more(book, sheet):
+        day = book.add_format({"num_format": "yyyy-mm-dd"})
+        other = book.add_worksheet("Two")
+        other.write(0, 0, head)
+        for place in (sheet, other):
+            place.write(1, 1 if place is sheet else 0, 29221, day)
+
+    out = go([["Employee", head], ["Zentrix"]], more)
+    first, second = (re.search(r"<v>(\d{5})</v>", out.parts[f"xl/worksheets/sheet{n}.xml"].decode())[1] for n in (1, 2))
+    assert first == second != "29221"
+
+
+def test_the_report_does_not_call_a_year_an_amount(go):
+    out = go([*BASE, ["d", ('=SUMIF(A2:A4,"FY2024",B2:B4)', 0)], ["e", ('=COUNTIF(A2:A4,">=2024-01-01")', 0)]])
+    assert not said(out, "Amounts typed into formulas")

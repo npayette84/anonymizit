@@ -28,6 +28,7 @@ SURE, LIKELY, RESULT = "sure", "likely", "result"
 _COMPARE = {"<", ">", "<=", ">=", "=", "<>"}
 _MOST_TRIES, _WORK = 40, 25_000_000
 _MOST_RESULTS = 300
+_WIDE = 12  # columns between two that are compared
 _FEW = 12  # offers beside each other, and not a long list
 _ERRORS = (NotSteady, Unknown, Problem, NotReadable, ArithmeticError, ValueError, RecursionError)
 # The arguments that say which cell to take, or how many. A number typed for one of them is a choice, not an amount.
@@ -583,22 +584,44 @@ class Planner:
             if family is not None:
                 join(family, cell)
         where = set(loose)
-        apart = self._in_proportion(where)
+        apart, growing = self._in_proportion(where), self._growing(where)
         self._pairs = [(cell, other) for cell in sorted(where) for key, other in _neighbours(cell) if key in apart and other in where]
         for cell in sorted(loose):
             for key, other in _neighbours(cell):
-                if other in where and key not in apart and self.shapes.get(cell) == self.shapes.get(other) and self._near(cell, other) and self._about(cell)[0] == self._about(other)[0]:
+                if other in where and key not in apart and cell not in growing and other not in growing and self.shapes.get(cell) == self.shapes.get(other) and self._near(cell, other) and self._about(cell)[0] == self._about(other)[0]:
                     join(other, cell)
         return {cell: find(cell) for cell in self.typed}
 
     def _in_proportion(self, cells: set[Cell]) -> set[tuple[int, int, int]]:
-        """New pay that is 3% above the old pay in every line. With one shift for both, 3% of the difference would give each salary away."""
-        shares: dict[tuple[int, int, int], list[float]] = defaultdict(list)
-        for sheet, row, column in cells:
-            for key, other in _neighbours((sheet, row, column)):
-                if other in cells and self.typed[other]:
-                    shares[key].append(self.typed[sheet, row, column] / self.typed[other])
-        return {key for key, found in shares.items() if len(found) >= 3 and _steady(found) and abs(statistics.median(found) - 1) > 0.002}
+        """New pay that is 3% above the old pay in nearly every line. With one shift for both, 3% of the difference would give each salary away.
+
+        Also when a bonus stands between the two. So the second of them is tied to neither of its neighbours."""
+        apart: set[tuple[int, int, int]] = set()
+        for across in (1, 0):
+            lines: dict[tuple[int, int], dict[int, float]] = defaultdict(dict)
+            for sheet, row, column in cells:
+                if value := self.typed[sheet, row, column]:
+                    lines[(sheet, column) if across else (sheet, row)][row if across else column] = value
+            for (sheet, at), line in sorted(lines.items()):
+                for back in range(1, _WIDE):
+                    other = lines.get((sheet, at - back), {})
+                    shares = [line[place] / other[place] for place in line.keys() & other.keys()]
+                    if len(shares) >= 3 and _steady(shares) and abs(statistics.median(shares) - 1) > 0.002:
+                        apart |= {(sheet, across, at), (sheet, across, at + 1)}
+                        break
+        return apart
+
+    def _growing(self, cells: set[Cell]) -> set[Cell]:
+        """8% more in every year. From three such numbers that move alike, the real ones can be worked out."""
+        found: set[Cell] = set()
+        for cell in cells:
+            for down, right in ((0, 1), (1, 0)):
+                run = [(cell[0], cell[1] + down * i, cell[2] + right * i) for i in range(4)]
+                if all(one in cells and self.typed[one] for one in run):
+                    steps = [self.typed[b] / self.typed[a] for a, b in zip(run, run[1:])]
+                    if max(steps) - min(steps) <= 0.01 and abs(statistics.median(steps) - 1) > 0.005:
+                        found |= set(run)
+        return found
 
     def _near(self, a: Cell, b: Cell) -> bool:
         x, y = abs(self.typed[a]), abs(self.typed[b])
@@ -835,8 +858,10 @@ def _neighbours(cell: Cell) -> tuple[tuple[tuple[int, int, int], Cell], ...]:
 
 
 def _steady(shares: list[float]) -> bool:
+    """Most of them are about the same. One promotion among the raises changes nothing for the others."""
     middle = statistics.median(shares)
-    return bool(middle) and max(shares) - min(shares) <= 0.03 * abs(middle)
+    alike = sum(abs(share - middle) <= 0.015 * abs(middle) for share in shares)
+    return bool(middle) and alike >= max(3, 0.6 * len(shares))
 
 
 def _is_typed(side: tuple[Node, ...]) -> bool:

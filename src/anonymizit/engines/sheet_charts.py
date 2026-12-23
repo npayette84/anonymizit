@@ -73,8 +73,9 @@ def write_charts(package: Package, values: Values, texts: Texts, settings: Setti
             continue
         for formula in list(root.iter(f"{{{C}}}f", f"{{{CX}}}f")):
             holder = formula.getparent()
-            if reads_elsewhere(formula.text or "") and local(holder.getparent()) in _MAY_GO:
-                drop(holder.getparent())  # it shows cells of another file
+            if reads_elsewhere(formula.text or "") or texts.workbook.uses_gone(formula.text or ""):  # cells of another file
+                gone = holder.getparent() if local(holder.getparent()) in _MAY_GO else holder
+                drop(gone)
                 continue
             try:
                 formula.text = texts.formula(formula.text or "")

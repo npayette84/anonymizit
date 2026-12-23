@@ -36,7 +36,7 @@ def _without_results(file: Path, folder: Path) -> Path:
         for name in old.namelist():
             data = old.read(name)
             if name.startswith("xl/worksheets/sheet"):
-                data = re.sub(rb"(<c\b[^>]*?)( t=\"\w+\")?([^>]*>\s*<f\b(?:[^>]*/>|.*?</f>))\s*<v>[^<]*</v>", rb"\1\3", data, flags=re.S)
+                data = re.sub(rb"<c\b[^>]*>\s*<f\b(?:[^>]*/>|.*?</f>)\s*<v>[^<]*</v>", lambda m: re.sub(rb"<v>[^<]*</v>$", b"", re.sub(rb"^(<c\b[^>]*?) t=\"\w+\"", rb"\1", m[0])), data, flags=re.S)
             new.writestr(name, data)
     return bare
 

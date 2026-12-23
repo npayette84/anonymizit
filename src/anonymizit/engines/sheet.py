@@ -19,6 +19,7 @@ from ..pipeline import stop_on_leaks
 from ..report import Report
 from ..settings import Settings
 from ..sheets import words
+from ..sheets.words import DAY
 from ..sheets.book import Cell, Values
 from ..sheets.formula import Error, NotReadable, address, pieces
 from ..sheets.functions import FUNCTIONS
@@ -53,12 +54,18 @@ def _codes(workbook: Workbook, texts: Texts) -> dict[Cell, float]:
 
 def _birthdays(workbook: Workbook, texts: Texts, planner: Planner) -> dict[Cell, float]:
     """Other dates stay, because formulas count with them. A day of birth points to one person, so it moves by up to two years."""
-    out = {}
+    out: dict[Cell, float] = {}
+    new: dict[float, float] = {}  # the same day on two sheets stays the same day
     for i, sheet in enumerate(workbook.book.sheets):
         for place, value in sheet.values.items():
             cell = (i, *place)
-            if is_number(value) and workbook.shapes.get(cell) == "date" and any(words.says(words.BIRTH, text) for text in (texts.labels.heading(cell), texts.labels.left(cell))):
-                out[cell] = value + planner.random.choice((-1, 1)) * planner.random.randint(30, 700)
+            if not is_number(value) or not any(words.says(words.BIRTH, text) for text in (texts.labels.above(cell), texts.labels.heading(cell), texts.labels.left(cell))):
+                continue
+            year = 1900 <= value <= 2100 and value == int(value)
+            if year or workbook.shapes.get(cell) == "date":
+                if value not in new:
+                    new[value] = value + planner.random.choice((-1, 1)) * (planner.random.randint(1, 3) if year else planner.random.randint(30, 700))
+                out[cell] = new[value]
     return out
 
 
@@ -281,8 +288,10 @@ def _has_amount(text: str) -> bool:
             continue
         if piece.kind == "number" and i and shown[i - 1].function in {"SUBTOTAL", "AGGREGATE"}:
             continue
+        if piece.kind == "string" and DAY.fullmatch(re.sub(r"^\W*", "", piece.text[1:-1])):
+            continue
         numbers = [piece.text] if piece.kind == "number" else re.findall(r"\d+(?:\.\d+)?", piece.text.replace(",", "")) if piece.kind == "string" and not looks_like_format(piece.text[1:-1]) else []
-        if any(float(n) >= _AMOUNT for n in numbers):
+        if any(float(n) >= _AMOUNT and not (piece.kind == "string" and 1900 <= float(n) <= 2100) for n in numbers):
             return True
     return False
 
@@ -489,6 +498,8 @@ def _tell_outside(texts: Texts, outside: list[str], settings: Settings, report: 
         report.add(report.to_review, f"Capitalized words that could be names, in formulas, lists, rules, messages or names of ranges: {names}. The review folder lists them.")
     if numbers:
         report.add(report.to_review, f"Numbers left in formulas, lists, rules or messages: {numbers}. Check that none points to a person or a deal.")
+    if texts.long_lists:
+        report.add(report.to_review, f"{texts.long_lists} lists to choose from were taken out: with the labels in them they are longer than Excel allows.")
     if halves:
         report.add(report.to_review, f"{halves} words in formulas are a part of a name that was replaced, like the first letters of a customer.")
 

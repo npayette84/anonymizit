@@ -12,6 +12,7 @@ from functools import lru_cache
 
 from .book import BAD_NUMBER, BAD_REF, BAD_VALUE, DIV0, NA, Area, At, Cell, Grid, Problem, Unknown, Values, compare, divide, number, round_15, text, truth
 from .formula import MAX_COLUMN, MAX_ROW, Error, Node, NotReadable, Value, read
+from .words import DAY
 
 FUNCTIONS: dict[str, Callable] = {}
 
@@ -198,7 +199,7 @@ def condition(wanted: object) -> Callable[[object], bool]:
         try:
             wanted = float(wanted.replace(",", ""))
         except ValueError:
-            if re.search(r"\d", wanted) and re.fullmatch(r"[\d\s./:,%$€£-]+|.*\b(?:19|20)\d\d", wanted):
+            if DAY.fullmatch(wanted.strip()) or (re.search(r"\d", wanted) and re.fullmatch(r"[\d\s./:,%$€£-]+", wanted)):
                 raise Unknown from None  # Excel reads a day, a percentage or an amount here, in the way of its own country
     if wanted is None:
         wanted = 0.0
