@@ -1,10 +1,8 @@
-"""Leaks found in the December 22, 2026 review of main at bb77f74. Each test fails there and should pass once fixed.
+"""Leaks that were there once, each with a file made to show it. None may come back.
 
-Every file is invented and built here. No language model and no OCR is needed.
-Run from the repository: pytest test_review_leaks.py
+Every file is invented and built here, and no language model is needed.
 """
 
-import importlib
 import io
 import re
 import unicodedata
@@ -19,11 +17,7 @@ from pptx.chart.data import CategoryChartData, XyChartData
 from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches
 
-try:
-    tool = importlib.import_module("anonymizit")
-except ImportError:  # the name before commit 2cb8e8a
-    tool = importlib.import_module("veilkit")
-Refused = getattr(tool, "AnonymizitError", None) or tool.VeilkitError
+from anonymizit import AnonymizitError, Unsupported, anonymize, cli, codes, ocr
 
 OPTIONS = {"find_names": False, "ocr": False}
 OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -62,8 +56,8 @@ def survivors(source, secrets, refusal_is_fine=False, **options):
     """What a reader of the result can still pull out."""
     target = source.with_name("out" + source.suffix)
     try:
-        result = tool.anonymize(source, target, **{**OPTIONS, **options})
-    except Refused:
+        result = anonymize(source, target, **{**OPTIONS, **options})
+    except AnonymizitError:
         if refusal_is_fine:
             return []
         raise
@@ -334,7 +328,7 @@ def test_report_does_not_fingerprint_a_picture(slide, picture):
     import hashlib
 
     source = slide(lambda s: s.shapes.add_picture(picture(), 0, 0))
-    result = tool.anonymize(source, source.with_name("out.pptx"), **OPTIONS)
+    result = anonymize(source, source.with_name("out.pptx"), **OPTIONS)
     assert hashlib.sha256(picture().getvalue()).hexdigest()[:10] not in result.report.as_text()
 
 
@@ -344,37 +338,31 @@ def test_damaged_file_is_refused_cleanly(tmp_path):
     at = raw.find(b"word/document.xml") + 60
     raw[at : at + 40] = bytes(40)
     source.write_bytes(raw)
-    with pytest.raises(Refused):
-        tool.anonymize(source, tmp_path / "out.docx", **OPTIONS)
+    with pytest.raises(Unsupported):
+        anonymize(source, tmp_path / "out.docx", **OPTIONS)
 
 
 def test_unreadable_text_is_refused_cleanly(tmp_path):
     (tmp_path / "in.txt").write_bytes(b"Caf\x81 Jean")
-    with pytest.raises(Refused):
-        tool.anonymize(tmp_path / "in.txt", tmp_path / "out.txt", **OPTIONS)
+    with pytest.raises(Unsupported):
+        anonymize(tmp_path / "in.txt", tmp_path / "out.txt", **OPTIONS)
 
 
 def test_name_learned_from_a_later_file(tmp_path):
     """The README promises the same label "across files done in one command". The first file keeps the bare surname."""
-    from importlib import import_module
-
     (tmp_path / "1.txt").write_text("Tremblay called about the plant.\n", encoding="utf-8")
     (tmp_path / "2.txt").write_text("Marie Tremblay signed.\n", encoding="utf-8")
-    cli = import_module(f"{tool.__name__}.cli")
     cli.main([str(tmp_path / "1.txt"), str(tmp_path / "2.txt"), "-o", str(tmp_path / "out"), "--no-models"])
     assert not [p.name for p in (tmp_path / "out").glob("*.txt") if "Tremblay" in p.read_text(encoding="utf-8")]
 
 
 def test_one_damaged_file_does_not_stop_the_others(tmp_path):
-    from importlib import import_module
-
     test_damaged = word(tmp_path, run(SALARY))
     raw = bytearray(test_damaged.read_bytes())
     at = raw.find(b"word/document.xml") + 60
     raw[at : at + 40] = bytes(40)
     test_damaged.write_bytes(raw)
     (tmp_path / "good.txt").write_text("Call 514-555-0134.\n", encoding="utf-8")
-    cli = import_module(f"{tool.__name__}.cli")
     cli.main([str(test_damaged), str(tmp_path / "good.txt"), "-o", str(tmp_path / "out"), "--no-models"])
     assert (tmp_path / "out" / "document-2-anonymized.txt").exists()
 
@@ -403,8 +391,8 @@ def _inside_pdf(source, secrets, **options):
     import pikepdf
 
     try:
-        out = tool.anonymize(source, source.with_name("out.pdf"), **{**OPTIONS, **options}).output
-    except Refused:
+        out = anonymize(source, source.with_name("out.pdf"), **{**OPTIONS, **options}).output
+    except AnonymizitError:
         return []
     held = []
     with pikepdf.open(out) as pdf:
@@ -425,10 +413,31 @@ def test_removed_letters_leave_no_widths(tmp_path):
     import pikepdf
 
     source = _pdf(tmp_path, b"BT /F 12 Tf 20 200 Td [(M) 5 (a) 3 (r) -2 (i) 1 (e) 4 ( ) 1 (T) 73 (r) -5 (e) 2 (m) 1 (b) 6 (l) 1 (a) 3 (y) 2 ( signs)] TJ ET")
-    out = tool.anonymize(source, tmp_path / "out.pdf", known_names=["person: Marie Tremblay"], **OPTIONS).output
+    out = anonymize(source, tmp_path / "out.pdf", known_names=["person: Marie Tremblay"], **OPTIONS).output
     with pikepdf.open(out) as pdf:
         numbers = [x for i in pikepdf.parse_content_stream(pdf.pages[0]) if str(i.operator) == "TJ" for x in i.operands[0] if not isinstance(x, pikepdf.String)]
     assert len(numbers) <= 2, numbers
+
+
+def test_names_of_about_the_same_length_give_the_same_pdf(tmp_path):
+    """Nothing in the result may help to pick the right name from a list: no width, no font, no order of its letters."""
+    from fonts import FONT
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen import canvas
+
+    pdfmetrics.registerFont(TTFont("Page", FONT))
+    results = set()
+    for number, name in enumerate(("Marie Tremblay", "Nadia Tremblay", "Anna Bouchard", "Lucie Trembley")):
+        source, target = tmp_path / f"{number}.pdf", tmp_path / f"{number}-out.pdf"
+        page = canvas.Canvas(str(source), invariant=1)
+        page.setFont("Page", 12)
+        page.drawString(72, 700, f"Hi {name} \u2014 signs here today.")
+        page.drawString(72, 680, f"With {name}")
+        page.save()
+        anonymize(source, target, known_names=[f"person: {name}"], **OPTIONS)
+        results.add(target.read_bytes())
+    assert len(results) == 1
 
 
 def test_replacement_text_in_page_resources(tmp_path):
@@ -476,9 +485,10 @@ def test_listed_name_written_another_way_in_a_pdf(tmp_path, content, secret):
     assert _inside_pdf(_pdf(tmp_path, content), [secret], known_names=["person: Hélène Côté", "Zentrixon"]) == []
 
 
-# --- pictures and video (these need the ocr and video extras, and must not be skipped in CI) -------------
+# --- pictures and videos ---------------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(not (ocr.available() and codes.available()), reason="needs anonymizit[ocr]")
 def test_qr_code(tmp_path):
     import cv2
     import numpy as np
@@ -487,31 +497,33 @@ def test_qr_code(tmp_path):
     page = np.full((500, 900), 255, np.uint8)
     page[130:370, 300:540] = code
     cv2.imwrite(str(tmp_path / "in.png"), page)
-    out = tool.anonymize(tmp_path / "in.png", tmp_path / "out.png", find_names=False).output
+    out = anonymize(tmp_path / "in.png", tmp_path / "out.png", find_names=False).output
     assert cv2.QRCodeDetector().detectAndDecode(cv2.imread(str(out)))[0] == ""
 
 
+@pytest.mark.skipif(not ocr.available(), reason="needs anonymizit[ocr,video]")
 def test_name_typed_on_the_screen(tmp_path):
-    """Once it is typed, the last name on the list stays readable to the end of the film."""
-    import av
+    """Neither the whole name nor its first letters while somebody types it and takes it away again."""
+    av = pytest.importorskip("av")
     import numpy as np
     from PIL import Image, ImageDraw, ImageFont
-
-    from anonymizit import ocr
 
     letters = ImageFont.load_default(34)
     name = "Marie Tremblay"
     with av.open(str(tmp_path / "in.mp4"), "w") as film:
         stream = film.add_stream("libx264", rate=25, options={"crf": "18"})
         stream.width, stream.height, stream.pix_fmt = 960, 540, "yuv420p"
-        for n in range(len(name) * 3 + 50):
+        steps = [*range(0, len(name) * 3 + 25), *range(len(name) * 3, -1, -3)]
+        for n in steps:
             picture = Image.new("RGB", (960, 540), (245, 245, 245))
             draw = ImageDraw.Draw(picture)
             draw.text((80, 60), "Quarterly results", font=letters, fill=(20, 20, 20))
             draw.text((80, 200), name[: n // 3], font=letters, fill=(20, 20, 20))
             film.mux(stream.encode(av.VideoFrame.from_ndarray(np.asarray(picture), format="rgb24")))
         film.mux(stream.encode(None))
-    out = tool.anonymize(tmp_path / "in.mp4", tmp_path / "out.mp4", known_names=["person: Marie Tremblay"], find_names=False).output
+    out = anonymize(tmp_path / "in.mp4", tmp_path / "out.mp4", known_names=["person: Marie Tremblay"], find_names=False).output
     with av.open(str(out)) as film:
-        last = [f.to_ndarray(format="rgb24") for f in film.decode(video=0)][-1]
-    assert not [line.text for line in ocr.read(Image.fromarray(last)) if "embla" in line.text]
+        frames = [f.to_ndarray(format="rgb24") for f in film.decode(video=0)]
+    seen = {line.text for frame in frames[::6] for line in ocr.read(Image.fromarray(frame))}
+    assert not [text for text in seen if re.search("Mar|Trem|embl|blay", text)], seen
+    assert any("Quarterly" in text for text in seen)

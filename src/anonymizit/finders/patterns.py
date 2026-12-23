@@ -14,10 +14,11 @@ LOW = r"a-zà-öø-ÿ"
 
 # --- contact details and personal numbers -------------------------------------------------
 
+# The limits are those of real addresses. Without them a long row of letters takes minutes.
 EMAIL = re.compile(
-    r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+"
-    r"|[\w.+'-]+@[^\W\d][\w-]+"  # jean@intranet
-    r"|[\w.+-]+\s?[\[(]\s?(?:at|arobase|à)\s?[\])]\s?[\w-]+(?:\s?(?:[\[(]\s?(?:dot|point)\s?[\])]|\.)\s?[\w-]+)+",
+    r"[\w.+'-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+"
+    r"|[\w.+'-]{1,64}@[^\W\d][\w-]+"  # jean@intranet
+    r"|[\w.+-]{1,64}\s?[\[(]\s?(?:at|arobase|à)\s?[\])]\s?[\w-]+(?:\s?(?:[\[(]\s?(?:dot|point)\s?[\])]|\.)\s?[\w-]+)+",
     re.I,
 )
 _ENDINGS = (
@@ -30,7 +31,7 @@ _ENDINGS = (
 _ENDINGS_LIKE_WORDS = "in|it|me|be|at|to|so|la|is|as|am|pl|ru"
 URL = re.compile(
     r"(?:\b[a-z][a-z0-9+.-]{1,15}://|www\.)[^\s<>\"')\]]+[^\s<>\"')\].,;:!?]"
-    rf"|(?<![\w@.])[\w-]+(?:\.[\w-]+)*\.(?:{_ENDINGS}|(?-i:{_ENDINGS_LIKE_WORDS}))(?:/[^\s<>\"')\]]*)?(?![\w@])",
+    rf"|(?<![\w@.])[\w-]{{1,63}}(?:\.[\w-]{{1,63}}){{0,8}}\.(?:{_ENDINGS}|(?-i:{_ENDINGS_LIKE_WORDS}))(?:/[^\s<>\"')\]]*)?(?![\w@])",
     re.I,
 )
 # The name of the person in C:\Users\jdupuis\Desktop and /home/jdupuis.

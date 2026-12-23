@@ -12,14 +12,16 @@ This is a part of a larger plan. Documents and videos work today. Spreadsheets a
 | Job titles, amounts, percentages, dates, contract and file numbers, headcounts, any other number that could be traced | Replaced, unless you pass `--keep-details` |
 | Logos and other pictures | Always covered. A harmless picture can be kept after a person looks at it |
 | Author, comments, tracked changes, hidden text, attachments, links, GPS position and other hidden parts | Always removed |
-
+| QR codes and barcodes in pictures, scans, PDFs and videos | Always covered |
 | Faces in a video | Always blurred, or covered with `--faces box` |
 | Names, amounts and the rest of this list on the screen of a video | Covered, with the same labels as in documents |
 | The sound of a video | Taken out, or masked with `--voice mask` |
 
 Word, PowerPoint and text files get labels (`COMPANY_1`, `AMOUNT_3`). The same name gets the same label everywhere, also across files done in one command. In PDFs the text is deleted from the file and a black box with the label takes its place. Scanned pages get solid boxes.
 
-The result is read again before it is written. If an original value can still be found, nothing is written and the command says why.
+A name on your list is also found in capitals, without its accents, with a space between all its letters, and when the end of a line cuts it in two.
+
+The result is read again before it is written. If something that was found is still there, or anything that looks like an e-mail address or a phone number, nothing is written and the command says why. This check cannot know a name that nobody found in the first place, so a person still has to read the result.
 
 ## Install
 
@@ -45,7 +47,7 @@ anonymizit contract.docx -o out/contract-clean.docx --name "Boreal Freight Demo 
 2. **Read the report.** `contract-clean.report.md` sits beside the result and says what was replaced and what a person should look at. It never holds an original value.
 3. **Look in the review folder.** `possible-names.txt` lists words that could still be names. Move the real ones to your list and run again. `pictures.html` shows the covered pictures with a code for each, for `--keep-picture CODE`. This folder shows originals, so keep it private and delete it afterwards.
 
-Several files at once go to a folder: `anonymizit *.pdf -o out/`. Results are named `document-1-anonymized.pdf`, because a file name can hold a name too.
+Several files at once go to a folder: `anonymizit *.pdf -o out/`. Results are named `document-1-anonymized.pdf`, because a file name can hold a name too. When a later file names somebody that an earlier one only calls by the surname, the earlier one is done again. A file that is already there and does not come from anonymizit is only replaced with `--overwrite`.
 
 ### Videos
 
@@ -107,7 +109,7 @@ Measured on invented English and French files, with one customer name on the lis
 | Street addresses | 9 of 97 | 1 |
 | Headcounts | 7 of 56 | 0 |
 
-The missed company names were listed for review. Expect the first column on your own files, with job titles as the weakest spot. Real documents are messier than invented ones, so try some of yours before you rely on it.
+The 141 were spread out: 80 of the 102 files had at least one. The missed company names were listed for review. Expect the first column on your own files, with job titles as the weakest spot. Real documents are messier than invented ones, so try some of yours before you rely on it.
 
 Videos were measured on invented films, frame by frame: people who walk, turn and pass behind a post, video calls with names under the faces, and screen recordings that scroll. Each number counts one thing in one frame.
 
@@ -126,9 +128,12 @@ No tool finds everything. A person has to look at each result before it is share
 - **Names made of ordinary words** ("Mistral Énergie", "Silver Lake") can be missed when they are not on your list. They show up in `possible-names.txt`.
 - **Pictures inside a scan:** marks in the top and bottom margins are covered. Logos and faces elsewhere in a scan or photo are not recognized yet, and the report says to look.
 - **What the text tells:** "the largest port on the East Coast" still points to somebody. Hiding the industry is planned and has no code yet.
-- **Labels keep patterns:** a reader can still see that one company appears ten times, and how long a covered name was in a PDF.
-- **PDF:** digital signatures, bookmark actions and accessibility tags are dropped. A page that cannot be edited safely becomes a picture, and the report names it.
-- **Refused with a message:** password-protected files, macros, ActiveX, video or sound inside a document, XFA forms, and other file types.
+- **Labels keep patterns:** a reader can still see that one company appears ten times.
+- **How long a name was in a PDF:** boxes are rounded to half a letter size, and the rest of the line moves with them, so many names fit. In text that is lined up on both sides, and in a table lined up on the right, the edge of the text can still give the length away.
+- **Hidden slides** stay in PowerPoint files. Their text is cleaned like the rest, and the report says how many there are.
+- **Codes:** QR codes and the usual barcodes are found. Rarer ones, like Data Matrix and Aztec, are not looked for.
+- **PDF:** digital signatures, handwriting on top of a page, bookmark actions and accessibility tags are dropped. A page that cannot be edited safely becomes a picture, and the report names it.
+- **Refused with a message:** password-protected files, macros, ActiveX, video or sound inside a document, XFA forms, text in letters it cannot read, Word and PowerPoint files with more than 40 MB of text inside, and other file types.
 - **Languages:** English and French only.
 
 ### Limits of videos

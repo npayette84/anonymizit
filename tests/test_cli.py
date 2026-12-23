@@ -53,6 +53,23 @@ def test_one_bad_file_does_not_stop_the_others(note, tmp_path, capsys):
     assert len(list(folder.glob("*.txt"))) == 1
 
 
+def test_no_file_is_replaced_without_a_word(note, tmp_path, capsys):
+    mine = tmp_path / "mine.txt"
+    mine.write_text("my own notes", encoding="utf-8")
+    assert main([str(note), "-o", str(mine), "--no-models"]) == 2
+    assert "already there" in capsys.readouterr().err and mine.read_text(encoding="utf-8") == "my own notes"
+    assert main([str(note), "-o", str(mine), "--no-models", "--overwrite"]) == 0
+    # The command made this one, so it can make it again.
+    assert main([str(note), "-o", str(mine), "--no-models"]) == 0
+
+
+def test_no_source_is_replaced(note, tmp_path, capsys):
+    second = tmp_path / "document-1-anonymized.txt"
+    second.write_text("Call Jane.", encoding="utf-8")
+    assert main([str(note), str(second), "-o", str(tmp_path), "--no-models", "--overwrite"]) == 2
+    assert "one of the sources" in capsys.readouterr().err and second.read_text(encoding="utf-8") == "Call Jane."
+
+
 def test_a_missing_list_stops_everything(note, tmp_path, capsys):
     assert main([str(note), "--known", str(tmp_path / "nothing.txt"), "--no-models"]) == 2
     assert "anonymizit:" in capsys.readouterr().err
