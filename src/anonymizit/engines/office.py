@@ -117,6 +117,17 @@ def is_code(element, value: str) -> bool:
     return local(element) in {"name", "lsdException"} and bool(hidden.BUILT_IN_STYLE.fullmatch(value))
 
 
+def _is_font(element, key: str) -> bool:
+    """A company can have a font of its own, with its name in it."""
+    short = key.rsplit("}", 1)[-1]
+    return short in {"typeface", "ascii", "hAnsi", "cs", "eastAsia"} or (local(element) == "font" and short == "name")
+
+
+def _in_words(value: str) -> str:
+    """BorealSans-Bold is "Boreal Sans-Bold"."""
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", value)
+
+
 def _holds_words(element, key: str, value: str) -> bool:
     short = key.rsplit("}", 1)[-1]
     if short in _WORDS:
@@ -303,7 +314,10 @@ def _sweep_codes(package: Package, finder: Finder) -> None:
             if element.text:
                 element.text = finder.sweep(element.text)
             for key, value in element.attrib.items():
-                if not key.startswith(f"{{{R}}}") and any(c.isalpha() for c in value) and not is_code(element, value):
+                if _is_font(element, key):
+                    if finder.leaks(_in_words(value)):
+                        element.set(key, "Arial")
+                elif not key.startswith(f"{{{R}}}") and any(c.isalpha() for c in value) and not is_code(element, value):
                     swept = finder.sweep(value)
                     if swept != value:
                         element.set(key, re.sub(r"\s", "_", swept) if " " not in value else swept)
@@ -436,8 +450,9 @@ def everything_readable(package: Package) -> Iterator[tuple[str, str]]:
         for element in root.iter():
             texts += [t for t in (element.text, element.tail) if t and t.strip()]
             if isinstance(element.tag, str):
-                texts += [value for key, value in element.attrib.items() if key in _WORDS or not is_code(element, value)]
-        yield name, "\n".join(texts)
+                texts += [_in_words(v) if _is_font(element, key) else v for key, v in element.attrib.items() if key in _WORDS or _is_font(element, key) or not is_code(element, v)]
+        # The sign keeps two texts apart. The words of two cells beside each other are no name.
+        yield name, "\n\ufffc\n".join(texts)
 
 
 def check(target: Path, finder: Finder, extension: str) -> None:

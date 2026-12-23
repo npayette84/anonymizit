@@ -267,14 +267,14 @@ def check(data: bytes, finder: Finder) -> None:
     with pikepdf.open(io.BytesIO(data)) as pdf:
         if set(pdf.trailer.keys()) & {"/Info", "/DocChecksum"}:
             raise AnonymizitError("file properties are still there")
-        words = []
+        words, code = [], []
         for thing in everything(pdf):
             if isinstance(thing, (pikepdf.Dictionary, pikepdf.Stream)):
                 if thing.get("/Type") in ATTACHED or "/EF" in thing:
                     raise Unsupported("a file is attached to this PDF in a way that cannot be removed yet")
                 words += [str(key)[1:] for key in thing.keys()]
             if isinstance(thing, pikepdf.Stream) and thing.get("/Subtype") != "/Image" and not {"/Length1", "/N", "/FunctionType"} & set(thing.keys()):
-                words.append(thing.read_bytes().decode("latin-1"))
+                code.append(thing.read_bytes().decode("latin-1"))
             elif isinstance(thing, (pikepdf.String, pikepdf.Name)):
                 words.append(str(thing).lstrip("/"))
-        stop_on_leaks([*finder.leaks("\n".join(words)), *contact_left("\n".join(w for w in words if len(w) < 2000))], "the hidden parts of the PDF")
+        stop_on_leaks([*finder.leaks("\n\ufffc\n".join(words + code)), *contact_left("\n\ufffc\n".join(words))], "the hidden parts of the PDF")

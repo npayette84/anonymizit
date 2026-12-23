@@ -70,6 +70,14 @@ def test_no_report_replaces_a_source(tmp_path, capsys):
     assert source.read_text(encoding="utf-8") == "Call Jane."
 
 
+def test_a_report_about_another_type_is_not_ours(note, tmp_path, capsys):
+    assert main([str(note), "-o", str(tmp_path / "clean.txt"), "--no-models"]) == 0
+    (tmp_path / "in.md").write_text("Call Jane.", encoding="utf-8")
+    (tmp_path / "clean.md").write_text("Something else.", encoding="utf-8")
+    assert main([str(tmp_path / "in.md"), "-o", str(tmp_path / "clean.md"), "--no-models"]) == 2
+    assert (tmp_path / "clean.md").read_text(encoding="utf-8") == "Something else."
+
+
 def test_one_file_into_a_folder(note, tmp_path):
     assert main([str(note), "-o", f"{tmp_path}/out/", "--no-models"]) == 0
     assert (tmp_path / "out" / "document-anonymized.txt").exists()

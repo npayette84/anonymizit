@@ -13,6 +13,7 @@ from pdfminer.layout import LAParams, LTAnno, LTChar, LTContainer, LTCurve, LTIm
 from pdfminer.pdffont import PDFUnicodeNotDefined
 from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
 from pdfminer.pdfpage import PDFPage
+from pdfminer.pdftypes import list_value, num_value, resolve1
 
 from ..finders.patterns import MONEY_CONTEXT
 
@@ -46,6 +47,7 @@ class Shape:
     parts: list[tuple[float, float, float, float]]
     plain: bool  # only level lines and rectangles
     matrix: tuple
+    clip: bool = False  # it cuts out what is drawn next
 
 
 def _letter(font, code: int) -> str:
@@ -55,6 +57,14 @@ def _letter(font, code: int) -> str:
         return ""
 
 
+def _usual_width(font, code: int) -> float:
+    """pdfminer knows no width for some letters of Helvetica and the like."""
+    text = _letter(font, code)
+    if code == 127 or text == "\u2022":
+        return 0.35  # both are a bullet
+    return 0.556 if text == "\u20ac" else 0.0
+
+
 class _Fonts(PDFResourceManager):
     """Remembers which object of the file each font is."""
 
@@ -62,6 +72,9 @@ class _Fonts(PDFResourceManager):
         font = super().get_font(objid, spec)
         if objid:
             font.number = objid
+        if not font.is_multibyte() and not getattr(font, "fontfile", None) and "widened" not in vars(font):
+            font.widened, known = True, font.char_width
+            font.char_width = lambda code: known(code) or _usual_width(font, code)
         return font
 
 
@@ -71,12 +84,13 @@ class _Device(PDFPageAggregator):
         self.op: tuple | None = None
         self.shows: dict[tuple, ShowText] = {}
         self.shapes: dict[tuple, Shape] = {}
+        self.frames: dict[tuple, Shape] = {}
         self.at = 0
         self.page_matrix = None
 
     def begin_page(self, page, ctm):
         self.page_matrix = ctm
-        self.shows, self.shapes = {}, {}
+        self.shows, self.shapes, self.frames = {}, {}, {}
         super().begin_page(page, ctm)
 
     def render_string(self, textstate, seq, ncs, graphicstate):
@@ -133,6 +147,7 @@ class _Interpreter(PDFPageInterpreter):
     def __init__(self, manager, device, path=()) -> None:
         super().__init__(manager, device)
         self.path, self.count, self.painted, self._next = path, 0, 0, None
+        self.clips = False
 
     def dup(self):
         return _Interpreter(self.rsrcmgr, self.device, self._next or self.path)
@@ -146,8 +161,8 @@ class _Interpreter(PDFPageInterpreter):
             plain &= step not in "cvy"
         parts = [(min(x for x, _ in c), min(y for _, y in c), max(x for x, _ in c), max(y for _, y in c)) for c in corners if c]
         plain &= all(x in (p[0], p[2]) and y in (p[1], p[3]) for c, p in zip((c for c in corners if c), parts) for x, y in c)
-        self.device.shapes[self.path, self.painted] = Shape(parts, plain, self.ctm)
-        self.painted += 1
+        self.device.shapes[self.path, self.painted] = Shape(parts, plain, self.ctm, self.clips)
+        self.painted, self.clips = self.painted + 1, False
 
     def _painting(name):  # noqa: N805
         def paint(self) -> None:
@@ -161,8 +176,17 @@ class _Interpreter(PDFPageInterpreter):
     do_S, do_f, do_F, do_f_a, do_B, do_B_a, do_n = map(_painting, ("do_S", "do_f", "do_F", "do_f_a", "do_B", "do_B_a", "do_n"))
     del _painting
 
+    def do_W(self) -> None:
+        self.clips = True
+
+    do_W_a = do_W
+
     def do_Do(self, xobjid_arg):
         self._next = (*self.path, getattr(xobjid_arg, "name", str(xobjid_arg)))
+        form = resolve1(self.xobjmap.get(self._next[-1]))
+        box, matrix = (list_value(form.get(key, usual)) if form is not None else usual for key, usual in (("BBox", []), ("Matrix", utils.MATRIX_IDENTITY)))
+        if len(box) == 4 and len(matrix) == 6:
+            self.device.frames[self._next] = Shape([tuple(map(num_value, box))], True, utils.mult_matrix(tuple(map(num_value, matrix)), self.ctm))
         super().do_Do(xobjid_arg)
 
     def do__w(self, aw, ac, s):
@@ -197,6 +221,7 @@ class PageRead:
     images: list
     curves: list
     shapes: dict = field(default_factory=dict)
+    frames: dict = field(default_factory=dict)  # of the forms
 
 
 def _walk(item):
@@ -238,6 +263,11 @@ def _blocks(layout, matrix) -> list[TextBlock]:
                     piece = "\ufffd"
                 # A line that ends in a space and then breaks reads as one space.
                 if piece in {" ", "\u00a0"} and text[-1:] in {" ", "\u00a0"}:
+                    if isinstance(c, LTChar):  # it goes where the first space goes
+                        if chars[-1] is None:
+                            chars[-1] = c
+                        else:
+                            chars[-1].twins.append(c)
                     continue
                 text += piece
                 chars += [c if isinstance(c, LTChar) else None] * len(piece)
@@ -273,7 +303,7 @@ def read_pages(data: bytes) -> list[PageRead]:
     for page in PDFPage.get_pages(io.BytesIO(data)):
         shown = page.rotate
         layout = layout_of(page)
-        matrix, shows, shapes = device.page_matrix, device.shows, device.shapes
+        matrix, shows, shapes, frames = device.page_matrix, device.shows, device.shapes, device.frames
         blocks = _blocks(layout, matrix)
         items = list(_walk(layout))
         chars = [x for x in items if isinstance(x, LTChar) and hasattr(x, "place")]
@@ -284,5 +314,5 @@ def read_pages(data: bytes) -> list[PageRead]:
             page.rotate = (shown + angle) % 360
             turned = layout_of(page)
             blocks += _blocks(turned, device.page_matrix)
-        pages.append(PageRead(layout, matrix, shows, blocks, chars, [x for x in items if isinstance(x, LTImage)], curves, shapes))
+        pages.append(PageRead(layout, matrix, shows, blocks, chars, [x for x in items if isinstance(x, LTImage)], curves, shapes, frames))
     return pages

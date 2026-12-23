@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,11 +65,13 @@ def _report_of(output: Path) -> Path:
 
 
 def _is_ours(output: Path) -> bool:
-    """The report beside a file says that this command made it."""
+    """The report beside a file says that this command made it, and from which type of file."""
     try:
-        return _report_of(output).read_text(encoding="utf-8").startswith("# Anonymization report")
+        first = _report_of(output).read_text(encoding="utf-8").split("\n", 1)[0]
     except (OSError, UnicodeDecodeError):
         return False
+    made_from = re.fullmatch(r"# Anonymization report \((\w+)\)", first)
+    return made_from is not None and result_suffix(Path(f"x.{made_from[1]}")) == output.suffix.lower()
 
 
 def _jobs(args: argparse.Namespace) -> list[_Job]:

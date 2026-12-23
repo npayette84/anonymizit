@@ -54,7 +54,7 @@ def find_pictures(pdf: pikepdf.Pdf, reads: list[PageRead]) -> dict[tuple, Pictur
         places = defaultdict(list)
         for item in reads[number].images:
             places[item.name].append(item)
-        for path, thing in forms_of(page.get("/Resources")):
+        for path, thing in forms_of(page):
             if thing.get("/Subtype") != "/Image":
                 continue
             picture = found.setdefault(thing.objgen, Picture(thing))

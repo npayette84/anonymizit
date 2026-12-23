@@ -230,6 +230,21 @@ def test_names_in_settings_and_styles(tmp_path, part, end, inside):
     assert survivors(source, ["dupuis", "Dupuis"]) == []
 
 
+def test_a_font_with_the_name_of_the_company(tmp_path):
+    source = word(tmp_path, '<w:r><w:rPr><w:rFonts w:ascii="BorealSans" w:hAnsi="boreal"/></w:rPr><w:t>Hello</w:t></w:r>')
+    assert survivors(source, ["BorealSans", "boreal"], known_names=["Boreal"]) == []
+
+
+def test_words_in_neighbouring_cells_are_no_name(tmp_path):
+    """Each cell is harmless, and the file was refused because the two together read like a name."""
+    d = docx.Document()
+    row = d.add_table(1, 4).rows[0]
+    for cell, text in zip(row.cells, ("Gold", "Silver", "Lake", "River")):
+        cell.text = text
+    d.save(tmp_path / "in.docx")
+    assert survivors(tmp_path / "in.docx", ["Silver", "Lake"], known_names=["Silver Lake"]) == ["Silver", "Lake"]
+
+
 def test_choice_in_an_old_form_stays_readable(tmp_path):
     """A field goes, but what the reader saw in it has to stay."""
     choices = '<w:ffData><w:ddList><w:result w:val="1"/><w:listEntry w:val="Approved"/><w:listEntry w:val="Refused"/></w:ddList></w:ffData>'
@@ -312,16 +327,29 @@ def test_slide_comment_date(slide):
     ("The Gri\ufb03n plant.", "Gri\ufb03n"),
     ("The offer of Zentri-\nxon was kept.", "xon"),
     ("Z E N T R I X O N", "Z E N"),
-    ("Zen trix on signs.", "trix"),
+    ("Ze nt ri xon signs.", "nt ri"),
     ("H.C.D. signs.", "H.C"),
     ("W E I ß M A N N signs.", "M A N N"),
     ("BorealFreight signs.", "Freight"),
+    ("Griffin2 signs.", "Griffin"),
     ("Boreal - Freight signs.", "Freight"),
 ])
 def test_listed_name_written_another_way(tmp_path, text, secret):
     source = tmp_path / "in.txt"
     source.write_text(text, encoding="utf-8")
     assert survivors(source, [secret], known_names=["person: Hélène Côté", "Zentrixon", "Griffin", "HCD", "Weißmann", "Boreal Freight"]) == []
+
+
+@pytest.mark.parametrize("text", [
+    "La structure du bois est solide.", "La marche à suivre est simple.", "Si mon équipe est prête, on part.", "Every work day counts.", "The report is open. Text follows.",
+    "Meeting on 05/12/2024 at 10:30.", "Du 05/12/2024 - 12/12/2024.", "Rows 200 / 300 / 1000 are empty.", "From +10 / 15 / 20 degrees.", "Part 2145550142 is in stock.",
+])
+def test_ordinary_text_is_left_alone(tmp_path, text):
+    """Fixes for the leaks above once took these for names and phone numbers."""
+    (tmp_path / "in.txt").write_text(text, encoding="utf-8")
+    known = ["person: Marc Dubois", "person: Simon Lamarche", "Workday", "OpenText"]
+    out = anonymize(tmp_path / "in.txt", tmp_path / "out.txt", known_names=known, hide_details=False, **OPTIONS).output
+    assert out.read_text(encoding="utf-8") == text
 
 
 # --- numbers and contact details ------------------------------------------------------------------------
@@ -350,6 +378,10 @@ def test_values_in_other_formats(tmp_path, text, secret):
     ("Call (514) 555 - 0142.", "0142"),
     ("Call 514/555-0142.", "0142"),
     ("Call 5145550142.", "5145550142"),
+    ("Tel. 555-0142.", "0142"),
+    ("514 \u00b7 555 \u00b7 0142", "0142"),
+    ("514 555-01-42", "01-42"),
+    ("Phone 44 20 7946 0958", "0958"),
     ("Appelez le +33 (0)1 42 68 53 00.", "53 00"),
     ("Card 4111–1111–1111–1111", "1111"),
 ])
@@ -555,6 +587,89 @@ def test_lines_and_colours_do_not_show_how_long_a_name_was(tmp_path):
         anonymize(source, target, known_names=[f"person: {name}"], **OPTIONS)
         results.add(target.read_bytes())
     assert len(results) == 1
+
+
+def _text_of(path):
+    pdfium = pytest.importorskip("pypdfium2")
+    return " ".join(pdfium.PdfDocument(path)[0].get_textpage().get_text_range().split())
+
+
+def _drawn(tmp_path, draw):
+    from reportlab.pdfgen import canvas
+
+    page = canvas.Canvas(str(tmp_path / "in.pdf"), invariant=1)
+    page.setFont("Helvetica", 11)
+    draw(page)
+    page.save()
+    return anonymize(tmp_path / "in.pdf", tmp_path / "out.pdf", known_names=["Boreal"], hide_details=False, **OPTIONS).output
+
+
+def test_columns_stay_where_they_are(tmp_path):
+    """Cells that end in a space, as word processors write them. The cells behind a removed name slid into their neighbours."""
+    from anonymizit.engines.pdf_read import read_pages
+
+    def draw(page):
+        for y, cells in ((700, ("Client ", "Contact ", "Note ")), (680, ("Boreal and Co ", "somebody ", "late ")), (660, ("Other ", "nobody ", "fine "))):
+            for x, cell in zip((72, 150, 215), cells):
+                page.drawString(x, y, cell)
+
+    before, after = ({c.get_text() + str(round(c.y0)): round(c.x0) for c in read_pages(path.read_bytes())[0].chars if c.x0 > 145} for path in (_drawn(tmp_path, draw).with_name("in.pdf"), tmp_path / "out.pdf"))
+    assert set(before.items()) <= set(after.items())
+
+
+def test_what_is_drawn_does_not_look_like_a_phone_number(tmp_path):
+    """The size of a rectangle, and a row of a table, were taken for one, and the file was refused."""
+    def draw(page):
+        page.rect(514, 555, 120, 2000, stroke=0, fill=0)
+        for x, number in ((72, "220"), (150, "340"), (215, "1200")):
+            page.drawString(x, 500, number)
+
+    assert "220" in _text_of(_drawn(tmp_path, draw))
+
+
+def test_a_name_across_the_page_covers_nothing_else(tmp_path):
+    import pikepdf
+
+    def draw(page):
+        for n in range(20):
+            page.drawString(72, 700 - 14 * n, "An ordinary sentence that stays")
+        page.translate(100, 450)
+        page.rotate(35)
+        page.drawString(0, 0, "Boreal")
+
+    out = _drawn(tmp_path, draw)
+    assert _text_of(out).count("ordinary") == 20 and "Boreal" not in _text_of(out)
+    with pikepdf.open(out) as pdf:
+        assert not [i for i in pikepdf.parse_content_stream(pdf.pages[0]) if str(i.operator) == "re"]
+
+
+def test_spaced_letters_keep_their_words(tmp_path):
+    def draw(page):
+        line = page.beginText(72, 700)
+        line.setCharSpace(3)
+        line.textOut("Spaced title for Boreal and others")
+        page.drawText(line)
+
+    assert "title for" in _text_of(_drawn(tmp_path, draw))
+
+
+@pytest.mark.parametrize("notes", [2, 14])
+def test_many_notes_on_a_page(tmp_path, notes):
+    """Forms without a list of their own fonts and pictures. Fourteen of them took longer than a day, and their frames showed how long the name was."""
+    import pikepdf
+
+    def change(pdf, page, font):
+        page.Resources.XObject = pikepdf.Dictionary()
+        for n in range(notes):
+            form = pdf.make_stream(b"0 0 77.13 1 re f")
+            form.Type, form.Subtype, form.BBox = pikepdf.Name.XObject, pikepdf.Name.Form, pikepdf.Array([0, 0, 77.13, 1])
+            page.Resources.XObject[f"/N{n}"] = form
+
+    content = b" ".join(b"BT /F 12 Tf 20 %d Td (Marie Tremblay signs) Tj ET q 1 0 0 1 20 %d cm /N%d Do Q" % (20 * n + 20, 20 * n + 18, n) for n in range(notes))
+    source = _pdf(tmp_path, content, change)
+    out = anonymize(source, tmp_path / "out.pdf", known_names=["person: Marie Tremblay"], **OPTIONS).output
+    assert "signs" in _text_of(out)
+    assert _inside_pdf(source, ["77.13", "Marie"], known_names=["person: Marie Tremblay"]) == []
 
 
 def _font_with_own_codes(pdf, page, font):

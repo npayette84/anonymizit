@@ -38,22 +38,41 @@ URL = re.compile(
 )
 # The name of the person in C:\Users\jdupuis\Desktop and /home/jdupuis.
 HOME_FOLDER = re.compile(r"(?:\b[a-z]:\\(?:users|documents and settings)\\|(?<![\w.])/(?:users|home)/|(?<![\w\\])\\\\)(?P<v>[^\s\\/:*?\"<>|]+)", re.I)
-_GAP = r"(?:[ \u00a0\u202f]?[.\-\u2012-\u2015/][ \u00a0\u202f]?|[ \u00a0\u202f])"
+_SPACE = r"[ \u00a0\u2007\u2009\u202f]"
+_GAP = rf"(?:[.\-\u2010-\u2015]|{_SPACE})"
+# Three, three and four digits belong together in North America. So more signs can stand between them.
+_NA_GAP = rf"(?:{_SPACE}?[.\-\u2010-\u2015\u00b7\u2022]{_SPACE}?|[/|]|{_SPACE})"
+_CALL = r"(?:t[ée]l(?:[ée]phoner?|[ée]copieur)?|t(?=[:.])|(?:tele)?phones?|cell(?:ulaire)?|mobile|fax|call(?: me)?(?: at)?|appele[zr](?:-moi)?(?: au)?|whatsapp|sms)"
 PHONE = re.compile(
-    rf"(?<![\w-])(?:\+?1{_GAP}?)?(?:\(\d{{3}}\)|\d{{3}}){_GAP}?\d{{3}}{_GAP}\d{{4}}(?:\s?(?:x|ext\.?|poste)\s?\d{{1,6}})?(?![\w-])"
+    rf"(?<![\w-])(?:\+?1{_GAP}?)?(?:\(\d{{3}}\){_SPACE}?|(?<![\d/|])\d{{3}}{_NA_GAP}?)\d{{3}}{_NA_GAP}?\d{{2}}(?:{_GAP}?)\d{{2}}(?:\s?(?:x|ext\.?|poste)\s?\d{{1,6}})?(?![\w/-])"
     rf"|(?:(?<!\w)\+|(?<![\w.,-])00{_GAP}?(?=[1-9]))\d{{1,3}}(?:{_GAP}?\(?\d{{1,4}}\)?){{2,7}}(?![\w-])"
-    r"|(?<![\w.,-])(?:\+?1)?[2-9]\d{2}[2-9]\d{6}(?![\w-]|[.,]\d)"  # 5145550142
     rf"|(?<![\w.,-])0[1-9](?:{_GAP}?\d{{2}}){{4}}(?![\w-])"  # 01 42 68 53 00
     rf"|(?<![\w.,-])\(?0\d{{2,4}}\)?{_GAP}\d{{3,4}}{_GAP}?\d{{3,4}}(?![\w-])",  # 020 7946 0958
     re.I,
 )
+# Any long enough number behind a word like "Tel.".
+PHONE_NAMED = re.compile(rf"(?<!\w){_CALL}\.?\s?(?:no\.?|n[°º]|#)?\s?[:.]?\s{{0,2}}(?P<v>(?:\+|\()?\d(?:[ \u00a0\u2007\u2009\u202f().\-\u2010-\u2015\u00b7/]{{0,3}}\d){{6,14}})(?![\w-])", re.I)
+_NO_PHONE = re.compile(r"\d{4}-\d\d-\d\d|\d\d?[./-]\d\d?[./-]\d{4}|\d{1,3}(?:[ .\u00a0\u202f]\d{3})+")  # dates and amounts
+
+
+def _phones(text: str) -> list[Span]:
+    out = []
+    for m in PHONE.finditer(text):
+        digits = re.sub(r"\D", "", m.group())
+        # Ten digits in one piece are more often the number of a part or an account.
+        if len(digits) == 10 and digits == m.group() and digits[0] != "0":
+            continue
+        out.append(Span(m.start(), m.end(), "PHONE", 85, m.group()))
+    return out + [span for span in _each(PHONE_NAMED, text, "PHONE", 85) if not _NO_PHONE.fullmatch(span.value)]
+
+
 CARD = re.compile(r"(?<![\w-])(?:\d[ \u00a0\u202f\-\u2012-\u2015]?){13,19}(?![\w-])")
 NINE = re.compile(r"(?<![\w-])\d{3}[ \u00a0\u202f\-\u2012-\u2015]?\d{3}[ \u00a0\u202f\-\u2012-\u2015]?\d{3}(?![\w-])")
 SSN = re.compile(r"(?<![\w-])\d{3}[\-\u2012-\u2015]\d{2}[\-\u2012-\u2015]\d{4}(?![\w-])")
 BUSINESS_NUMBER = re.compile(r"(?<!\w)\d{9}\s?(?:RT|RC|RP|RR|TQ)\s?\d{4}(?!\w)")
 IBAN = re.compile(r"(?<!\w)[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?(?!\w)")
 IP = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])|(?<![\w:-])[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}(?![\w:-])", re.I)
-IP_LONG = re.compile(r"(?<![\w:])[0-9a-f:]*:[0-9a-f:]*:[0-9a-f:]+(?![\w:])", re.I)
+IP_LONG = re.compile(r"(?<![\w:])(?=[0-9a-f]{0,4}:[0-9a-f]{0,4}:)[0-9a-f:]{3,45}(?![\w:])", re.I)
 HANDLE = re.compile(r"(?<![\w@./])@[A-Za-z_][\w.]{2,}")
 # Numbers of a person or a company that a shape alone gives away.
 ID_SHAPES = re.compile(
@@ -101,7 +120,7 @@ PO_BOX = re.compile(r"\bR\.?\s?R\.?\s?#?\s?\d+(?:,?\s*(?:Site|Box|Stn|Comp)\.?\s
 # --- companies written with their legal form --------------------------------------------------
 
 _CWORD = rf"(?:[{UP}0-9][\w'’&.\-]*|&|and|et|of|de|du|des|la|le|les|d['’]\w+|l['’]\w+)"
-COMPANY = re.compile(rf"(?<![\w])[{UP}][\w'’&.\-]*(?:{SP}{_CWORD}){{0,6}}?(?:,?{SP}(?i:{COMPANY_SUFFIXES})\b\.?)+")
+COMPANY = re.compile(rf"(?<![\w])[{UP}][\w'’&.\-]{{0,60}}(?:{SP}{_CWORD}){{0,6}}?(?:,?{SP}(?i:{COMPANY_SUFFIXES})\b\.?)+")
 COMPANY_FRENCH = re.compile(rf"(?<!\w)(?:Les{SP})?Entreprises{SP}[{UP}][\w'’&.-]*(?:{SP}[{UP}][\w'’&.-]*){{0,3}}")
 _NOT_COMPANY_START = re.compile(
     r"^(?:(?:The|This|Between|And|With|By|For|From|To|In|On|At|Of|Dear|Client|Supplier|Vendor|Customer|Company|Le|La|Les|L['’]|Entre|Et|Avec|Par|Pour|De|Du|À|Chez|Fournisseur|Société)\s+)+"
@@ -159,7 +178,7 @@ REFERENCE_NAMED = re.compile(
     re.I,
 )
 _NOT_REF = r"(?!(?:ISO|IEC|CSA|ANSI|ASTM|IFRS|IAS|COVID|UTF|SHA|AES|MP|USB|PDF|CO|H)[-/ ]?\d)"
-REFERENCE_CODE = re.compile(_NOT_REF + r"(?<![\w-])(?=[A-Z0-9-/]*\d)[A-Z]{2,8}[-/][A-Z0-9]+(?:[-/][A-Z0-9]+)*(?![\w-])|(?<![\w-])[A-Z]{1,5}\d{5,}(?![\w-])")
+REFERENCE_CODE = re.compile(_NOT_REF + r"(?<![\w-])(?=[A-Z0-9-/]*\d)[A-Z]{2,8}(?:[-/][A-Z0-9]{1,40}){1,12}(?![\w-])|(?<![\w-])[A-Z]{1,5}\d{5,}(?![\w-])")
 # "RFP 2025-17", "C.A. 2024-311", "Lot 7-A": capitals, then a number that has a second part or many digits.
 REFERENCE_SPACED = re.compile(
     rf"(?<![\w.-])(?!(?:{_ISO}|FY|EF|ISO|IEC|CSA|IFRS|IAS|GAAP|COVID|PDF|USB|HTTP)\b)(?:[A-Z]{{2,8}}|(?:[A-Z]\.){{2,5}}){SP}?(?:\d{{2,}}[-/]\d[\w/-]*|\d{{5,}}|\d+-[A-Z0-9]+)(?![\w-])"
@@ -244,7 +263,7 @@ def always(text: str) -> list[Span]:
         near = text[max(0, m.start() - 60) : m.start()]
         if SIN_WORDS.search(near) or (re.search(r"\D", m.group()) and luhn(re.sub(r"\D", "", m.group()))):
             out.append(Span(m.start(), m.end(), "ID_NUMBER", 86, m.group()))
-    out += _each(PHONE, text, "PHONE", 85)
+    out += _phones(text)
     for pattern in (STREET_EN, STREET_FR, PO_BOX, POSTAL_CODE):
         out += _each(pattern, text, "ADDRESS", 76)
     for m in COMPANY.finditer(text):
@@ -341,7 +360,8 @@ def numbers_left(text: str, spans: list[Span]) -> int:
 # Written apart from the patterns above, so that a mistake in those does not hide itself.
 _LOOKS_LIKE = {
     "an e-mail address": re.compile(r"[^\s@<>\"']@[^\W\d_][^\s@<>\"']*\.[^\W\d_]{2,}"),
-    "a phone number": re.compile(r"(?<![\d.,/-])(?:\(\d{3}\)\s?|\d{3}\s?[ .\-\u00a0\u2010-\u2015/]\s?)\d{3}\s?[ .\-\u00a0\u2010-\u2015/]\s?\d{4}(?![\d.,/-]*\d)"),
+    # Three numbers with only spaces between them can be a row of a table.
+    "a phone number": re.compile(r"(?<![\d.,/|-])(?:\([2-9]\d{2}\) ?|[2-9]\d{2} ?[.\-\u2010-\u2015\u00b7\u2022] ?|[2-9]\d{2}/)\d{3} ?[ .\-\u00a0\u2010-\u2015\u00b7\u2022] ?\d{4}(?![\d.,/|-]*\d)"),
 }
 
 

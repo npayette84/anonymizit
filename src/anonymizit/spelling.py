@@ -116,12 +116,14 @@ def value_pattern(value: str) -> str:
             out.append(r"(?:\s{0,2}-\s{0,40}|\s{0,3})")  # a line can end behind the dash
         else:
             out.append(re.escape(piece))
-    left = r"(?<![^\W_])" if value[:1].isalnum() else ""
-    right = r"(?![^\W_])" if value[-1:].isalnum() else ""
+    # A digit can follow a name: the number of a footnote, or "Dupuis2".
+    left, right = (r"[^\W\d_]" if end.isalpha() else r"[^\W_]" if end.isalnum() else "" for end in (value[:1], value[-1:]))
+    left, right = left and f"(?<!{left})", right and f"(?!{right})"
     return left + "".join(out) + right
 
 
 _WORD = re.compile(r"[^\W_]+")
+_PIECE = re.compile(r"[^\W\d_]+|\d+")
 _HUMP = re.compile(r"[^\W\d_](?<![A-Z])[A-Z]")
 _NEAR = re.compile(r"\s{1,4}|\s{0,3}[-'.]\s{0,3}")
 
@@ -139,8 +141,8 @@ class Search:
             self._add(value, re.compile(value_pattern(value), re.I))
         for value in exact:
             self._add(value, re.compile("|".join(map(value_pattern, dict.fromkeys((value, value.upper()))))))
-        self._letters, exactly = ({s for s in map(squashed, values) if sum(c.isalpha() for c in s) >= 3} for values in (loose, exact))
-        self._spelled = self._letters | exactly  # for single letters
+        self._letters, exactly = map(_words_in, (loose, exact))
+        self._spelled = exactly | self._letters  # for single letters
         self._longest = max(map(len, self._spelled), default=0)
 
     def _add(self, value: str, pattern: re.Pattern) -> None:
@@ -149,15 +151,14 @@ class Search:
             self._anywhere.append(pattern)
             return
         # "Jean-Paul" can stand there as one word too.
-        first = ""
-        for part in re.match(r"[^\W_]+(?:-+[^\W_]+)*", folded_value).group().split("-"):
-            first += part
-            self._at_word.setdefault(first.casefold(), []).append(pattern)
+        parts = re.match(r"[^\W_]+(?:-+[^\W_]+)*", folded_value).group().split("-")
+        for key in {_PIECE.match("".join(parts[: n + 1])).group().casefold() for n in range(len(parts))}:
+            self._at_word.setdefault(key, []).append(pattern)
 
     def find(self, text: str) -> Iterator[tuple[int, int, str]]:
         """Start, end and the squashed form of what stands there."""
         for view in views(text):
-            for word in _WORD.finditer(view.text):
+            for word in _PIECE.finditer(view.text):
                 for pattern in self._at_word.get(word.group().casefold(), ()):
                     m = pattern.match(view.text, word.start())
                     if m:
@@ -169,25 +170,38 @@ class Search:
         yield from self._in_pieces(folded(text))
 
     def _in_pieces(self, view: View) -> Iterator[tuple[int, int, str]]:
-        """Values with spaces inside their words: "J A N E", or "Bor eal" from a PDF that places each letter by itself."""
+        """Values with other spaces than usual: "J A N E", "BorealFreight", or "Bo rea l Fr eig ht" from a PDF that places each letter by itself."""
         words = [(m.start(), m.end(), m.group().casefold()) for m in _WORD.finditer(view.text)]
-        close = [_NEAR.fullmatch(view.text, one[1], two[0]) is not None for one, two in zip(words, words[1:])] + [False]
+        between = [view.text[one[1] : two[0]] for one, two in zip(words, words[1:])] + ["|"]
+        near = [_NEAR.fullmatch(gap) is not None for gap in between]
         for first, (start, end, joined) in enumerate(words):
-            if joined in self._letters and _HUMP.search(view.text, start, end):  # BorealFreight
+            if self._letters.get(joined, 0) > 1 and (len(joined) >= 10 or _HUMP.search(view.text, start, end)):
                 yield *view.original(start, end), joined
-            single = _is_letter(joined)
+            single, only_spaces = _is_letter(joined), True
             for at in range(first + 1, len(words)):
-                if not close[at - 1] or len(joined) >= self._longest:
+                if not near[at - 1] or len(joined) >= self._longest:
                     break
                 joined += words[at][2]
                 single = single and _is_letter(words[at][2])
-                if joined not in (self._spelled if single else self._letters):
+                only_spaces = only_spaces and between[at - 1].isspace()
+                if joined not in self._spelled:
+                    continue
+                if not single:
+                    # "La marche" is no Lamarche. Only a word in many pieces cannot be anything else.
+                    if only_spaces and at - first + 1 >= self._letters.get(joined, 99) + 3:
+                        yield *view.original(start, words[at][1]), joined
                     continue
                 # Three single letters are often initials. A short name has to be all that is spelled there.
-                before = first > 0 and close[first - 1] and _is_letter(words[first - 1][2])
-                after = close[at] and _is_letter(words[at + 1][2])
-                if len(joined) >= 5 or (single and len(joined) >= 3 and not (before and after)):
+                before = first > 0 and near[first - 1] and _is_letter(words[first - 1][2])
+                after = near[at] and _is_letter(words[at + 1][2])
+                if len(joined) >= 5 or (len(joined) >= 3 and not (before and after)):
                     yield *view.original(start, words[at][1]), joined
+
+
+def _words_in(values: list[str]) -> dict[str, int]:
+    """How many words each value has, by its letters alone. Numbers are not looked for in pieces."""
+    counts = {squashed(value): len(_WORD.findall(value)) for value in values}
+    return {letters: count for letters, count in counts.items() if sum(c.isalpha() for c in letters) >= 3}
 
 
 def _is_letter(word: str) -> bool:

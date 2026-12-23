@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from math import ceil, floor
+from statistics import median
 
 import pikepdf
 from pdfminer import utils
@@ -19,6 +21,7 @@ PAINT = {"S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "n"}
 PATH = {"m", "l", "c", "v", "y", "h", "re", "W", "W*"}
 SHOW = {"Tj", "TJ", "'", '"'}
 STEP = 0.5  # gaps are counted in halves of the letter size
+WIDE = 0.6  # more than that can be a column, not a space
 SPACE = 0.28  # between words in a line that lost something
 TOO_SMALL = 0.002  # a move nobody can see, in thousandths of the letter size
 
@@ -40,6 +43,7 @@ class PagePlan:
     shifts: dict[Place, float] = field(default_factory=dict)  # in the units of the text
     boxes: list[Box] = field(default_factory=list)
     shapes: dict[tuple, list] = field(default_factory=dict)  # painted paths that get other corners, or none
+    frames: dict[tuple, tuple] = field(default_factory=dict)  # forms that get a wider frame
 
     def gone(self) -> dict[tuple, set[int]]:
         out: dict[tuple, set[int]] = defaultdict(set)
@@ -48,17 +52,23 @@ class PagePlan:
         return out
 
 
-def forms_of(resources, path=(), seen=()) -> Iterator[tuple[tuple, pikepdf.Stream]]:
-    """Every form and picture a page can draw, with the path of names that leads to it."""
-    if resources is None:
-        return
-    for name, thing in dict(resources.get("/XObject", {})).items():
+def _draws(holder) -> list[str]:
+    """The names of the forms and pictures that a page or a form draws."""
+    return list(dict.fromkeys(str(i.operands[0]) for i in pikepdf.parse_content_stream(holder, "Do") if len(i.operands)))
+
+
+def forms_of(holder, resources=None, path=(), seen=()) -> Iterator[tuple[tuple, pikepdf.Stream]]:
+    """Every form and picture a page draws, with the path of names that leads to it."""
+    resources = holder.get("/Resources", resources)
+    things = resources.get("/XObject") if resources is not None else None
+    for name in _draws(holder) if things is not None else ():
+        thing = things.get(name)
         if not isinstance(thing, pikepdf.Stream):
             continue
         here = (*path, name.lstrip("/"))
         yield here, thing
         if thing.get("/Subtype") == "/Form" and thing.objgen not in seen:
-            yield from forms_of(thing.get("/Resources", resources), here, (*seen, thing.objgen))
+            yield from forms_of(thing, resources, here, (*seen, thing.objgen))
 
 
 def inverse(matrix) -> tuple:
@@ -77,9 +87,6 @@ def _units(row: list, labels: dict[Place, str]) -> Iterator[tuple[bool, list, li
     before: list = []
     for char in row:
         if char.place in labels:
-            if going and labels[char.place] != labels[going[-1].place] and char.x0 - going[-1].x1 > 0.7 * char.em:
-                yield True, going, before  # two columns
-                going = []
             if not going:
                 before, spaces = spaces, []
             going.append(char)
@@ -97,6 +104,29 @@ def _units(row: list, labels: dict[Place, str]) -> Iterator[tuple[bool, list, li
 
 
 @dataclass
+class _Row:
+    chars: list
+    matrix: tuple
+    tracking: float  # the usual step between two letters, in letter sizes: more than nothing in S P A C E D titles
+    has_spaces: bool  # some programs write no spaces, they only move
+
+    @property
+    def em(self) -> float:
+        return self.chars[0].em or 1
+
+    @property
+    def start(self) -> float:
+        return min((c.x0 for c in self.chars if not c.get_text().isspace()), default=self.chars[0].x0)
+
+    @property
+    def end(self) -> float:
+        return max(c.x1 for c in self.chars)
+
+    def is_space(self, width: float, spaces: int) -> bool:
+        return (spaces > 0 or not self.has_spaces) and width > (0.12 + self.tracking) * self.em
+
+
+@dataclass
 class _Gap:
     chars: list
     start: float  # where it starts now
@@ -110,15 +140,14 @@ class _Gap:
         return Box(corners, " ".join(dict.fromkeys(filter(None, (labels[c.place] for c in self.chars)))), matrix)
 
 
-def _plan_row(row: list, matrix: tuple, plan: PagePlan, aligned: bool) -> list[tuple[float, float]]:
+def _plan_row(row: _Row, plan: PagePlan, aligned: bool) -> list[tuple[float, float]]:
     """Where everything in a line goes. Gives old and new places of the edges in it.
 
     A line that is centred, right-aligned or stretched to the margin shows how long it was before.
     So it starts on the nearest half letter size, and the spaces between its words get their usual width.
     """
-    em = row[0].em or 1
+    em, matrix = row.em, row.matrix
     step = STEP * em
-    has_spaces = any(c.get_text().isspace() for c in row)
     edges: list[tuple[float, float]] = []
     old_end = new_end = 0.0  # of the piece before
     gap: _Gap | None = None
@@ -132,15 +161,14 @@ def _plan_row(row: list, matrix: tuple, plan: PagePlan, aligned: bool) -> list[t
             a, b = char.matrix[:2]
             plan.shifts[char.place] = shift / ((a * a + b * b) ** 0.5 or 1)
 
-    for number, (goes, chars, spaces) in enumerate(_units(row, plan.labels)):
+    for number, (goes, chars, spaces) in enumerate(_units(row.chars, plan.labels)):
         start = chars[0].x0
         between = start - old_end
-        most = 3 if len(spaces) == 1 else 1.2 if spaces or not has_spaces else 0  # more is a column, not a space
         if number == 0:
             new_start = start if aligned else round(start / step) * step
-        elif 0.12 * em < between < most * em:
+        elif row.is_space(between, len(spaces)):
             new_end = gap.end(step) if gap else new_end
-            new_start = new_end + SPACE * em
+            new_start = new_end + (SPACE + 2 * row.tracking) * em
         elif gap:
             new_start = gap.end(step, start)
             new_end = min(new_start, gap.end(step)) if between > 0.12 * em else new_start
@@ -167,7 +195,7 @@ def share_forms(pdf: pikepdf.Pdf, reads: list[PageRead], plans: dict[int, PagePl
     """A form can be drawn many times and on many pages. Whatever goes from one place goes from all of them."""
     where: dict[tuple, list[tuple[int, tuple]]] = defaultdict(list)
     for number in plans:
-        for path, form in forms_of(pdf.pages[number].get("/Resources")):
+        for path, form in forms_of(pdf.pages[number]):
             if form.get("/Subtype") == "/Form":
                 where[form.objgen].append((number, path))
     for places in where.values():
@@ -181,33 +209,94 @@ def share_forms(pdf: pikepdf.Pdf, reads: list[PageRead], plans: dict[int, PagePl
                     plans[number].labels.setdefault(((path, op), letter), label)
 
 
-def _whole_rows(read: PageRead) -> Iterator[tuple[tuple, list]]:
-    """The lines of a page. pdfminer cuts a line where the spaces in it are wide, so its parts are joined again."""
-    rows = [(block.matrix, sorted((c for c in row if getattr(c, "place", None)), key=lambda c: c.x0)) for block in read.blocks for row in block.rows]
+class _Starts:
+    """Where words start, to tell a column from a wide space: in a column many lines start at one place."""
+
+    def __init__(self) -> None:
+        self._lines: dict[tuple, set[int]] = defaultdict(set)
+
+    def add(self, matrix: tuple, x: float, line: int) -> None:
+        self._lines[matrix, round(x * 5)].add(line)
+
+    def shared(self, matrix: tuple, x: float) -> bool:
+        at = round(x * 5)
+        return len(set().union(*(self._lines.get((matrix, near), ()) for near in (at - 1, at, at + 1)))) > 1
+
+
+def _baselines(read: PageRead) -> Iterator[tuple[tuple, list]]:
+    """Everything that stands on one line, from left to right. pdfminer cuts a line where the spaces in it are wide."""
+    rows = [(block.matrix, [c for c in row if getattr(c, "place", None) and _is_level(c)]) for block in read.blocks for row in block.rows]
     held: tuple[tuple, list] | None = None
-    for matrix, row in sorted(((m, r) for m, r in rows if r), key=lambda pair: (pair[0], -round(pair[1][0].matrix[5]), pair[1][0].x0)):
+    for matrix, row in sorted(((m, r) for m, r in rows if r), key=lambda pair: (pair[0], -pair[1][0].matrix[5])):
+        if held is not None and held[0] == matrix and abs(held[1][0].matrix[5] - row[0].matrix[5]) < 0.1 * row[0].em:
+            held[1].extend(row)
+            continue
         if held is not None:
-            last, first = held[1][-1], row[0]
-            level = held[0] == matrix and abs(last.matrix[5] - first.matrix[5]) < 0.1 * first.em
-            most = 3 if last.place[0] == first.place[0] else 1.2  # one instruction seldom writes two columns
-            if level and -0.2 * first.em < first.x0 - last.x1 < most * first.em:
-                held[1].extend(row)
-                continue
             yield held
         held = matrix, row
     if held is not None:
         yield held
 
 
+def _is_level(char) -> bool:
+    """Letters on a slope are taken out, but nothing around them is set again and no box is drawn."""
+    a, b = map(abs, char.matrix[:2])
+    return min(a, b) <= 0.03 * max(a, b)
+
+
+def _steps(chars: list) -> list[tuple[int, float, int]]:
+    """For each visible letter behind another: where it is in the line, how far it stands off in letter sizes, and how many spaces are written between them."""
+    steps, end, spaces = [], None, 0
+    for at, char in enumerate(chars):
+        if char.get_text().isspace():
+            spaces += 1
+            continue
+        if end is not None:
+            steps.append((at, (char.x0 - end) / (char.em or 1), spaces))
+        end, spaces = max(char.x1, end or char.x1), 0
+    return steps
+
+
+def _rows(read: PageRead, labels: dict[Place, str]) -> list[_Row]:
+    """The lines of a page, cut between two columns."""
+    lines = [(matrix, sorted(chars, key=lambda c: c.x0)) for matrix, chars in _baselines(read)]
+    starts = _Starts()
+    measured = []
+    for number, (matrix, chars) in enumerate(lines):
+        steps = _steps(chars)
+        has_spaces = any(spaces for _, _, spaces in steps)
+        letters = [off for _, off, spaces in steps if not spaces]
+        tracking = min(0.6, max(0.0, median(letters))) if letters else 0.0
+        row = _Row(chars, matrix, tracking if tracking > 0.05 else 0.0, has_spaces)
+        measured.append((row, steps))
+        for at in [next((i for i, c in enumerate(chars) if not c.get_text().isspace()), 0), *(at for at, off, _ in steps if off > WIDE)]:
+            starts.add(matrix, chars[at].x0, number)
+    out = []
+    for row, steps in measured:
+        wide = [off for _, off, spaces in steps if row.is_space(off * row.em, spaces)]
+        usual = median(wide) if wide else 0.0
+        cuts = [0]
+        for at, off, spaces in steps:
+            before, char = row.chars[at - 1], row.chars[at]
+            same_name = char.place in labels and labels[char.place] == labels.get(before.place)
+            if off <= WIDE + 2 * row.tracking or (same_name and off <= 3):
+                continue
+            alone = len(wide) < 2 and char.place[0] != before.place[0]  # one instruction seldom writes two columns
+            if off > 3 or off > 1.6 * usual or alone or spaces > 2 or (row.has_spaces and not spaces) or starts.shared(row.matrix, char.x0):
+                cuts.append(at)
+        out += [replace(row, chars=row.chars[a:b]) for a, b in zip(cuts, [*cuts[1:], None])]
+    return out
+
+
 def plan_gaps(read: PageRead, plan: PagePlan) -> None:
-    rows = [(matrix, row, min(c.x0 for c in row), max(c.x1 for c in row)) for matrix, row in _whole_rows(read)]
+    rows = _rows(read, plan.labels)
     ends: dict[tuple, set[int]] = defaultdict(set)  # where the lines that start at one place end
-    for matrix, _, start, end in rows:
-        ends[matrix, round(start)].add(round(end))
-    for matrix, row, start, end in rows:
-        if any(c.place in plan.labels for c in row):
-            edges = _plan_row(row, matrix, plan, len(ends[matrix, round(start)] | {round(end)}) > 1)
-            _plan_shapes(read, plan, row, matrix, edges)
+    for row in rows:
+        ends[row.matrix, round(row.start)].add(round(row.end))
+    for row in rows:
+        if any(c.place in plan.labels for c in row.chars):
+            edges = _plan_row(row, plan, len(ends[row.matrix, round(row.start)] | {round(row.end)}) > 1)
+            _plan_shapes(read, plan, row, edges)
 
 
 def _across(box: tuple, matrix: tuple) -> tuple[float, float, float, float]:
@@ -215,23 +304,44 @@ def _across(box: tuple, matrix: tuple) -> tuple[float, float, float, float]:
     return min(x for x, _ in corners), min(y for _, y in corners), max(x for x, _ in corners), max(y for _, y in corners)
 
 
-def _plan_shapes(read: PageRead, plan: PagePlan, row: list, matrix: tuple, edges: list[tuple[float, float]]) -> None:
+def _plan_shapes(read: PageRead, plan: PagePlan, row: _Row, edges: list[tuple[float, float]]) -> None:
     """A line under a name, or a colour behind it, is as long as the name. It gets the new length."""
-    em = row[0].em or 1
-    room = min(c.x0 for c in row) - 0.6 * em, min(c.y0 for c in row) - 0.5 * em, max(c.x1 for c in row) + 0.6 * em, max(c.y1 for c in row) + 0.5 * em
-    gone = [(c.x0, c.x1) for c in row if c.place in plan.labels]
+    em = row.em
+    low, high = min(c.y0 for c in row.chars), max(c.y1 for c in row.chars)
+    gone = [(c.x0, c.x1) for c in row.chars if c.place in plan.labels]
+    page = inverse(read.matrix)
+
+    def there(shape) -> tuple:
+        return utils.mult_matrix(utils.mult_matrix(shape.matrix, page), row.matrix)
+
+    def about_name(x0: float, x1: float, more: float) -> bool:
+        return row.start - more * em <= x0 and x1 <= row.end + more * em and any(a < x1 and x0 < b for a, b in gone)
+
     for key, shape in read.shapes.items():
-        there = utils.mult_matrix(utils.mult_matrix(shape.matrix, inverse(read.matrix)), matrix)
+        way = there(shape)
         new = list(plan.shapes.get(key) or shape.parts)
         changed = False
         for at, part in enumerate(shape.parts):
-            x0, y0, x1, y1 = _across(part, there)
-            if room[0] <= x0 and room[1] <= y0 and x1 <= room[2] and y1 <= room[3] and any(a < x1 and x0 < b for a, b in gone):
-                left, right = (min(edges, key=lambda e: abs(e[0] - x))[1] for x in (x0, x1))
-                new[at] = _across((left, y0, max(left, right), y1), inverse(there))
+            x0, y0, x1, y1 = _across(part, way)
+            if shape.clip and y0 < (low + high) / 2 < y1 and about_name(x0, x1, 3):
+                plan.shapes[key] = []  # the line can be a little longer now
+                break
+            if low - 0.5 * em <= y0 and y1 <= high + 0.5 * em:
+                (from_left, left), (from_right, right) = (min(edges, key=lambda e: abs(e[0] - x)) for x in (x0, x1))
+                hugs = abs(from_left - x0) < 0.3 * em and abs(from_right - x1) < 0.3 * em  # it marks other words, and those can move too
+                if not hugs and not about_name(x0, x1, 0.6):
+                    continue
+                new[at] = _across((left, y0, max(left, right), y1), inverse(way))
                 changed = True
         if changed:
             plan.shapes[key] = new if shape.plain else []
+    for path, shape in read.frames.items():
+        way = there(shape)
+        x0, y0, x1, y1 = _across(shape.parts[0], way)
+        if y0 < high + 0.5 * em and low - 0.5 * em < y1 and about_name(x0, x1, 3):
+            step = STEP * em
+            more = step * (1 + len(gone))
+            plan.frames[path] = _across((floor(x0 / step) * step - step, y0, ceil((x1 + more) / step) * step, y1), inverse(way))
 
 
 # --- writing the page again ----------------------------------------------------------------------------
@@ -391,12 +501,22 @@ def write_pages(pdf: pikepdf.Pdf, reads: list[PageRead], plans: dict[int, PagePl
     streams = []
     for number, plan in plans.items():
         page, shows = pdf.pages[number], reads[number].shows
-        drawn = {path for path, _ in shows}
-        for path, form in forms_of(page.get("/Resources")):
-            if form.get("/Subtype") == "/Form" and (path in drawn or form.objgen not in forms):
-                forms[form.objgen] = (form, number, path)
+        drawn, changed = {path for path, _ in shows}, {path for path, _ in plan.shapes} | set(plan.frames)
+        for path, form in forms_of(page):
+            if form.get("/Subtype") != "/Form":
+                continue
+            # A form can be drawn in many places. The one that tells most about it counts.
+            tells = (path in changed) + (path in drawn)
+            if form.objgen not in forms or tells > forms[form.objgen][0]:
+                forms[form.objgen] = (tells, form, number, path)
+            if path in plan.frames:
+                form.BBox = pikepdf.Array([round(v, 3) for v in plan.frames[path]])
         streams.append((page, rewrite(page, *_in_one(shows, plan, ()), codes)))
-    streams += [(form, rewrite(form, *_in_one(reads[number].shows, plans[number], path), codes)) for form, number, path in forms.values()]
+    streams += [(form, rewrite(form, *_in_one(reads[number].shows, plans[number], path), codes)) for _, form, number, path in forms.values()]
+    pictures = {form.objgen for number in range(len(reads)) if number not in plans for _, form in forms_of(pdf.pages[number])}
+    for form in pdf.objects:
+        if isinstance(form, pikepdf.Stream) and form.get("/Subtype") == "/Form" and form.objgen not in forms and form.objgen not in pictures:
+            streams.append((form, rewrite(form, {}, {}, {}, {}, codes)))  # nobody sees it, so its text goes
     for holder, (data, _) in streams:
         if isinstance(holder, pikepdf.Stream):
             holder.write(data)
