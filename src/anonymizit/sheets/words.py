@@ -19,12 +19,12 @@ GAP = _words(
     r"ecarts?|differentiel|hausse|baisse|augmentation|diminution|croissance|evolution|contre|manque a gagner|economies?|par rapport|depassement|moins",
 )
 RESULT = _words(
-    r"profits?|margins?|net|incomes?|earnings|ebitd?a?|surplus|deficit|loss|balances?|cash|closing|ending|book value|equity|contribution|gross|subtotal|total",
-    r"benefices?|marges?|resultats?|soldes?|encaisse|tresorerie|cloture|excedent|pertes?|baiia|baii|valeur comptable|brute?|liquidites?|sous total",
+    r"profits?|margins?|net|incomes?|earnings|ebitd?a?|surplus|deficit|loss|cash|closing|ending|book value|equity|contribution|gross|subtotal|total",
+    r"benefices?|marges?|resultats?|encaisse|tresorerie|cloture|excedent|pertes?|baiia|baii|valeur comptable|brute?|liquidites?|sous total",
 )
 QUANTITY = _words(
-    r"qty|quantit\w+|units?|hours?|hrs?|days?|weeks?|months?|years?|headcount|employees?|staff|fte|people|count|volume|weight|kg|km|miles|pieces|items|nb|number of \w+|nbr",
-    r"qte|unites?|heures?|jours?|semaines?|mois|annees?|ans|effectifs?|employes?|etp|personnes|nombre|poids|articles",
+    r"qty|quantit\w+|units?|hours?|hrs?|days|weeks|months|years|headcount|employees?|staff|fte|people|count|volume|weight|kg|km|miles|pieces|items|nb|number of \w+|nbr",
+    r"qte|unites?|heures?|jours|semaines|nombre de mois|annees|ans|effectifs?|employes?|etp|personnes|nombre|poids|articles",
 )
 MONEY = _words(
     r"price|cost|costs|rate|amounts?|fees?|salar\w+|wages?|pay|revenues?|sales|budget|actual|forecast|spend|spent|expenses?|cad|usd|eur|dollars?|invoiced|paid|total",
@@ -41,8 +41,8 @@ INDEX = _words(r"line|row|item|rank|no|n|num|number|week|month|day|quarter|perio
 
 # A column with one of these heads lists names, also when nobody would take the word below for one.
 NAME_HEADS = (
-    ("PERSON", r"(?:full |first |last |family |sur)?name|(?:employee|staff|contact|manager|owner|approver|preparer|consultant|associate|supervisor|rep|sales rep|driver|patient|tenant|resource|assignee|requester|buyer)(?: names?)?"
-               r"|(?:approved|prepared|reviewed|requested|submitted|assigned|created|updated|entered) (?:by|to)|nom|prenom|nom complet|nom de famille|(?:employe|responsable|gestionnaire|directeur|consultant|contact|titulaire|chauffeur|acheteur|demandeur)(?:e)?s?"
+    ("PERSON", r"(?:full |first |last |family |sur)?name|(?:employee|staff|contact|(?:project |account |sales |site |office |general |product )?manager|owner|approver|preparer|consultant|associate|supervisor|rep|sales rep|driver|patient|tenant|resource|assignee|requester|buyer)(?: names?)?"
+               r"|(?:approved|prepared|reviewed|requested|submitted|assigned|created|updated|entered) (?:by|to)|nom|prenom|nom complet|nom de famille|(?:employe|responsable|representant|(?:charge|chef|responsable|gestionnaire) de (?:projet|compte|produit)|gestionnaire|directeur|consultant|contact|titulaire|chauffeur|acheteur|demandeur)(?:e)?s?"
                r"|(?:approuve|prepare|revise|demande|soumis|assigne|cree) (?:par|a)|nom de l employee?"),
     ("COMPANY", r"(?:client|customer|vendor|supplier|company|payee|payer|partner|subcontractor|contractor|manufacturer|carrier|counterparty|lender|landlord|insurer|competitor|bank|organi[sz]ation|firm|merchant|distributor)s?(?: names?)?"
                 r"|(?:client|fournisseur|entreprise|compagnie|societe|beneficiaire|partenaire|sous traitant|fabricant|transporteur|preteur|locateur|assureur|concurrent|banque|organisation|distributeur|marchand)s?|nom du (?:client|fournisseur)|legal entity|entity|entite|subsidiary|filiale"),
@@ -50,7 +50,7 @@ NAME_HEADS = (
     ("PLACE", r"(?:site|location|city|town|plant|branch|store|office|warehouse|facility|building|property|destination|origin)s?(?: names?)?|(?:ville|usine|succursale|magasin|bureau|entrepot|immeuble|emplacement|etablissement)s?"),
     ("NAME", r"(?:project|program|initiative|campaign|deal|engagement|portfolio)s?(?: names?)?|(?:projet|programme|campagne|mandat|initiative)s?|nom du projet"),
     ("ADDRESS", r"(?:street |mailing |billing |shipping )?address(?:es)?|adresses?"),
-    ("JOB_TITLE", r"job titles?|titles?|positions?|roles?|job|occupation|postes?|titre(?: du poste)?|fonctions?"),
+    ("JOB_TITLE", r"job titles?|titles?|positions?|roles?|job|occupation|poste (?:occupe|actuel)|titre(?: du poste| d emploi)?|fonctions?"),
 )
 _NAME_HEADS = [(kind, re.compile(shape)) for kind, shape in NAME_HEADS]
 # In such a column, these are no names.

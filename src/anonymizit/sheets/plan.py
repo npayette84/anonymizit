@@ -188,9 +188,9 @@ class Planner:
             return self._sources(node.right, at, follow) or set() if isinstance(node, Sum) and node.sign == "^" else set()
         clear = [cells for _, cells in found if cells is not None]
         if isinstance(node, Sum) and node.sign in "/^":
-            below = found[1][1]
+            above, below = found[0][1], found[1][1]
             # 1,200 / 12 months. A share of a total is no such thing: there both sides are amounts.
-            return below if below and (node.sign == "^" or self._is_quantity(below)) else set()
+            return below if below and (node.sign == "^" or (self._is_quantity(below) and (above is None or self._moneylike(above) > self._moneylike(below)))) else set()
         if len(clear) < len(found):
             return set().union(*(cells for cells in clear if self._is_quantity(cells)))
         moving = max(clear, key=self._moneylike)
@@ -399,6 +399,9 @@ class Planner:
                 else:
                     steps = {cell: self._draw(*self._scale(members[cell])) for cell in cells}
                 for cell, step in steps.items():
+                    if any(not self.typed[other] for other in members[cell]):
+                        # What was 0 now shows the shift itself. So that shift counts for nothing else.
+                        step = self._draw(*self._scale(members[cell]))
                     chosen[cell] = step * self._sign(members[cell])
             moved = {cell: shifts.value(cell, chosen) for cell in self.typed}
             new = {cell: self._add(self.typed[cell], shift) for cell, shift in moved.items() if shift}

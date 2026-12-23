@@ -21,6 +21,7 @@ from ..sheets.book import Cell, Problem, Unknown, Values
 from ..sheets.formula import Call, Error, NotReadable, Sum, Value, address, pieces, read
 from ..sheets.functions import FUNCTIONS
 from ..sheets.plan import RESULT, Gap, Plan, Planner, is_code, is_number, tree_nodes
+from ..sheets.words import name_head
 from ..spelling import in_words
 from . import office
 from . import office_hidden as hidden
@@ -161,9 +162,20 @@ class _Places:
         self.names = [texts.sheet(part.name) for part in workbook.parts]
 
     def __call__(self, cells) -> str:
-        cells = sorted(set(cells))
-        shown = ", ".join(f"{self.names[number]}!{address(row, column)}" for number, row, column in cells[:_SHOWN])
-        return shown + (f" and {len(cells) - _SHOWN} more" if len(cells) > _SHOWN else "")
+        """Cells below or beside each other as one range: Budget!D5:D12."""
+        rows = _runs(set(cells))
+        shown = ", ".join(f"{self.names[n]}!{address(*first)}" + (f":{address(*last)}" if last != first else "") for n, first, last in rows[:_SHOWN])
+        return shown + (f" and {len(rows) - _SHOWN} more places" if len(rows) > _SHOWN else "")
+
+
+def _runs(cells: set[Cell]) -> list[tuple[int, tuple[int, int], tuple[int, int]]]:
+    out: list[list] = []
+    for number, column, row in sorted((n, c, r) for n, r, c in cells):
+        if out and out[-1][0] == number and out[-1][2] == (row - 1, column):
+            out[-1][2] = (row, column)
+        else:
+            out.append([number, (row, column), (row, column)])
+    return sorted((n, first, last) for n, first, last in out)
 
 
 def _amount_of_gap(values: Values, gap: Gap) -> float | None:
@@ -213,7 +225,7 @@ def _report_left(workbook: Workbook, plan: Plan, places: _Places, report: Report
     for what, cells in sorted(plan.left_alone.items()):
         cells = [cell for cell in cells if cell not in plan.new]
         if cells:
-            report.add(report.to_review, f"Left as they were, {what}: {len(cells)}, for example {places(cells[:3])}.")
+            report.add(report.to_review, f"Left as they were, {what}: {len(cells)}, in {places(cells)}.")
     if plan.kept_real:
         report.add(report.to_review, f"Real numbers that had to stay, because a difference with nothing on its other side is the number itself: {places(plan.kept_real)}.")
     typed = _typed_amounts(workbook)
@@ -405,9 +417,9 @@ def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, text
     names, numbers = Counter(), Counter()
     for part, sheet in zip(workbook.parts, workbook.book.sheets):
         for value in dict.fromkeys(v for v in sheet.values.values() if isinstance(v, str) and v.strip()):
-            if value not in texts.named:
-                names[texts.sheet(part.name)] += len(texts.finder.maybe_names(value))
-                numbers[texts.sheet(part.name)] += texts.finder.numbers_left(value) if settings.hide_details else 0
+            if value not in texts.named and not name_head(value):
+                names[texts.sheet(part.name)] += len(texts.finder.maybe_names(value, cell=True))
+                numbers[texts.sheet(part.name)] += texts.finder.numbers_left(value, cell=True) if settings.hide_details else 0
     if +names:
         report.add(report.to_review, f"Capitalized words that could be names nobody recognized: {office.places(names)}. The review folder lists them.")
     if +numbers:

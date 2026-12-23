@@ -95,14 +95,12 @@ class Texts:
 
     def blocks(self) -> Iterator[Block]:
         for text, contexts in self._contexts.items():
-            for context in sorted(contexts):
-                yield Block(text, context)
-        for part in self.workbook.parts:
-            yield Block(part.name)
-        for name in self._own_names():
-            yield Block(in_words(name) or name)
-        for _, text in self._loose():
-            yield Block(text)
+            if not name_head(text):
+                for context in sorted(contexts):
+                    yield Block(text, context, cell=True)
+        for text in [*(part.name for part in self.workbook.parts), *(in_words(name) or name for name in self._own_names()), *(text for _, text in self._loose())]:
+            if not name_head(text):
+                yield Block(text, cell=True)
 
     def _own_names(self) -> list[str]:
         names = [name for _, name in self.workbook.book.names if not name.startswith("_xl")]
@@ -124,9 +122,11 @@ class Texts:
 
     def spans(self, text: str) -> list[Span]:
         """What goes in a text. Of all the places it stands in, the one that hides most counts for all."""
+        if name_head(text):
+            return []  # "Client" and "Project manager" above a column
         if text not in self._known:
             contexts = sorted(self._contexts.get(text, {""}))
-            found = max((self.finder.spans(text, context) for context in contexts), key=lambda spans: sum(s.end - s.start for s in spans))
+            found = max((self.finder.spans(text, context, cell=True) for context in contexts), key=lambda spans: sum(s.end - s.start for s in spans))
             kind = self.named.get(text)
             if kind and (kind != "JOB_TITLE" or self.settings.hide_details):
                 start = len(text) - len(text.lstrip())
@@ -163,7 +163,7 @@ class Texts:
             if name.startswith("_xl"):
                 continue
             words = in_words(name) or name
-            if self.finder.spans(words) or self.finder.known(name):
+            if self.finder.spans(words, cell=True) or self.finder.known(name):
                 taken.discard(name.casefold())
                 self.names[name.casefold()] = _one_of_a_kind("Name_1", taken, 200, "_", always=True)
         for _, table in self.workbook.tables:

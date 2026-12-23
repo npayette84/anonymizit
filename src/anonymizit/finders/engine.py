@@ -20,6 +20,16 @@ _COMMON_WORDS = {
     "bell", "best", "case", "cook", "field", "ford", "hall", "hill", "king", "lane", "law", "north", "west", "power", "sharp", "stone", "wood", "blanc", "petit", "grand", "roy", "marin",
 }
 
+_PERIOD = re.compile(
+    rf"(?:{patterns.MONTHS})\.?(?:[ ,\u00a0'’-]*(?:19|20)?\d\d)?|(?:(?:[QTHS][1-4]|FY|EF|fiscal(?: year)?|exercice)[ \u00a0'’-]?)?(?:19|20)?\d\d(?:[ /–-]{{1,3}}(?:(?:19|20)?\d\d|[QTHS][1-4]))?"
+    r"|[QTHS][1-4]|(?:spring|summer|fall|autumn|winter|printemps|été|automne|hiver)(?: (?:19|20)\d\d)?",
+    re.I,
+)
+
+
+def _all_ordinary(value: str) -> bool:
+    return all(names.ordinary(word) for word in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", value))
+
 
 class Finder:
     """Reads the whole document first, then says what to replace in each piece of it.
@@ -97,9 +107,13 @@ class Finder:
             spans += patterns.details(text, block.context)
             spans += titles.titles(text)
         if self.uses_models:
-            spans += names.names(text, lang, self._everyday) + names.unknown(text, self._everyday)
+            found = names.names(text, lang, self._everyday) + names.unknown(text, self._everyday)
+            spans += [s for s in found if not (block.cell and _all_ordinary(s.value))]
         if self.settings.hide_details:
             spans += titles.titles_near(text, [s for s in spans if s.kind == "PERSON"])
+        if block.cell:
+            # The dates in the other cells stay, because formulas count with them. So "March 2024" above a column tells nothing new.
+            spans = [s for s in spans if not (s.kind == "DATE" and _PERIOD.fullmatch(s.value))]
         return [replace(s, start=start, end=end) for s in spans for start, end in [view.original(s.start, s.end)]]
 
     def learn(self, blocks: Iterable[Block]) -> None:
@@ -160,11 +174,11 @@ class Finder:
 
     # --- answering ---------------------------------------------------------------------------
 
-    def spans(self, text: str, context: str = "") -> list[Span]:
+    def spans(self, text: str, context: str = "", cell: bool = False) -> list[Span]:
         """Everything to replace in this text, in order, each with its label."""
         if not text.strip():
             return []
-        block = Block(text, context)
+        block = Block(text, context, cell)
         if block not in self._cache:
             self.learn([block])
         out = []
@@ -177,8 +191,8 @@ class Finder:
             out.append(Span(span.start, span.end, span.kind, span.priority, span.value, label))
         return out
 
-    def numbers_left(self, text: str, context: str = "") -> int:
-        return patterns.numbers_left(text, self.spans(text, context))
+    def numbers_left(self, text: str, context: str = "", cell: bool = False) -> int:
+        return patterns.numbers_left(text, self.spans(text, context, cell))
 
     def replacement(self, span: Span) -> str:
         if self.settings.text == "remove":
@@ -203,10 +217,10 @@ class Finder:
             text = text[: span.start] + self.replacement(span) + text[span.end :]
         return text
 
-    def maybe_names(self, text: str, context: str = "") -> list[str]:
+    def maybe_names(self, text: str, context: str = "", cell: bool = False) -> list[str]:
         """Capitalized words that stay in the text and could be a name nobody recognized."""
         rest = text
-        for s in self.spans(text, context):
+        for s in self.spans(text, context, cell):
             rest = rest[: s.start] + "\0" * (s.end - s.start) + rest[s.end :]
         out = []
         for m in _CAPITALS.finditer(rest):

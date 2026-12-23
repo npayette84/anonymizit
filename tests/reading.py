@@ -12,7 +12,7 @@ import numpy as np
 def read_all(path: Path) -> str:
     if path.suffix in {".txt", ".md"}:
         return path.read_text(encoding="utf-8")
-    if path.suffix in {".docx", ".pptx"}:
+    if path.suffix in {".docx", ".pptx", ".xlsx"}:
         out = []
         with zipfile.ZipFile(path) as z:
             for name in z.namelist():

@@ -182,7 +182,7 @@ PERCENT_WORDS = re.compile(rf"{_NUMBER_WORDS}{{1,8}}(?:per\s?cent|percent|pour\s
 BIG_IN_WORDS = re.compile(rf"\b(?!(?:and|et|point|virgule|half|demi)\b)(?=(?:(?:{_WORDS_NUM})[\s-]+){{0,8}}(?:hundred|thousand|million|billion|cents?|mille|millions?|milliards?)\b)(?:(?:{_WORDS_NUM})[\s-]+){{1,15}}(?:{_WORDS_NUM})\b", re.I)
 PERCENT = re.compile(rf"(?<![\w.,])\d+(?:[.,]\d+|{SP}?[½¼¾⅓⅔]|{SP}\d/\d)?{SP}?(?:%|points?{SP}de{SP}base\b|percentage{SP}points?\b|points?{SP}de{SP}pourcentage\b|per{SP}?cent\b|percent\b|pour{SP}cent\b|p\.{SP}?100|basis points\b|bps\b)", re.I)
 
-_MONTHS = (
+MONTHS = (
     r"January|February|March|April|May|June|July|August|September|October|November|December"
     r"|Jan\.?|Feb\.?|Mar\.?|Apr\.?|Jun\.?|Jul\.?|Aug\.?|Sept?\.?|Oct\.?|Nov\.?|Dec\.?"
     r"|janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre"
@@ -190,9 +190,9 @@ _MONTHS = (
 )
 _DAYS = r"(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)"
 DATE = re.compile(
-    rf"\b(?:{_DAYS},?{SP})?(?:{_MONTHS}){SP}\d{{1,2}}(?:st|nd|rd|th)?(?:,?{SP}\d{{4}})?\b"
-    rf"|(?<![\w.,])(?:{_DAYS},?{SP}(?:the{SP}|le{SP})?)?(?:\d{{1,2}}(?:st|nd|rd|th|er)?{SP})(?:(?:day{SP})?of{SP})?(?:{_MONTHS})(?:,?{SP}\d{{4}})?\b"
-    rf"|\b(?:{_MONTHS}),?{SP}\d{{4}}\b"
+    rf"\b(?:{_DAYS},?{SP})?(?:{MONTHS}){SP}\d{{1,2}}(?:st|nd|rd|th)?(?:,?{SP}\d{{4}})?\b"
+    rf"|(?<![\w.,])(?:{_DAYS},?{SP}(?:the{SP}|le{SP})?)?(?:\d{{1,2}}(?:st|nd|rd|th|er)?{SP})(?:(?:day{SP})?of{SP})?(?:{MONTHS})(?:,?{SP}\d{{4}})?\b"
+    rf"|\b(?:{MONTHS}),?{SP}\d{{4}}\b"
     # Quarters, halves, seasons and fiscal years.
     rf"|\b(?:[QTHS][1-4]|(?:first|second|third|fourth){SP}(?:quarter|half)|(?:premier|première|deuxième|second|seconde|troisième|quatrième){SP}(?:trimestre|semestre)|spring|summer|fall|autumn|winter|printemps|été|automne|hiver|FY|EF|fiscal(?:{SP}year)?|exercice)(?:{SP}(?:of|de))?{SP}?(?:19|20)\d{{2}}(?:[-/–]\d{{2,4}})?\b"
     rf"|\b(?:[QTHS][1-4]{SP}?['’]?|FY['’]?{SP}?|EF{SP}?)\d{{2}}(?![\w.,-]*\d)\b"
