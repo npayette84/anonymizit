@@ -329,6 +329,7 @@ def test_slide_comment_date(slide):
     ("Z E N T R I X O N", "Z E N"),
     ("Ze nt ri xon signs.", "nt ri"),
     ("Zent rixon signs.", "Zent"),
+    ("Zentrixo n's plan.", "Zentrixo"),
     ("The plant of Zentri\nxon closes.", "Zentri"),
     ("ZE NT RI XON signs.", "NT RI"),
     ("Boreal F reight signs.", "reight"),
@@ -350,6 +351,7 @@ PHONES = """
 514/555-0142 | (514) 555 - 0142 | (514)-555-0142 | (514).555.0142 | (514) - 555-0142 | 01/42/68/53/00 | +1/514/555/0142 | 514-555-0142/0143 | 514 555-0142/Marie | Marie 5145550142
 Phone (office): 5145550142 | (514) 555 01 42 | (418) 555-01-42, poste 4 | 514\u2013555\u201301\u201342 | 514\u00a0555\u00a001\u00a042 | 514.555.01.42 | 06 12 34 56 78/Marie | Fax/01 42 68 53 00 | bureau/0142685300
 01 42 68 53 00/01 42 68 53 01 | bureau/514-555-0142 | 514-555-0142:24h/7 | 020 7946 0958 | 514 555 0142 | 06.12.34.56.78 | +44 20 7946 0958 | 514-555-0142/514-555-0143
+Client: 5145550142 | Customer +15145550142 | Ticket +1 5145550142 | bureau 01.02.03.04.05 | +1 51 45 55 01 42 | 514555-0142 | 514-5550142
 """
 
 
@@ -369,6 +371,8 @@ Andr\u00e9 a sign\u00e9. Paul a pay\u00e9. Daniel le confirme. Fabien ne peut pa
 Meeting on 05/12/2024 10:30. Du 05/12/2024 - 12/12/2024. Built 20241205 10:30. SMS 2024-12-05 10:30 sent. Call 05/12/2024 10:00.
 Rows 200 / 300 / 1000 are empty. From +10 / 15 / 20 degrees. Tolerance +10/20/30. Ratio 01/02/03/04/05. Hours 08/09/10/11/12. Scores 120 130 14 15.
 Part 2145550142 is in stock. UPC 2145550142. Total 2145550142 bytes. Part 123-456-78-90. Mobile 1 200 1 350 1 500. Mobile 2023 2024 2025.
+Invoice 202412-0015. Order 123456-7890. Period 202401-2024. Du 05/12/24 06/12/24. Files docs/2024/123/456/7890. Rows 250 100 20 15. |100|200|3000|
+SKU AB200-300-10-20 shipped. Sheet 210 - 297 - 10-20mm.
 """
 
 
@@ -717,7 +721,8 @@ def test_a_gradient_stays_inside_its_place(tmp_path):
     assert page.getpixel((400, 400)) == (255, 255, 255) and page.getpixel((100, 600)) != (255, 255, 255)
 
 
-def test_a_place_around_two_lines_does_not_show_the_width(tmp_path):
+@pytest.mark.parametrize("frame", [False, True])
+def test_a_place_around_two_lines_does_not_show_the_width(tmp_path, frame):
     import pikepdf
     from reportlab.pdfbase.pdfmetrics import stringWidth
 
@@ -727,7 +732,7 @@ def test_a_place_around_two_lines_does_not_show_the_width(tmp_path):
         page.saveState()
         path = page.beginPath()
         path.rect(72, 680, width, 30)
-        page.clipPath(path, stroke=0)
+        (page.drawPath if frame else page.clipPath)(path, stroke=1)
         page.drawString(72, 700, "Boreal")
         page.drawString(72, 686, "Laval")
         page.restoreState()
@@ -735,6 +740,36 @@ def test_a_place_around_two_lines_does_not_show_the_width(tmp_path):
     with pikepdf.open(_drawn(tmp_path, draw)) as pdf:
         widths = [float(i.operands[2]) for i in pikepdf.parse_content_stream(pdf.pages[0]) if str(i.operator) == "re"]
     assert not [w for w in widths if abs(w - width) < 0.5], widths
+
+
+def test_a_round_frame_around_lines_stays(tmp_path):
+    import pikepdf
+
+    def draw(page):
+        page.roundRect(72, 680, 34, 30, 5)
+        page.drawString(72, 700, "Boreal")
+        page.drawString(72, 686, "Laval")
+
+    with pikepdf.open(_drawn(tmp_path, draw)) as pdf:
+        assert "c" in [str(i.operator) for i in pikepdf.parse_content_stream(pdf.pages[0])]
+
+
+def test_a_name_far_apart_on_a_line_is_not_kept(tmp_path):
+    """The two halves cannot be put together here, so nothing may be written with them in it."""
+    from anonymizit.errors import LeakFound
+
+    def draw(page):
+        page.drawString(72, 700, "Bor")
+        page.drawString(140, 700, "eal was kept")
+
+    with pytest.raises(LeakFound):
+        _drawn(tmp_path, draw)
+
+
+def test_a_long_font_name_is_read_at_once():
+    from anonymizit.spelling import in_words
+
+    assert in_words("Arial" + "PSMT" * 1000 + "!")
 
 
 def test_a_usual_font_stays(tmp_path):

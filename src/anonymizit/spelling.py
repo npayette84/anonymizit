@@ -165,8 +165,8 @@ class Search:
         for key in {_PIECE.match("".join(parts[: n + 1])).group().casefold() for n in range(len(parts))}:
             self._at_word.setdefault(key, []).append(pattern)
 
-    def find(self, text: str, cut: bool = True) -> Iterator[tuple[int, int, str]]:
-        """Start, end and the squashed form of what stands there. With cut, also names that something cut in two or three."""
+    def find(self, text: str) -> Iterator[tuple[int, int, str]]:
+        """Start, end and the squashed form of what stands there."""
         for view in views(text):
             for word in _PIECE.finditer(view.text):
                 for pattern in self._at_word.get(word.group().casefold(), ()):
@@ -177,7 +177,7 @@ class Search:
                 for m in pattern.finditer(view.text):
                     if m.end() > m.start():
                         yield *view.original(m.start(), m.end()), squashed(m.group())
-        yield from self._in_pieces(folded(text), cut)
+        yield from self._in_pieces(folded(text))
 
     def _is_cut(self, letters: str, pieces: list[str]) -> bool:
         """Whether these pieces are a cut name, like "Trem blay", or other words that only sound like it, like "La marche" or "Carl a"."""
@@ -196,7 +196,7 @@ class Search:
             at = end
         return True
 
-    def _in_pieces(self, view: View, cut: bool) -> Iterator[tuple[int, int, str]]:
+    def _in_pieces(self, view: View) -> Iterator[tuple[int, int, str]]:
         """Values with other spaces than usual: "J A N E", "BorealFreight", or "Bor eal" at the end of a line or in a PDF."""
         words = [(m.start(), m.end(), m.group().casefold()) for m in _WORD.finditer(view.text)]
         between = [view.text[one[1] : two[0]] for one, two in zip(words, words[1:])] + ["|"]
@@ -214,8 +214,8 @@ class Search:
                     continue
                 if not single:
                     # "Mario n'a pas" is no Marion.
-                    hangs = _is_letter(words[at][2]) and view.text[words[at][1] : words[at][1] + 1] in {"'", "-"}
-                    if cut and not hangs and joined in self._letters and "." not in "".join(between[first:at]) and self._is_cut(joined, [view.text[a:b] for a, b, _ in words[first : at + 1]]):
+                    hangs = _is_letter(words[at][2]) and re.match(r"-|'(?!s\b)", view.text[words[at][1] :], re.I)
+                    if not hangs and joined in self._letters and "." not in "".join(between[first:at]) and self._is_cut(joined, [view.text[a:b] for a, b, _ in words[first : at + 1]]):
                         yield *view.original(start, words[at][1]), joined
                     continue
                 # Three single letters are often initials. A short name has to be all that is spelled there.
@@ -245,7 +245,7 @@ def _shapes(values: list[str]) -> dict[str, _Shape]:
 
 _USUAL_FONT = re.compile(
     r"(?:[A-Z]{6}\+)?(?:times|helvetica|courier|arial|symbol|zapf ?dingbats|wingdings|calibri|cambria|georgia|verdana|tahoma|garamond|liberation|dejavu|noto|roboto|open ?sans|lato)"
-    r"(?:new|roman|sans|serif|mono|math|psmt|ps|mt|ms|bold|italic|oblique|regular|light|medium|narrow|black|condensed|unicode|neue|text|display|std|book|[-, \d])*",
+    r"(?:new|roman|sans|serif|mono|math|ps|mt|ms|bold|italic|oblique|regular|light|medium|narrow|black|condensed|unicode|neue|text|display|std|book|[-, \d])*",
     re.I,
 )
 

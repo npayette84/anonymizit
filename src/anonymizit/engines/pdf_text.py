@@ -369,7 +369,7 @@ def _plan_shapes(read: PageRead, plan: PagePlan, row: _Row, edges: list[tuple[fl
                     new[at], changed = _across(wider(x0, y0, x1, y1), inverse(way)), True
                     continue
             fits = abs(x0 - row.start) < 0.6 * em and abs(x1 - row.end) < 0.6 * em
-            if y0 < low and high < y1 and fits and about_name(x0, x1, 0.6):
+            if (shape.plain or shape.clip) and y0 < low and high < y1 and fits and about_name(x0, x1, 0.6):
                 # A frame around several lines is as wide as the longest of them.
                 new[at], changed = _across(wider(x0, y0, x1, y1), inverse(way)), True
             elif not shape.clip and low - 0.5 * em <= y0 and y1 <= high + 0.5 * em:

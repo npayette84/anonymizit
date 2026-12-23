@@ -224,4 +224,4 @@ class Finder:
             values = [k for k in self.labels.originals.values() if k.kind != "NUMBER" and len(k.value) >= 3 and not re.fullmatch(r"\d{3,4}", k.value)]
             self._check = (len(self.labels.originals), *self._searcher(values))
         _, search, lookup = self._check
-        return sorted({lookup[key].label for _, _, key in search.find(text, cut=False) if key in lookup})
+        return sorted({lookup[key].label for _, _, key in search.find(text) if key in lookup})
