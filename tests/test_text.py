@@ -88,6 +88,7 @@ def test_a_leak_stops_the_file(tmp_path, monkeypatch):
     source, target = tmp_path / "a.txt", tmp_path / "out.txt"
     source.write_text("Call 514-555-0134", encoding="utf-8")
     monkeypatch.setattr(Finder, "clean", lambda self, text, context="": (self.spans(text), text)[1])
+    monkeypatch.setattr(Finder, "sweep", lambda self, text: text)  # the last sweep would repair it
     with pytest.raises(LeakFound):
         anonymize(source, target, **NO_MODELS)
     assert not target.exists()

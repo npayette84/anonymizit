@@ -596,3 +596,20 @@ def test_days_of_birth_under_other_heads(go, head):
 def test_the_report_does_not_call_a_year_an_amount(go):
     out = go([*BASE, ["d", ('=SUMIF(A2:A4,"FY2024",B2:B4)', 0)], ["e", ('=COUNTIF(A2:A4,">=2024-01-01")', 0)]])
     assert not said(out, "Amounts typed into formulas")
+
+
+def test_equal_rows_are_one_chance_and_not_six(go):
+    now = go([["Name", "Hours per day", "Days", "Hourly rate", "Pay"], *([f"p{i}", 8, 20, 40, f"=B{i}*C{i}*D{i}"] for i in range(2, 8))]).grid()[1:]
+    assert all(row[3] != 40 and row[4] != 6400 for row in now)
+
+
+def test_a_typed_amount_is_exactly_its_quantity_times_its_price(go):
+    lines = [["Desk", 120, 125, 15000, 15000], ["Bolt", 1600, 31.25, 50000, 46500], ["Sofa", 96, 250, 24000, 12000]]
+    now = go([["Item", "Qty", "Unit price", "Amount", "Paid", "Balance due"], *([*line, f"=D{i}-E{i}"] for i, line in enumerate(lines, 2))]).grid()[1:]
+    assert [row[5] for row in now] == [0, 3500, 12000]
+    assert all(abs(row[1] * row[2] - row[3]) < 0.01 for row in now)
+
+
+def test_a_birthday_party_is_no_year_of_birth(go):
+    now = go([["Item", "Budget", "Actual", "Variance"], ["Rent", 9005, 8900, "=C2-B2"], ["Birthday parties", 2000, 1950, "=C3-B3"], ["Travel", 7105, 7005, "=C4-B4"]]).grid()[1:]
+    assert [row[3] for row in now] == [-105, -50, -100]

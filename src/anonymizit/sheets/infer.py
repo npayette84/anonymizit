@@ -76,6 +76,7 @@ class Inferred:
                     self._numbers[(i, *place)] = float(value)
         self.formulas: dict[Cell, str] = {}
         self._parts: dict[Cell, tuple[Cell, ...]] = {}
+        self._first: dict[tuple[Callable, Cell], Cell] = {}  # where the block of a cell starts
         self._blocks: dict[tuple[Callable, Cell], list[tuple[str, tuple[Cell, ...], float]]] = {}
         self._texts = {(i, *place) for i, sheet in enumerate(book.sheets) for place, value in sheet.values.items() if isinstance(value, str) and value.strip()}
         typed, ratios = sorted(typed)[:_MOST_CELLS], sorted(ratios)[:_MOST_CELLS]
@@ -123,6 +124,8 @@ class Inferred:
                     found[rule].append((cell, text, parts))
             for rule, hits in sorted(found.items(), key=lambda item: (-len(item[1]), item[0])):
                 hits = [hit for hit in hits if hit[0] not in self.formulas]
+                if (rule[0] in _SHARES or rule[-1] == 100) and len(hits) > 1 and len({tuple(self._numbers.get(part) for part in hit[2]) for hit in hits}) < 2:
+                    continue  # six people with 8 hours, 20 days and a rate of 40 are one chance, and not six
                 clear = [hit[0] for hit in hits if _says_much(self._numbers[hit[0]])]
                 telling = [hit[0] for hit in hits if self._numbers[hit[0]]]
                 part = len(hits) / max(1, sum(c not in self.formulas for c in line))
@@ -160,10 +163,8 @@ class Inferred:
     @staticmethod
     def _product(value: float, one: tuple, other: tuple) -> Iterator[Found]:
         """A price times a quantity, or 5% of something, with the 5 typed as 5 or as 0.05."""
-        places = _places(value)
-        if abs(value) >= 10_000 and value % 100 == 0:
-            places = -2  # rounded to hundreds
-        for by in (1, 100):
+        coarse = [-2] if abs(value) >= 10_000 and value % 100 == 0 else []  # rounded to hundreds, when nothing finer fits
+        for places, by in ((places, by) for places in (_places(value), *coarse) for by in (1, 100)):
             exact = one[2] * other[2] / by
             near = abs(value) >= 100 and abs(exact - value) <= 0.51 * 10**-places
             if near or _equal(exact, value):
@@ -194,8 +195,10 @@ class Inferred:
         """What the numbers around this one can be shares of: the total among them, or their sum where nobody wrote a total."""
         turn = _down if turn is _across else _across  # a share looks to the side, and its total stands above or below
         first = one
-        while turn(first, 1)[1] in self._numbers:
+        while (turn, first) not in self._first and turn(first, 1)[1] in self._numbers:
             first = turn(first, 1)[1]
+        first = self._first.get((turn, first), first)
+        self._first[turn, one] = first
         if (turn, first) not in self._blocks:
             block = [first]
             while (following := turn(block[-1], -1)[1]) in self._numbers and len(block) < _LONGEST_BLOCK:
@@ -265,7 +268,11 @@ class Inferred:
 
     def _is_total(self, cell: Cell) -> bool:
         """Two or more cells of its own column are behind it. A balance reads one."""
-        return sum(part[2] == cell[2] and part[0] == cell[0] for part in self._comes_from(cell)) > 1
+        if cell in self._parts:
+            return sum(part[2] == cell[2] and part[0] == cell[0] for part in self._parts[cell]) > 1
+        if cell[1:] not in self._values.book.sheets[cell[0]].formulas:
+            return False
+        return any(area.sheet == cell[0] and area.height > 1 and area.width == 1 and area.column1 == cell[2] for area in self._values.areas_read(cell))
 
     def _is_sum(self, cell: Cell, rows: list[int]) -> bool:
         parts = tuple((cell[0], row, cell[2]) for row in sorted(rows))

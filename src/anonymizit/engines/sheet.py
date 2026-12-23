@@ -59,13 +59,19 @@ def _birthdays(workbook: Workbook, texts: Texts, planner: Planner) -> dict[Cell,
     for i, sheet in enumerate(workbook.book.sheets):
         for place, value in sheet.values.items():
             cell = (i, *place)
-            if not is_number(value) or not any(words.says(words.BIRTH, text) for text in (texts.labels.above(cell), texts.labels.heading(cell), texts.labels.left(cell))):
+            if not is_number(value) or not 1 <= value <= 80_000:
                 continue
-            year = 1900 <= value <= 2100 and value == int(value)
-            if year or workbook.shapes.get(cell) == "date":
-                if value not in new:
-                    new[value] = value + planner.random.choice((-1, 1)) * (planner.random.randint(1, 3) if year else planner.random.randint(30, 700))
-                out[cell] = new[value]
+            heads = texts.labels.above(cell), texts.labels.heading(cell), texts.labels.left(cell)
+            shape = workbook.shapes.get(cell, "plain")
+            if shape == "plain" and 1900 <= value <= 2100 and value == int(value):
+                year = any(words.says(words.BIRTH_YEAR, text) for text in heads)
+            else:
+                year = False
+            if not year and not (shape == "date" and any(words.says(words.BIRTH, text) for text in heads)):
+                continue
+            if value not in new:
+                new[value] = value + planner.random.choice((-1, 1)) * (planner.random.randint(1, 3) if year else planner.random.randint(30, 700))
+            out[cell] = new[value]
     return out
 
 
@@ -211,7 +217,7 @@ def _runs(cells: set[Cell]) -> list[tuple[int, tuple[int, int], tuple[int, int]]
     return sorted((n, first, last) for n, first, last in out)
 
 
-def _report_gaps(plan: Plan, places: _Places, report: Report) -> None:
+def _report_gaps(planner: Planner, plan: Plan, places: _Places, report: Report) -> None:
     exact, moved, results = 0, [], []
     for gap in plan.gaps:
         if gap.rule or not gap.moves:
@@ -222,7 +228,7 @@ def _report_gaps(plan: Plan, places: _Places, report: Report) -> None:
         same = abs(a - b) <= max(1e-6, 1e-9 * abs(a))
         exact += same
         if not same:
-            (results if gap.kind == RESULT else moved).append(gap.cell)
+            (results if gap.kind == RESULT or gap.cell in planner.inferred else moved).append(gap.cell)
     if exact:
         report.checked.append(f"{exact} differences that the workbook works out are exactly as they were")
     if moved:
@@ -462,7 +468,7 @@ def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, text
         report.replaced.update({"NUMBER_MOVED": len(plan.new) - len(codes)} if len(plan.new) > len(codes) else {})
         report.replaced.update({"REFERENCE": len(codes)} if codes else {})
     if settings.hide_details:
-        _report_gaps(plan, places, report)
+        _report_gaps(planner, plan, places, report)
         _report_rules(planner, plan, places, report)
         _report_left(workbook, plan, places, report)
     else:

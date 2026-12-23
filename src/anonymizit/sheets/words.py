@@ -43,6 +43,7 @@ CODE = re.compile(
 # "3/15/2024", "15 mars 2024" and "12%" inside a formula. The dates and rates in the cells stay, so these have to stay too.
 DAY = re.compile(rf"\d{{1,4}}[-/.]\d{{1,2}}[-/.]\d{{1,4}}(?:[ T]\d\d?:\d\d(?::\d\d)?)?|\d{{1,2}}[ -](?:{MONTHS})\.?[ -,]*(?:\d{{2,4}})?|(?:{MONTHS})\.? \d{{1,2}}(?:,? \d{{4}})?|(?:{MONTHS})\.?[ -]\d{{2,4}}|\d+(?:[.,]\d+)? ?%", re.I)
 BIRTH = _words(r"birth\w*|dob|d o b|born", r"naissance|naiss|nee? (?:e )?le|ddn|anniversaire")
+BIRTH_YEAR = _words(r"birth years?|years? of birth|born|yob", r"annees? de naissance|nee? (?:e )?(?:en|le)")
 RATE = _words(r"rate|share|percent|percentage|pct|factor|ratio|probability|discount|tax|margin|growth|taux|part|pourcentage|facteur|probabilite|rabais|taxe|marge|croissance")
 YEAR = _words(r"years?|fy|fiscal|annees?|ans?|exercices?|period|periode")
 INDEX = _words(r"line|row|item|rank|no|n|num|number|week|month|day|quarter|period|step|version|ligne|rang|semaine|mois|jour|trimestre|periode|etape")
