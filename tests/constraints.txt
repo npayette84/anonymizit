@@ -19,6 +19,7 @@ cryptography==51.0.1
 cymem==2.0.16
 filelock==4.7.0
 flatbuffers==26.12.11
+fonttools==4.69.1
 h11==0.16.0
 httpcore2==2.18.1
 httpx2==2.18.1

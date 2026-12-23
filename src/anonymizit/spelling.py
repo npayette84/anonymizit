@@ -18,6 +18,8 @@ _QUOTES = dict.fromkeys(map(ord, "’‘ʼ´`"), "'")
 _SAME = {**_DASHES, **_QUOTES}
 # A word that goes on after the line: "Trem-" and "blay", or "TREM-" and "BLAY".
 _CUT = re.compile(r"(?<=[^\W\d_])-\s+(?=[a-z])|(?<=[A-Z]{2})-\s+(?=[A-Z]{2})")
+# A number that goes on after the line: "FY2025-" and "26", "24-cv-" and "01187".
+_CUT_NUMBER = re.compile(r"(?<=\w-)\s+(?=\d)")
 # T R E M B L A Y
 _SPREAD = re.compile(r"(?<![^\W_])(?:[^\W_]\s{1,4}){3,}[^\W_](?![^\W_])")
 
@@ -56,8 +58,12 @@ def folded(text: str) -> View:
 @lru_cache(maxsize=4096)
 def tidied(text: str) -> View:
     """The same text for the patterns and the models: invisible characters out, letters and accents in one piece."""
-    if text.isascii():
-        return View(text)
+    view = View(text) if text.isascii() else _composed(text)
+    cuts = list(_CUT_NUMBER.finditer(view.text))
+    return _without(view, cuts) if cuts else view
+
+
+def _composed(text: str) -> View:
     out: list[str] = []
     places: list[tuple[int, int]] = []
     for m in re.finditer(r"(?s).[\u0300-\u036f\u00ad\u200b-\u200f\u2060\ufeff]*", text):

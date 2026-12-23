@@ -17,6 +17,7 @@ dependencies = [
     "pikepdf>=9",
     "pypdfium2>=4.30",
     "pdfminer.six>=20250506",
+    "fonttools>=4.55",
 ]
 
 [project.optional-dependencies]
