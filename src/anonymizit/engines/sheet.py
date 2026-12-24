@@ -177,10 +177,7 @@ def _doubted(workbook: Workbook, before: Values) -> set[Cell]:
         known, value = before.known(cell)
         if known and not _alike(value, saved) and not (saved == "" and value is None):
             out.add(cell)
-    for cell in before.order():
-        if cell not in out and out and any(other in out for area in before.areas_read(cell) for other in before.book.cells(area)):
-            out.add(cell)
-    return out
+    return before.readers(out)
 
 
 def _recalculate_on_opening(package: Package, main: str) -> None:
@@ -458,6 +455,8 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
 
     _tell(workbook, planner, plan, values, texts, empty, codes, settings, report)
     _tell_outside(texts, outside, settings, report)
+    if workbook.names_gone + texts.rules_gone:
+        report.add(report.to_review, f"{workbook.names_gone + texts.rules_gone} rules or named values read another file, or are written in a way that is not known, and are gone.")
     package.tidy()
     package.write(target)
     check(target, finder, plan)

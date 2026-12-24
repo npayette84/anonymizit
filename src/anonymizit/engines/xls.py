@@ -21,18 +21,25 @@ from ..errors import Unsupported
 from ..finders import Finder
 from ..report import Report
 from ..settings import Settings
-from ..sheets.formula import Error, NotReadable, address, read_address
+from ..sheets.book import Cell, Values
+from ..sheets.formula import Error, NotReadable, address, pieces, read_address, read_range
+from ..sheets.functions import FUNCTIONS
 from . import sheet
 from .ole import MAGIC, Container
-from .ooxml import C, Package, R
-from .sheet_read import MAIN, plain_text, strings_part
+from .ooxml import C, Package, R, local
+from .sheet_read import DATA_TABLE, MAIN, Reader, decoded, plain_text, reads_elsewhere, strings_part, take_out
+from .sheet_text import formula_places, owner_of
 from .xls_read import OldBook, OldSheet, Place, has_macros, read_book
 
 TIMEOUT = 600  # seconds. A large file needs one or two minutes on a slow computer
 _ON_A_MAC = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
 _NOT_IN_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
-# LibreOffice has these, and Excel does not know them.
-_ONLY_THERE = re.compile(r"#NAME!|(?<![\w.])(?:DDE|TABLE|MULTIPLE\.OPERATIONS)\(")
+# LibreOffice has these, and Excel does not know them. Some versions put its own name in front.
+_ONLY_THERE = re.compile(r"DDE|TABLE|MULTIPLE\.OPERATIONS|(?:ORG|COM)\..*")
+_FORMULA_ERRORS = {"#REF!", "#N/A"}  # that a formula can hold. Any other one stands for something that could not be read
+# These give something else each time, or on each computer. The last two read cells that the formula does not name.
+_MOVING = {"NOW", "TODAY", "RAND", "RANDBETWEEN", "RANDARRAY", "CELL", "INFO", "WEBSERVICE", "RTD"}
+_ANYWHERE = {"INDIRECT", "OFFSET"}
 _LONGEST = 32_767  # letters in a cell
 _SHOWN = 8  # places that the report names before it only counts
 # No macros, no other files, and always the same language, whatever the settings of this computer are.
@@ -52,7 +59,10 @@ _SETTINGS = (
 
 
 def _program() -> str:
-    found = shutil.which("soffice") or shutil.which("libreoffice") or (_ON_A_MAC if os.access(_ON_A_MAC, os.X_OK) else None)
+    # Not from the folder that somebody happens to stand in: a file there can have any name.
+    folders = os.pathsep.join(folder for folder in os.environ.get("PATH", os.defpath).split(os.pathsep) if os.path.isabs(folder))
+    found = next((path for name in ("soffice", "libreoffice") if (path := shutil.which(name, path=folders)) and os.path.isabs(path)), None)
+    found = found or (_ON_A_MAC if os.access(_ON_A_MAC, os.X_OK) else None)
     if found is None:
         raise Unsupported(".xls files need LibreOffice, and it is not installed. Get it from libreoffice.org, or open the workbook in Excel and save it as .xlsx")
     return found
@@ -99,13 +109,24 @@ def _convert(data: bytes, folder: Path) -> Path:
 # --- comparing and putting right ----------------------------------------------------------------------------
 
 
+def _letters(text: str) -> str:
+    """For comparing only. Old files end a line in three ways, and hold signs that .xlsx has no place for."""
+    return _NOT_IN_XML.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))[:_LONGEST]
+
+
+def _written(text: str) -> str:
+    """The way .xlsx writes such signs, and a text that only looks like one of them."""
+    text = re.sub(r"_(?=x[0-9A-Fa-f]{4}_)", "_x005F_", text.replace("\r\n", "\n").replace("\r", "\n"))
+    return _NOT_IN_XML.sub(lambda m: f"_x{ord(m[0]):04x}_", text)
+
+
 def _alike(new: object, old: object) -> bool:
     if isinstance(old, bool):
         old = float(old)
     if isinstance(new, float) and isinstance(old, float):
         return abs(new - old) <= 1e-9 * max(abs(new), abs(old))
     if isinstance(old, str):
-        return _NOT_IN_XML.sub("", new or "")[:_LONGEST] == _NOT_IN_XML.sub("", old)[:_LONGEST] if isinstance(new, str | None) else False
+        return isinstance(new, str | None) and (new == old or _letters(decoded(new or "")) == _letters(old))
     return type(new) is type(old) and new == old
 
 
@@ -132,24 +153,27 @@ def _show(cell, value: object) -> None:
         held.text = value.code
     elif isinstance(value, str):
         cell.set("t", "str")
-        held.text = _NOT_IN_XML.sub("", value)
+        held.text = _written(value)
     else:
         held.text = repr(value).removesuffix(".0")
 
 
 def _excel_text(text: str | None) -> str | None:
     """LibreOffice writes ~ between two areas that Excel joins with a comma. None for a formula that it could not read."""
-    if not text or _ONLY_THERE.search(text):
+    if not text:
         return None
-    return re.sub(r"\"[^\"]*\"|'[^']*'|~", lambda m: "," if m[0] == "~" else m[0], text)
+    text = re.sub(r"\"[^\"]*\"|'[^']*'|~", lambda m: "," if m[0] == "~" else m[0], text)
+    try:
+        # #NAME!() and the like: Excel only has a # behind a cell, and not in old files.
+        only_there = any(p.text == "#" or p.kind == "error" and p.text not in _FORMULA_ERRORS or _ONLY_THERE.fullmatch(p.function) for p in pieces(text))
+    except NotReadable:
+        return None
+    return None if only_there else text
 
 
-def _places(number: int, places) -> list[str]:
-    return [f"sheet {number}, {address(*place)}" for place in sorted(places)]
-
-
-def _some(places: list[str]) -> str:
-    return "; ".join(places[:_SHOWN]) + (f" and {len(places) - _SHOWN} more places" if len(places) > _SHOWN else "")
+def _some(cells: list[Cell]) -> str:
+    places = [f"sheet {number + 1}, {address(*place)}" for number, *place in sorted(cells)[:_SHOWN]]
+    return "; ".join(places) + (f" and {len(cells) - _SHOWN} more places" if len(cells) > _SHOWN else "")
 
 
 class _Differs(Unsupported):
@@ -195,35 +219,39 @@ class _Checked:
 
     def __init__(self, strings: list[str]) -> None:
         self.strings = strings
-        self.empty: list[str] = []
-        self.lost: list[str] = []
-        self.other: list[str] = []
+        self.empty: list[Cell] = []
+        self.lost: list[Cell] = []
+        self.other: list[Cell] = []
+        self.unknown: list[Cell] = []  # the formula is there, but LibreOffice cannot work it out
         self.charts = 0  # how many are missing
+        self.rules = 0  # and how many rules and names
 
     def sheet(self, number: int, root, old: OldSheet) -> None:
         cells = {read_address(cell.get("r", "")): cell for cell in root.iterfind(f"{MAIN}sheetData/{MAIN}row/{MAIN}c")}
         _what_ifs(cells, old)
         _freeze(root, old)
-        self.empty += _places(number, [place for place, value in old.typed.items() if value == ""])
+        self.empty += [(number, *place) for place, value in old.typed.items() if value == ""]
         for place, value in old.typed.items():
             if value != "":
                 self._typed(cells.get(place), value)
-        lost, other = [], []
         for place, value in old.results.items():
             if place not in cells:
                 raise _Differs
             now = _shown(cells[place], self.strings)
             if not self._formula(cells[place], old, place):
-                lost.append(place)
-            elif value is not None and not isinstance(value, Error) and now != Error("#NAME?") and not _alike(now, value):
-                other.append(place)
+                self.lost.append((number, *place))
+            elif now == Error("#NAME?"):
+                self.unknown.append((number, *place))
+            elif value is not None and not (isinstance(now, Error) if isinstance(value, Error) else _alike(now, value)):
+                self.other.append((number, *place))
             if value is not None:
                 _show(cells[place], value)
-        self.lost += _places(number, lost)
-        self.other += _places(number, other)
 
     def _typed(self, cell, value: object) -> None:
-        if cell is None or not _alike(_shown(cell, self.strings), value):
+        now = None if cell is None else _shown(cell, self.strings)
+        if cell is not None and isinstance(value, str) and now == value and decoded(now) != value:
+            _show(cell, value)  # LibreOffice forgets that this text only looks like a sign that .xlsx cannot hold
+        elif cell is None or not _alike(now, value):
             raise _Differs
         if isinstance(value, bool | Error):  # it can come as a number, or as a formula like =TRUE()
             for written in cell.findall(f"{MAIN}f"):
@@ -246,6 +274,67 @@ class _Checked:
         return written.text is not None
 
 
+def _moving_names(names: dict[tuple[int | None, str], str]) -> set[str]:
+    """Names that stand for something like the day of today, also through another name."""
+    inside = {name.casefold(): {p.function or p.text.casefold() for p in pieces(text) if p.kind in {"function", "name"}} for (_, name), text in names.items()}
+    moving, before = {name for name, used in inside.items() if used & _MOVING}, None
+    while moving != before:
+        before, moving = moving, moving | {name for name, used in inside.items() if used & moving}
+    return moving
+
+
+def _sure(path: Path, found: _Checked, old: OldBook) -> list[Cell]:
+    """The differences that say something. A formula with the time, a random number or another file in it cannot give the
+    same result again, one that could not be read has none, and neither can those that read them."""
+    package = Package(path)
+    package.read_all()
+    workbook = Reader(package).read()
+    book, values = workbook.book, Values(workbook.book, FUNCTIONS)
+    formulas = {(number, *place): formula.text for number, one in enumerate(book.sheets) for place, formula in one.formulas.items()}
+    names, moving = {name for _, name in book.names}, _moving_names(book.names)
+    gone = {(number, *place) for number, one in enumerate(old.sheets) for place in one.results} - set(formulas) - set(book._spilled) - workbook.literals
+    unsure, anywhere = {*found.lost, *found.unknown, *gone}, set()
+    for cell, text in formulas.items():
+        used = {p.text.casefold() for p in pieces(text) if p.kind == "name"} - {"true", "false"}
+        functions = {p.function for p in pieces(text)}
+        if functions & _MOVING or used & moving or used - names or reads_elsewhere(text):
+            unsure.add(cell)
+        elif functions & _ANYWHERE or text == DATA_TABLE:
+            anywhere.add(cell)
+    unsure = values.readers(unsure | anywhere if unsure else unsure)
+    return [cell for cell in found.other if cell not in unsure and book._spilled.get(cell) not in unsure]
+
+
+def _says_nothing(rule) -> bool:
+    """A rule whose formula LibreOffice could not read is written without it."""
+    formulas = [e.text for e in rule if local(e) in {"formula", "formula1"}]
+    return not all(formulas) or (not formulas and rule.get("type", "none") in {"expression", "cellIs", "whole", "decimal", "list", "date", "time", "textLength", "custom"})
+
+
+def _rules(package: Package, parts: list, old: OldBook) -> int:
+    """Takes out the rules and names that LibreOffice could not read, and counts them with those that it left out itself."""
+    for element, _ in list(formula_places(package)):
+        element.text = _excel_text(element.text)
+        if element.text is None:
+            take_out(owner_of(element))
+    for rule in [e for root in parts for e in root.iter(f"{MAIN}cfRule", f"{MAIN}dataValidation") if _says_nothing(e)]:
+        take_out(rule)
+    main = package.xml[package.main_part() or ""]
+    missing = max(0, old.names - sum(bool(e.text) and not e.get("name", "").startswith("_xl") for e in main.iter(f"{MAIN}definedName")))
+    for root, before in zip(parts, old.sheets):
+        # One rule can be written twice, for old and for new programs, and then the first one points to the second.
+        colours = sum(local(e) == "cfRule" and not (e.tag.startswith(MAIN) and e.find(f"{MAIN}extLst") is not None) for e in root.iter())
+        missing += max(0, before.colour_rules - colours)
+        # LibreOffice makes one rule of two that say the same, so these are looked for by their place.
+        areas = [read_range(area) for e in root.iter() if local(e) == "dataValidation" for area in _where(e).split()]
+        missing += sum(not any(r1 <= row <= r2 and c1 <= column <= c2 for r1, c1, r2, c2 in areas) for row, column in before.input_rules)
+    return missing
+
+
+def _where(rule) -> str:
+    return rule.get("sqref") or next((e.text or "" for e in rule if local(e) == "sqref"), "")
+
+
 def _compare(path: Path, old: OldBook, report: Report) -> None:
     """The new file against the old one, cell by cell. What the formulas showed comes from the old one."""
     package = Package(path)
@@ -260,26 +349,22 @@ def _compare(path: Path, old: OldBook, report: Report) -> None:
         raise _Differs
     listed = strings_part(package, package.main_part() or "")
     found = _Checked([plain_text(item) for item in package.xml[listed].iter(f"{MAIN}si")] if listed else [])
-    for number, (part, sheet_before) in enumerate(zip(parts, old.sheets), 1):
+    for number, (part, sheet_before) in enumerate(zip(parts, old.sheets)):
         found.sheet(number, part, sheet_before)
-    for element in [e for part in (root, *parts) for e in part.iter(f"{MAIN}definedName", f"{MAIN}formula", f"{MAIN}formula1", f"{MAIN}formula2")]:
-        if element.text:
-            element.text = _excel_text(element.text) or (None if element.tag == f"{MAIN}definedName" else "#REF!")
+    found.rules = _rules(package, parts, old)
     if old.as_shown:
         for setting in root.iterfind(f"{MAIN}calcPr"):
             setting.set("fullPrecision", "0")
-    # A formula with the time, a random number or another file in it cannot give the same result again, and neither can those that read it.
-    moving = any(e.get("aca") in {"1", "true"} for part in parts for e in part.iter(f"{MAIN}f")) or any("externalLinks/" in name for name in package.raw)
-    if moving or found.lost:
-        found.other.clear()
     found.charts = sum(one.charts for one in old.sheets) - sum(package.role(name) == "chart" for name in package.raw)
-    _tell(found, old, report)
     _number_axes(package)
     # They say when this was done.
     for name in [n for n in package.raw if n.startswith("docProps/")]:
         package.remove_part(name)
     package.tidy()
     package.write(path)
+    if found.other:
+        found.other = _sure(path, found, old)
+    _tell(found, old, report)
 
 
 def _tell(found: _Checked, old: OldBook, report: Report) -> None:
@@ -290,6 +375,8 @@ def _tell(found: _Checked, old: OldBook, report: Report) -> None:
         report.add(report.to_review, f"{len(found.other)} formulas show something else in LibreOffice than they did in the old file. Compare them with the source: {_some(found.other)}.")
     if found.empty:
         report.add(report.to_review, f"{len(found.empty)} cells held a text without any letters, and hold nothing now. Formulas that count texts can show something else: {_some(found.empty)}.")
+    if found.rules:
+        report.add(report.to_review, f"{found.rules} rules for colours or for what may be typed, or named values, could not be read and are gone.")
     if found.charts > 0:
         report.add(report.to_review, f"{found.charts} charts could not be read and are gone.")
     turned = sum(one.is_chart for one in old.sheets)

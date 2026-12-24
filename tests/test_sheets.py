@@ -10,6 +10,7 @@ import openpyxl
 import pytest
 import workbooks
 import xlsxwriter
+from lxml import etree
 from measure_sheets import compare, worked_out
 
 from anonymizit import Unsupported, anonymize
@@ -323,6 +324,50 @@ def test_parts_that_hold_copies_go(workbook):
     assert not re.search("odile", text, re.I) and "64200" not in text and "8123" not in text and "[1]" not in text
     assert isinstance(cells(result.output)["B3"].value, int | float)
     assert any("1 formulas read another file" in line for line in result.report.to_review)
+
+
+def test_rules_and_names_that_read_another_file_go_whole_and_are_counted(workbook):
+    """An empty shell of one, or a wrong number of them, is what Excel calls damaged."""
+    x14, xm = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main", "http://schemas.microsoft.com/office/excel/2006/main"
+    line = '<x14:sparkline><xm:f>{}Sheet1!B2:B3</xm:f><xm:sqref>{}</xm:sqref></x14:sparkline>'
+    newer = (
+        f'<extLst><ext uri="{{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}}" xmlns:x14="{x14}"><x14:dataValidations count="1" xmlns:xm="{xm}"><x14:dataValidation type="list"><x14:formula1><xm:f>[1]X!A1:A2</xm:f></x14:formula1><xm:sqref>F1</xm:sqref></x14:dataValidation></x14:dataValidations></ext>'
+        f'<ext uri="{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}" xmlns:x14="{x14}"><x14:sparklineGroups xmlns:xm="{xm}"><x14:sparklineGroup><x14:sparklines>{line.format("[1]", "H1")}</x14:sparklines></x14:sparklineGroup>'
+        f'<x14:sparklineGroup><x14:sparklines>{line.format("[1]", "H2")}{line.format("", "H3")}</x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst>'
+    )
+
+    def more(book, sheet):
+        for place, formula in (("C1:C9", "=[1]X!A1>1"), ("D1:D9", "=B2>1"), ("D1:D9", "=[1]X!A1>2")):
+            sheet.conditional_format(place, {"type": "formula", "criteria": formula, "format": book.add_format({"bold": True})})
+        sheet.data_validation("E1", {"validate": "whole", "criteria": "between", "minimum": "=[1]X!A1", "maximum": "=[1]X!A2"})
+        sheet.data_validation("E2", {"validate": "whole", "criteria": ">", "value": 5})
+        book.define_name("Rate", "=[1]X!$A$1")
+
+    def inject(held):
+        name = "xl/worksheets/sheet1.xml"
+        held[name] = held[name].replace(b"</worksheet>", newer.encode() + b"</worksheet>")
+
+    result = run(rebuilt(workbook([["Item", "Amount"], ["a", 5100], ["b", 6200]], more=more), inject))
+    held = parts(result.output)
+    root, book = etree.fromstring(held["xl/worksheets/sheet1.xml"]), etree.fromstring(held["xl/workbook.xml"])
+    count = lambda kind: sum(etree.QName(e).localname == kind for e in root.iter())  # noqa: E731
+    assert [count(kind) for kind in ("conditionalFormatting", "cfRule", "dataValidations", "dataValidation", "sparklineGroup", "sparkline", "ext")] == [1, 1, 1, 1, 1, 1, 1]
+    assert root.find(f"{{{MAIN}}}dataValidations").get("count") == "1" and book.find(f"{{{MAIN}}}definedNames") is None
+    assert any(line.startswith("7 rules or named values read another file") for line in result.report.to_review)
+
+
+def test_a_column_of_a_table_stays_without_its_formula(workbook):
+    def more(book, sheet):
+        sheet.add_table("A1:B3", {"columns": [{"header": "Item"}, {"header": "Amount"}]})
+
+    def inject(held):
+        name = "xl/tables/table1.xml"
+        held[name] = re.sub(rb'(<tableColumn id="2"[^>]*?)/>', rb"\1><calculatedColumnFormula>[1]X!A1*2</calculatedColumnFormula></tableColumn>", held[name])
+        assert b"calculatedColumnFormula" in held[name]
+
+    result = run(rebuilt(workbook([["Item", "Amount"], ["a", 5100], ["b", 6200]], more=more), inject))
+    table = next(data for name, data in parts(result.output).items() if name.startswith("xl/tables/"))
+    assert table.count(b"<tableColumn ") == 2 and b"calculatedColumnFormula" not in table
 
 
 def test_a_text_of_a_deleted_cell_is_not_kept(workbook):

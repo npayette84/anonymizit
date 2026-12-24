@@ -68,7 +68,7 @@ Names get labels, and each typed amount gets another amount in its place. The fo
 - **What stays real:** dates, years, percentages and rates that somebody typed, and quantities or prices that amounts are multiplied by. The report lists each place. Days of birth move.
 - **Results that somebody typed** instead of a formula, like totals, differences, shares, commissions and bank balances, are recognized and worked out anew, so they fit the new amounts.
 
-**Old workbooks (`.xls`, Excel 97 to 2003)** come out as `.xlsx`. LibreOffice writes the file anew in a private folder that is deleted afterwards, without running macros or opening other files. Then every typed number and text is compared with the old file, what the formulas showed is taken from there, and the new file is cleaned like any other workbook.
+**Old workbooks (`.xls`, Excel 97 to 2003)** come out as `.xlsx`. LibreOffice writes the file anew in a private folder that is deleted afterwards, also when you stop the command, without running macros or opening other files. Only a process that is killed by force, or a power cut, can leave that folder behind, with a copy of the source in it, among the temporary files of the computer. Then every typed number and text is compared with the old file, what the formulas showed is taken from there, and the new file is cleaned like any other workbook.
 
 `--gaps all` also keeps the profits and balances. Then the real ones are in the file, and the report says so.
 
@@ -193,12 +193,13 @@ No tool finds everything. A person has to look at each result before it is share
 
 ### Limits of workbooks
 
-- **Taken out:** pivot tables, slicers, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed.
+- **Taken out:** pivot tables, slicers, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed. A rule or a named value that does is gone, and the report counts those.
 - **Refused with a message:** `.xlsm`, `.xlsb`, OpenDocument and Numbers files, and `.xlsx` files with macros. Save them as `.xlsx` without macros first.
 - **Old workbooks (`.xls`):**
   - Macros are taken out, and the report says so. A cell that used a function of a macro keeps the result it showed.
   - Colours, charts, shapes and widths can look a little different, because LibreOffice wrote them anew. A chart that it cannot read is gone, and the report counts those. A sheet that was only a chart becomes an ordinary sheet with a chart on it.
-  - Formulas that LibreOffice cannot read become the value they showed. The report lists them, and also the formulas that show something else there than in the old file.
+  - Formulas that LibreOffice cannot read become the value they showed. The report lists them, and also the formulas that show something else there than in the old file. Formulas with the time, a random number or another file in them, and what builds on these, are not compared.
+  - Rules for colours, rules for what may be typed and named values that LibreOffice cannot read are gone, and the report counts them. That includes the bars and scales of colours that newer versions of Excel can save in these files.
   - Refused: files with a password or a protected structure, macro sheets of Excel 4, files from Excel 95 or older, and web pages or lists that are only called `.xls`. An `.xlsx` file that is called `.xls` is read as what it is.
 - **Amounts inside formulas,** like `=B2+5000` or `=IF(C2>100000,...)`, stay, because formulas are not changed. So do amounts in rules for colours and in lists to choose from. The report says where.
 - **A price that a gap hangs on:** twelve counted at one price, less ten in the books at the same price, only stays exact when the price stays real. Then the quantities move instead, and the report lists the price.

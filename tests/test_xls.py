@@ -2,23 +2,32 @@
 
 import datetime
 import http.server
+import os
 import re
 import shutil
+import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import old_workbooks as old
 import openpyxl
 import pytest
 import xlsxwriter
+from lxml import etree
+from openpyxl.utils.escape import unescape
 
+import anonymizit
 from anonymizit import Unsupported, anonymize
 from anonymizit.cli import main
 from anonymizit.engines import xls
+from anonymizit.sheets.formula import pieces, unquote_sheet
 
 OPTIONS = {"find_names": False, "ocr": False}
 SECRET = "Quill Demo Ltd."
@@ -94,6 +103,22 @@ def says(result, words):
     return any(words in line for line in result.report.to_review)
 
 
+def meaning(formula):
+    """A formula without what each version of LibreOffice can write in its own way: spaces, capitals, quotes around a sheet, 1E+300 or 1E300."""
+    found = [p for p in pieces(formula.removeprefix("=")) if p.kind != "space"]
+    return [(p.kind, float(p.text) if p.kind == "number" else unquote_sheet(p.text) if p.kind == "sheet" else p.text if p.kind == "string" else p.function or p.text.upper()) for p in found]
+
+
+def sheet_xml(result, number=1):
+    return etree.fromstring(parts(result.output)[f"xl/worksheets/sheet{number}.xml"])
+
+
+def empty_shells(root):
+    """What holds only other things, and holds none, or another number of them than it says."""
+    kinds = {"conditionalFormatting", "dataValidations", "definedNames"}
+    return [e.tag for e in root.iter() if etree.QName(e).localname in kinds and (not len(e) or e.get("count", str(len(e))) != str(len(e)))]
+
+
 # --- nothing is lost on the way ------------------------------------------------------------------------------
 
 
@@ -126,7 +151,7 @@ def test_every_formula_is_the_same_formula_with_the_same_result(workbook):
             sheet.write_formula(n, 7, formula)
 
     result = run(workbook(more=more), hide_details=False)
-    assert [cells(result)[f"H{n}"].value for n in range(1, len(FORMULAS) + 1)] == FORMULAS
+    assert [meaning(cells(result)[f"H{n}"].value) for n in range(1, len(FORMULAS) + 1)] == [meaning(formula) for formula in FORMULAS]
     shown = cells(result, shown=True)
     expected = [1443300, 20, 10400000, "Élevé", 210000, 708000, 713300, 270400000000, 5200, 498000, 498000, datetime.datetime(2024, 3, 5), 74285.71, '520000 $ "x"', 1, 730000, 520000, 5, 40056, 1e295, 730000, 730000]
     assert [shown[f"H{n}"].value for n in range(1, len(FORMULAS) + 1)] == [pytest.approx(v) if isinstance(v, int | float) else v for v in expected]
@@ -170,7 +195,7 @@ def test_the_look_of_a_sheet_stays(workbook):
     assert sheet["F1"].number_format == "0.0%" and "$" in sheet["F2"].number_format and sheet["F2"].font.bold
     assert [str(area) for area in sheet.merged_cells.ranges] == ["A6:C6"] and sheet.freeze_panes == "B2"
     assert 32 < sheet.column_dimensions["B"].width < 35 and sheet.column_dimensions["H"].hidden and sheet.row_dimensions[8].hidden
-    assert len(sheet.conditional_formatting) == 1 and sheet.data_validations.dataValidation[0].formula1 == '"Yes,No"'
+    assert not says(result, "are gone") and len(sheet.conditional_formatting) == 1 and sheet.data_validations.dataValidation[0].formula1 == '"Yes,No"'
     assert cells(result, sheet=1).sheet_state == "hidden"
     chart = next(data for name, data in parts(result.output).items() if name.startswith("xl/charts/chart"))
     assert b"$B$2:$B$3" in chart and b"520000" not in chart
@@ -190,7 +215,8 @@ def test_a_sheet_that_is_a_chart_becomes_a_sheet_with_a_chart(workbook):
         rows.insert(at + 1, (old.SHEET, struct.pack("<IBBBB", 0, 0, 2, 5, 0) + b"Chart"))
 
     result = run(old.change(workbook(more=more), edit))
-    assert says(result, "1 sheets that were only a chart") and [n for n in parts(result.output) if n.startswith("xl/charts/chart")] == ["xl/charts/chart1.xml", "xl/charts/chart2.xml"]
+    charts = [data for data in parts(result.output).values() if b"<c:chartSpace" in data or b"<chartSpace" in data]
+    assert says(result, "1 sheets that were only a chart") and len(charts) == 2 and not says(result, "charts could not be read")
 
 
 @needs_libreoffice
@@ -221,6 +247,50 @@ def test_a_result_that_does_not_fit_its_formula_is_not_trusted(workbook):
     assert says(result, "sheet 1, B2")
 
 
+@needs_libreoffice
+@pytest.mark.parametrize("beside", ["=NOW()", "=Day+1", "='[Other costs.xlsx]Costs'!B2", "=INDIRECT(\"B\"&DAY(TODAY()))"])
+def test_a_result_that_does_not_fit_is_told_also_beside_a_formula_that_moves(workbook, beside):
+    """The time gives something else each time, and so does what reads it. That says nothing about the other formulas."""
+    rows = [["A", 5100], ["B", "=B1*2"], ["C", beside], ["D", "=B3*2"], ["E", "=SUM(B3:B4)"], ["F", "=B2+1"]]
+    source = workbook(rows, more=lambda book, sheet: book.define_name("Day", "=TODAY()"))
+    wrong = lambda rows: [old.formula(rows, n, 1, shown=777) for n in (1, 2, 3, 4, 5)]  # noqa: E731
+    result = run(old.change(source, wrong), hide_details=False)
+    assert [line for line in result.report.to_review if "show something else in LibreOffice" in line] == ["2 formulas show something else in LibreOffice than they did in the old file. Compare them with the source: sheet 1, B2; sheet 1, B6."]
+
+
+@needs_libreoffice
+def test_an_error_that_is_none_any_more_is_told(workbook):
+    source = old.change(workbook([["A", 5100], ["B", "=B1*2"], ["C", "=1/0"]]), lambda rows: old.formula(rows, 1, 1, shown=b"\2\0\x07\0\0\0\xff\xff"))
+    result = run(source, hide_details=False)
+    assert says(result, "1 formulas show something else in LibreOffice than they did in the old file. Compare them with the source: sheet 1, B2.")
+
+
+# How a cell held it, and what it has to show now. A line ends with \\n in .xlsx.
+ODD = ["one\r\ntwo", "one\rtwo", "\r\n", "a\x07b", "a\x0bb", "\x07", "a\ufffeb", "_x0041_ b", "_x000D_", "a_x005F_b", "_x005F_x0041_", "_xD83D_", "FOO_x00e9_BAR", "\U0001f600 \t \u00e9"]
+
+
+@needs_libreoffice
+@pytest.mark.parametrize("text", ODD, ids=ascii)
+def test_an_odd_text_does_not_stop_the_file_and_shows_the_same(workbook, text):
+    def edit(rows):  # in the list of texts and in what the formula showed
+        stands = struct.pack("<HB", 7, 0) + b"PLACE00"
+        found = [at for at, (_, data) in enumerate(rows) if stands in data]
+        assert {rows[at][0] for at in found} == {0xFC, 0x207}
+        for at in found:
+            rows[at] = (rows[at][0], rows[at][1].replace(stands, struct.pack("<HB", len(wide) // 2, 1) + wide))
+
+    wide = text.encode("utf-16-le")
+    result = run(old.change(workbook([["Notes", 5100], ["PLACE00", "=A2"]]), edit), hide_details=False)
+    held = {e.get("r"): e for e in sheet_xml(result).iter(f"{{{S}}}c")}
+    strings = ["".join(e.itertext()) for e in etree.fromstring(parts(result.output)["xl/sharedStrings.xml"]).iter(f"{{{S}}}si")]
+    value = held["A2"].findtext(f"{{{S}}}v")
+    expected = text.replace("\r\n", "\n").replace("\r", "\n")
+    assert unescape(strings[int(value)] if held["A2"].get("t") == "s" else value) == expected
+    shown = held["B2"].findtext(f"{{{S}}}v")
+    assert held["B2"].findtext(f"{{{S}}}f") == "A2" and (shown is None or unescape(shown) == expected)  # None: Excel works it out
+    assert not says(result, "show something else")
+
+
 CELL = b"\x44\0\0\1\xc0"  # B1
 AREA = b"\x25\0\0\2\0\1\xc0\1\xc0"  # B1:B3
 WRONG = {
@@ -240,6 +310,79 @@ def test_a_formula_that_cannot_be_read_becomes_what_it_showed(workbook, what):
     assert cells(result)["B2"].value == 4321 and says(result, "1 formulas could not be read. What they showed is now a typed value: sheet 1, B2.")
 
 
+def with_rules(book, sheet):
+    bold = book.add_format({"bold": True})
+    sheet.conditional_format("B1:B2", {"type": "cell", "criteria": ">", "value": 5, "format": bold})
+    sheet.conditional_format("C1:C2", {"type": "formula", "criteria": "=B1>4", "format": bold})
+    sheet.data_validation("D1", {"validate": "custom", "value": "=B1>4"})
+    book.define_name("Mine", "=Sheet1!$B$1*2")
+
+
+UNREADABLE = struct.pack("<H", 6) + WRONG["labels in place of cells"]
+
+
+def without_colour_formula(rows):
+    at = [n for n, (kind, _) in enumerate(rows) if kind == 0x1B1][1]
+    data = rows[at][1]
+    rows[at] = (0x1B1, data[:2] + UNREADABLE[:2] + data[4 : len(data) - struct.unpack_from("<H", data, 2)[0]] + UNREADABLE[2:])
+
+
+def without_input_formula(rows):  # behind four texts without letters
+    patched(rows, 0x1BE, lambda data: data[:20] + UNREADABLE[:2] + bytes(2) + UNREADABLE[2:] + data[24 + struct.unpack_from("<H", data, 20)[0] :])
+
+
+def without_name(rows):
+    patched(rows, 0x18, lambda data: data[:4] + UNREADABLE[:2] + data[6 : 15 + data[3]] + UNREADABLE[2:])
+
+
+def with_a_newer_rule(rows):
+    """The way newer programs write a rule that Excel 2003 did not have."""
+    at = next(n for n, (kind, _) in enumerate(rows) if kind == 0x1B0)
+    rows.insert(at, (0x87A, bytes(40)))
+
+
+@needs_libreoffice
+@pytest.mark.parametrize("edit, left", [(without_colour_formula, (1, 1, 1)), (without_input_formula, (2, 0, 1)), (without_name, (2, 1, 0)), (with_a_newer_rule, (2, 1, 1))])
+def test_a_rule_or_a_name_that_is_gone_is_counted(workbook, edit, left):
+    result = run(old.change(workbook([["A", 5100], ["B", 6200]], more=with_rules), edit), hide_details=False)
+    assert says(result, "1 rules for colours or for what may be typed, or named values, could not be read and are gone.")
+    root, book = sheet_xml(result), etree.fromstring(parts(result.output)["xl/workbook.xml"])
+    assert (len(list(root.iter(f"{{{S}}}cfRule"))), len(list(root.iter(f"{{{S}}}dataValidation"))), len(list(book.iter(f"{{{S}}}definedName")))) == left
+    assert not empty_shells(root) and not empty_shells(book)
+
+
+@needs_libreoffice
+def test_rules_that_need_a_macro_are_counted(workbook):
+    def more(book, sheet):
+        sheet.conditional_format("C1:C2", {"type": "formula", "criteria": "=_xlfn.IFS(B1>1,2)>1", "format": book.add_format({"bold": True})})
+        sheet.data_validation("D1", {"validate": "custom", "value": "=_xlfn.IFS(B1>1,2)>1"})
+        book.define_name("Mine", "=_xlfn.IFS(Sheet1!$B$1>1,2)")
+
+    def edit(rows):
+        rows[:] = [(kind, data.replace(b"_xlfn.IFS", b"RateOfYou")) for kind, data in rows]
+
+    result = run(old.change(workbook([["A", 5100], ["B", 6200]], more=more), edit), hide_details=False)
+    counted = [int(line.split()[0]) for line in result.report.to_review if line.endswith("are gone.")]
+    assert sum(counted) == 3
+    root, book = sheet_xml(result), etree.fromstring(parts(result.output)["xl/workbook.xml"])
+    assert not list(root.iter(f"{{{S}}}cfRule", f"{{{S}}}dataValidation")) and not empty_shells(root) and not empty_shells(book)
+
+
+@needs_libreoffice
+def test_two_rules_that_say_the_same_are_not_missed(workbook):
+    """LibreOffice makes one of them, for both places. One that allows everything and says nothing is not written at all."""
+    def more(book, sheet):
+        for place in ("D1", "F5"):
+            sheet.data_validation(place, {"validate": "whole", "criteria": "between", "minimum": 1, "maximum": 9})
+            sheet.data_validation(place.replace("D", "E").replace("F", "G"), {"validate": "any"})
+
+    def edit(rows):  # Excel notes the name of a function that is newer than the format
+        at = next(n for n, (kind, _) in enumerate(rows) if kind == old.EOF)
+        rows.insert(at, (0x18, struct.pack("<HBBH8xB", 1, 0, 9, 2, 0) + b"_xlfn.IFS\x1c\x1d"))
+
+    assert not says(run(old.change(workbook(more=more), edit)), "are gone")
+
+
 @needs_libreoffice
 def test_formulas_the_way_excel_writes_them(workbook):
     signs = {
@@ -257,7 +400,7 @@ def test_formulas_the_way_excel_writes_them(workbook):
             old.formula(rows, 3 + n, 3, code)
 
     now = cells(run(old.change(source, edit), hide_details=False))
-    assert [now[f"D{4 + n}"].value for n in range(len(signs))] == list(signs)
+    assert [meaning(now[f"D{4 + n}"].value) for n in range(len(signs))] == [meaning(formula) for formula in signs]
 
 
 @needs_libreoffice
@@ -272,8 +415,10 @@ def test_a_what_if_table_stays_one(workbook):
         at = next(n for n, (kind, _) in enumerate(rows) if kind == 0x236)
         rows[at] = (0x236, struct.pack("<HHBB5H", 3, 4, 1, 2, 0x0C, 0, 1, 0, 0))
 
-    sheet = parts(run(old.change(source, edit), hide_details=False).output)["xl/worksheets/sheet1.xml"].decode()
-    assert re.search(r'<f t="dataTable" ref="B4:C5" dt2D="1" dtr="1" r1="B1" r2="A1"/>', sheet) and "TABLE(" not in sheet and "MULTIPLE" not in sheet
+    formulas = [e for e in sheet_xml(run(old.change(source, edit), hide_details=False)).iter(f"{{{S}}}f")]
+    tables = [dict(e.attrib) for e in formulas if e.get("t") == "dataTable"]
+    assert tables == [{"t": "dataTable", "ref": "B4:C5", "dt2D": "1", "dtr": "1", "r1": "B1", "r2": "A1"}]
+    assert [meaning(e.text) for e in formulas if e.text] == [meaning("C1*A1+B1")]  # and nothing that only LibreOffice knows
 
 
 # --- nothing is left behind ----------------------------------------------------------------------------------
@@ -408,7 +553,12 @@ def test_the_report_holds_no_original(workbook):
 
 @needs_libreoffice
 def test_nothing_else_is_asked_or_opened(workbook, tmp_path):
-    """A server on this computer that no file may call, and a file beside the workbook that it may not read."""
+    """A server on this computer that no file may call, and a file beside the workbook that it may not read.
+
+    This says how LibreOffice behaves the way it is started here. It does not say that the settings are the reason:
+    version 24.2 asks for nothing without them either, and no file is known that makes it. Whether LibreOffice
+    takes the settings is what test_libreoffice_takes_every_setting looks at.
+    """
     asked = []
 
     class Server(http.server.BaseHTTPRequestHandler):
@@ -438,6 +588,16 @@ def test_nothing_else_is_asked_or_opened(workbook, tmp_path):
         server.shutdown()
         server.server_close()
     assert not asked and not holds(result.output, "Vexalor")
+
+
+@needs_libreoffice
+def test_libreoffice_takes_every_setting(tmp_path, monkeypatch):
+    """When it ends, it writes down the settings that it knows, and forgets the others. One with a wrong name would do nothing, and nobody would notice."""
+    monkeypatch.setattr(xls, "_SETTINGS", (*xls._SETTINGS, ("Office.Common/Security/Scripting", "NoSuchSetting", "true")))
+    xls._convert(old.by_hand(), tmp_path)
+    kept = (tmp_path / "profile" / "user" / "registrymodifications.xcu").read_text(encoding="utf-8")
+    taken = {(path, name, value) for path, name, value in re.findall(r'<item oor:path="/org\.openoffice\.([^"]+)"><prop oor:name="(\w+)"[^>]*><value>([^<]*)</value>', kept)}
+    assert "NoSuchSetting" not in kept and set(xls._SETTINGS[:-1]) <= taken
 
 
 @pytest.fixture
@@ -497,7 +657,7 @@ def test_the_command(workbook, tmp_path, capsys):
 
 def test_without_libreoffice_the_message_says_what_to_do(tmp_path, monkeypatch):
     (tmp_path / "in.xls").write_bytes(old.by_hand())
-    monkeypatch.setattr(xls.shutil, "which", lambda name: None)
+    monkeypatch.setattr(xls.shutil, "which", lambda name, path=None: None)
     monkeypatch.setattr(xls, "_ON_A_MAC", str(tmp_path / "nothing"))
     with pytest.raises(Unsupported, match="need LibreOffice, and it is not installed. Get it from libreoffice.org"):
         run(tmp_path / "in.xls")
@@ -509,7 +669,7 @@ def pretend(tmp_path, monkeypatch, script):
     program = tmp_path / "soffice"
     program.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
     program.chmod(0o755)
-    monkeypatch.setattr(xls.shutil, "which", lambda name: str(program))
+    monkeypatch.setattr(xls.shutil, "which", lambda name, path=None: str(program))
     (tmp_path / "in.xls").write_bytes(old.by_hand(5100))
     return tmp_path / "in.xls"
 
@@ -520,6 +680,49 @@ def test_it_is_stopped_when_it_takes_too_long(tmp_path, private, monkeypatch):
     with pytest.raises(Unsupported, match="did not finish"):
         run(source)  # it only comes back when both of them have ended
     assert not list(private.iterdir()) and not (tmp_path / "out.xlsx").exists()
+
+
+def ended(number):
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(number)], capture_output=True, text=True).stdout.strip()
+    return not state or state.startswith("Z")
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_a_command_that_is_stopped_leaves_nothing(tmp_path, private, name):
+    """Somebody closes the window, or the computer shuts down, while a program in the place of LibreOffice is at work."""
+    programs, started = tmp_path / "programs", tmp_path / "started"
+    programs.mkdir()
+    (programs / "soffice").write_text(f'#!/bin/sh\nsleep 3000 &\necho $$ $! > "{started}.new"\nmv "{started}.new" "{started}"\nsleep 3000\n', encoding="utf-8")
+    (programs / "soffice").chmod(0o755)
+    (tmp_path / "in.xls").write_bytes(old.by_hand())
+    env = {**os.environ, "PATH": f"{programs}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(private), "PYTHONPATH": str(Path(anonymizit.__file__).parents[1])}
+    out = tmp_path / "out"
+    process = subprocess.Popen([sys.executable, "-m", "anonymizit.cli", str(tmp_path / "in.xls"), "-o", f"{out}/", "--no-models"], env=env)
+    try:
+        until = time.monotonic() + 60
+        while not started.exists() and time.monotonic() < until:
+            time.sleep(0.05)
+        assert list(private.rglob("in.xls"))
+        process.send_signal(getattr(signal, name))
+        assert process.wait(30) == 128 + getattr(signal, name)
+    finally:
+        process.kill()
+    assert not list(private.iterdir()) and not list(out.iterdir())
+    assert all(ended(number) for number in started.read_text().split())
+
+
+def test_only_a_folder_with_a_whole_path_is_searched_for_libreoffice(tmp_path, monkeypatch):
+    """"." in PATH is the folder that somebody happens to stand in."""
+    for folder in ("here", "programs"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "soffice").write_text(f'#!/bin/sh\ntouch "{tmp_path}/{folder}.ran"\nexit 1\n', encoding="utf-8")
+        (tmp_path / folder / "soffice").chmod(0o755)
+    (tmp_path / "in.xls").write_bytes(old.by_hand())
+    monkeypatch.chdir(tmp_path / "here")
+    monkeypatch.setenv("PATH", os.pathsep.join([".", "", str(tmp_path / "programs"), "/usr/bin", "/bin"]))
+    with pytest.raises(Unsupported, match="LibreOffice cannot read this file"):
+        run(tmp_path / "in.xls")
+    assert (tmp_path / "programs.ran").exists() and not (tmp_path / "here.ran").exists()
 
 
 @pytest.mark.parametrize("script", ["exit 1", "exit 0", 'while [ "$1" != "--outdir" ]; do shift; done; mkdir -p "$2"; echo no zip > "$2/in.xlsx"'])
@@ -595,6 +798,32 @@ def test_a_file_that_points_in_circles_is_refused(tmp_path):
         run(tmp_path / "in.xls")
 
 
+def with_a_longer_table(data):
+    """A file of more than 7 MB has a second page that says where its table of sectors lies. Here all of it stands on that page."""
+    data = bytearray(data)
+    page = (len(data) - 512) // 512
+    data += data[76 : 76 + 109 * 4].ljust(508, b"\xff") + struct.pack("<I", 0xFFFFFFFE)
+    data[76 : 76 + 109 * 4] = b"\xff" * (109 * 4)
+    struct.pack_into("<II", data, 68, page, 1)
+    return data, page
+
+
+def test_the_container_of_a_large_file_is_read(tmp_path):
+    data, page = with_a_longer_table(old.by_hand(5100))
+    assert xls.Container(bytes(data)).read("Workbook") == xls.Container(old.by_hand(5100)).read("Workbook")
+    struct.pack_into("<I", data, 512 * (page + 1) + 508, page)  # the page is followed by itself
+    with pytest.raises(Unsupported, match="damaged"):
+        xls.Container(bytes(data))
+
+
+@pytest.mark.parametrize("at, value", [(30, 7), (44, 5), (48, 1 << 20)], ids=["the size of a sector", "the length of the table", "the place of the folder"])
+def test_a_container_with_a_wrong_number_is_refused(at, value):
+    data = bytearray(old.by_hand())
+    struct.pack_into("<H" if at == 30 else "<I", data, at, value)
+    with pytest.raises(Unsupported, match="damaged"):
+        xls.Container(bytes(data))
+
+
 def test_a_workbook_that_is_cut_is_refused(tmp_path):
     (tmp_path / "in.xls").write_bytes(old.by_hand())
     with pytest.raises(Unsupported, match="damaged"):
@@ -618,3 +847,5 @@ def test_a_long_list_of_texts_is_read_across_its_pieces():
     second = b"\0s" + bytes(4) + struct.pack("<HBI", 3, 4, 3) + b"abc" + b"\1"
     third = b"\2\3" + struct.pack("<HB", 0, 0)
     assert _Texts([first, second, third]).all() == ["Quill", "Étés", "abc", ""]
+    sign = "\U0001f600".encode("utf-16-le")
+    assert _Texts([struct.pack("<IIHB", 1, 1, 2, 1) + sign[:2], b"\1" + sign[2:]]).all() == ["\U0001f600"]

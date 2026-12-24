@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import re
+import signal
 import sys
+import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -111,8 +115,39 @@ def _names_known(finder: Finder) -> int:
     return sum(known.kind in NAME_KINDS for known in finder.labels.originals.values())
 
 
+@contextlib.contextmanager
+def _tidy_when_stopped() -> Iterator[None]:
+    """A signal that ends the command also ends the programs it started and takes away their copies of the source.
+
+    By itself Python stops at once then, and only Ctrl+C lets everything put its things away.
+    """
+    signals = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)]
+    if threading.current_thread() is not threading.main_thread():  # only there Python can listen to them
+        signals = []
+    before = {number: signal.getsignal(number) for number in signals}
+    before = {number: old for number, old in before.items() if old not in {signal.SIG_IGN, None}}  # nohup wants the command to go on
+
+    def stop(number: int, _) -> None:
+        for one in before:
+            signal.signal(one, signal.SIG_IGN)  # a second one would stop the tidying
+        raise SystemExit(128 + number)
+
+    try:
+        for number in before:
+            signal.signal(number, stop)
+        yield
+    finally:
+        for number, old in before.items():
+            signal.signal(number, old)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    with _tidy_when_stopped():
+        return _all(args)
+
+
+def _all(args: argparse.Namespace) -> int:
     args.output = Path(args.output_text) if args.output_text else None  # a path forgets the slash behind a folder
     try:
         finder = _finder(args)

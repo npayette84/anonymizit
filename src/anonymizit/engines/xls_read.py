@@ -22,6 +22,7 @@ _FORMULA, _RESULT, _MORE, _ARRAY, _WHAT_IF = 0x06, 0x207, 0x3C, 0x221, 0x236
 _NUMBER, _SHORT, _SHORTS, _TRUTH = 0x203, 0x27E, 0xBD, 0x205
 _TEXT, _OLD_TEXTS, _ALL_TEXTS = 0xFD, {0x204, 0xD6}, 0xFC
 _ERRORS = {0x00: "#NULL!", 0x07: "#DIV/0!", 0x0F: "#VALUE!", 0x17: "#REF!", 0x1D: "#NAME?", 0x24: "#NUM!", 0x2A: "#N/A"}
+_COLOUR_RULES, _INPUT_RULE, _NAME = {0x1B1, 0x87A}, 0x1BE, 0x18
 _CELLS, _CHART = 0x10, 0x20
 _PART_INSIDE = -1  # no number of the format: the beginning of a part inside another one
 
@@ -49,6 +50,8 @@ class OldSheet:
     arrays: set[Place] = field(default_factory=set)  # the cells whose formula fills others
     what_ifs: dict[Place, WhatIf] = field(default_factory=dict)
     frozen: tuple[int, int, Place] | None = None  # columns and rows that stay when somebody scrolls, and the first cell that moves
+    colour_rules: int = 0
+    input_rules: list[Place] = field(default_factory=list)  # what may be typed: the first cell of each rule
     with_errors: set[Place] = field(default_factory=set)  # formulas with an error like #REF! typed into them
 
     def filled(self, place: Place) -> bool:
@@ -60,6 +63,7 @@ class OldSheet:
 class OldBook:
     sheets: list[OldSheet]
     starts_1904: bool = False
+    names: int = 0  # names for cells and values that somebody made
     as_shown: bool = False  # formulas count with the digits a cell shows
 
 
@@ -113,6 +117,8 @@ def _book(data: bytes) -> OldBook:
             texts.append(body)
             kind = _ALL_TEXTS
         before = kind
+        if kind == _NAME:
+            book.names += _is_a_name(body)
         if kind == _PRECISION:
             book.as_shown = body[:1] == b"\0"
     texts = _Texts(texts).all() if texts else []
@@ -152,7 +158,7 @@ class _Texts:
             text = piece.decode("utf-16-le" if wide else "latin-1", "surrogatepass")
             count -= len(piece) // (1 + wide)
             out += text
-        return out
+        return out.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")  # one sign can be cut in two
 
     def all(self) -> list[str]:
         out = []
@@ -202,6 +208,26 @@ def _words(body: bytes) -> str:
     return body[1:].decode("utf-16-le" if body[0] & 1 else "latin-1", "replace")
 
 
+def _is_a_name(body: bytes) -> bool:
+    """Not one that Excel made itself, also for a function newer than the format, and not a function of a macro."""
+    flags, letters, size = struct.unpack_from("<HxBH", body)
+    name = _words(body[14 : 15 + letters * (1 + (body[14] & 1))])
+    return bool(size) and not flags & 0x2E and not name.startswith("_xl")
+
+
+def _input_rule(body: bytes) -> Place | None:
+    """Where a rule for what may be typed begins. None for one that allows everything and says nothing."""
+    at, says = 4, False
+    for _ in range(4):  # the titles and messages. One without letters is written as a zero
+        size, wide = struct.unpack_from("<HB", body, at)
+        says |= any(body[at + 3 : at + 3 + size * (1 + (wide & 1))])
+        at += 3 + size * (1 + (wide & 1))
+    for _ in range(2):  # the formulas
+        at += 4 + struct.unpack_from("<H", body, at)[0]
+    count, row, _, column = struct.unpack_from("<4H", body, at)
+    return (row + 1, column + 1) if count and (body[0] & 0xF or says) else None
+
+
 def _sheet(data: bytes, at: int, texts: list[str]) -> OldSheet:
     sheet, last = OldSheet(), (0, 0)
 
@@ -228,6 +254,10 @@ def _sheet(data: bytes, at: int, texts: list[str]) -> OldSheet:
         elif kind == _PANES and is_frozen:
             across, down, row, column = struct.unpack_from("<4H", body)
             sheet.frozen = across, down, (row + 1, column + 1)
+        elif kind in _COLOUR_RULES:
+            sheet.colour_rules += 1
+        elif kind == _INPUT_RULE:
+            sheet.input_rules += [place for place in [_input_rule(body)] if place]
         elif kind == _FORMULA:
             row, column = struct.unpack_from("<HH", body)
             last = row + 1, column + 1

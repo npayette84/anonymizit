@@ -336,6 +336,14 @@ class Values:
             pass
         return out
 
+    def readers(self, cells: set[Cell]) -> set[Cell]:
+        """These cells, and every formula that builds on one of them."""
+        out, filled_by = set(cells), self.book._spilled
+        for cell in self.order() if out else ():
+            if cell not in out and any(other in out or filled_by.get(other) in out for area in self.areas_read(cell) for other in self.book.cells(area)):
+                out.add(cell)
+        return out
+
     def _areas(self, node: Node, at: At, out: list[Area], depth: int) -> None:
         for place in places_in(node):
             try:

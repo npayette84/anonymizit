@@ -24,7 +24,7 @@ from ..spelling import in_words
 from .office import Paragraph
 from .ooxml import XML_SPACE, Package
 from .sheet_hidden import XM
-from .sheet_read import MAIN, Workbook, decoded, is_sheet_part, local, reads_elsewhere, strings_part
+from .sheet_read import MAIN, Workbook, decoded, is_sheet_part, local, reads_elsewhere, strings_part, take_out
 
 _CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3}|[A-Za-z&])")
 # "#,##0.00" and "yyyy-mm-dd" say how a number looks. They stand in TEXT().
@@ -179,6 +179,7 @@ class Texts:
             if isinstance(value, str) and value.strip():
                 self._contexts[value].add("")
         self._moved: set[str] = set()
+        self.rules_gone = 0
         self.long_lists = 0  # taken out, because their labels made them too long
         self.sheets: dict[str, str] = {}
         self.names: dict[str, str] = {}
@@ -609,6 +610,11 @@ def formula_places(package: Package) -> Iterator[tuple[object, bool]]:
                 yield element, local(element) in {"formula1", "formula2"} or local(element.getparent()) in {"formula1", "formula2"}
 
 
+def owner_of(element):
+    """The rule, the small chart or the name that a formula belongs to. A column of a table can stay without its formula."""
+    return next((e for e in element.iterancestors() if local(e) in {"cfRule", "dataValidation", "sparkline", "sparklineGroup"}), element)
+
+
 def write_formulas(workbook: Workbook, texts: Texts) -> None:
     package = workbook.package
     tables = {name: table for name, table in workbook.tables}
@@ -627,12 +633,10 @@ def write_formulas(workbook: Workbook, texts: Texts) -> None:
             if reads_elsewhere(element.text) or workbook.uses_gone(element.text):
                 raise NotReadable("another file")
             element.text = texts.formula(element.text, owners.get(id(element.getroottree().getroot())), as_list=as_list)
-            if as_list and element.text.startswith('"') and len(element.text) > _LONGEST_LIST:
-                texts.long_lists += 1
-                raise NotReadable("Excel does not open a list that is this long")
+            if as_list and element.text.startswith('"') and len(element.text) > _LONGEST_LIST:  # Excel does not open it
+                texts.long_lists += take_out(owner_of(element))
         except NotReadable:
-            holder = element.getparent()
-            (holder if local(element) != "definedName" else element).getparent().remove(holder if local(element) != "definedName" else element)
+            texts.rules_gone += take_out(owner_of(element))
     root = package.xml[workbook.main]
     for i, part in enumerate(root.iterfind(f"{MAIN}sheets/{MAIN}sheet")):
         part.set("name", texts.sheet(workbook.parts[i].name))
