@@ -300,6 +300,7 @@ def test_ctrl_c_twice_leaves_nothing(tmp_path):
     time.sleep(0.05)
     process.send_signal(signal.SIGINT)
     _, errors = process.communicate(timeout=30)
+    errors = [line for line in errors.splitlines() if "[W:onnxruntime:" not in line]  # on some computers it says that it doesn't know the graphics card
     assert process.returncode == 0 and not errors and not list(tmp_path.iterdir())
 
 
@@ -337,6 +338,21 @@ def test_a_second_page_takes_over(page, server):
     page.ask("GET", page.work, status=410)
     assert not list(server.folder.rglob("*.txt"))
     assert second.ask("GET", second.work)["files"] == []
+
+
+def test_a_second_look_that_is_quicker_than_its_news(page, server):
+    """The worker can have replaced the first result by the time that the server reads that it will."""
+    number = page.add("a.txt", NOTE)
+    link = page.run()["files"][0]["download"]
+    work = server.work
+    work.state = "running"
+    server._note(work, "again", [number])
+    assert page.send("GET", link)[0] == 404
+    server._note(work, "start", number)
+    server._note(work, "done", number, {"replaced": 1, "review": [], "limits": [], "text": ""})
+    work.state = "done"
+    status, _, data = page.send("GET", page.ask("GET", page.work)["files"][0]["download"])
+    assert status == 200 and b"Jane" not in data
 
 
 def test_a_page_that_is_never_heard_again(page, server, monkeypatch):

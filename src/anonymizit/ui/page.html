@@ -204,7 +204,7 @@ const KINDS = {
   "job-titles": "Job titles", "amounts": "Amounts of money in text", "percentages": "Percentages and rates in text", "dates": "Full dates in text", "periods": "Years, quarters and months",
   "references": "Contract, file and invoice numbers", "courses": "Course numbers", "counts": "Headcounts and other counts", "numbers": "Other numbers in text", "cell-numbers": "Numbers in spreadsheets, charts and macros",
 };
-let work, info = {}, files = [], logos = [], skipped = [], lost = [], running = false, starting = false, uploading = 0, timer, tries = 0, done = 0, ran = "", chosen = {};
+let work, info = {}, files = [], logos = [], skipped = [], lost = [], running = false, starting = false, uploading = 0, timer, looks = 0, tries = 0, done = 0, ran = "", chosen = {};
 const pictures = new Set(), hideToo = new Set(), spots = new Set(), unsaved = new Set();
 
 function el(tag, props = {}, ...inside) {
@@ -412,11 +412,13 @@ async function run() {
 
 async function look() {
   clearTimeout(timer);
+  const mine = ++looks;  // an answer that comes after a newer question is out of date
   let now;
   try {
     now = await api("GET", `work/${work}`);
+    if (mine !== looks) return;
   } catch (error) {
-    if (!work) return;
+    if (!work || mine !== looks) return;
     if (error.status) {
       alertUser(error.message);
       running = false; $("progress").hidden = true; $("status").textContent = "";

@@ -120,12 +120,16 @@ class Work:
         for file in self.files.values():
             file.update(state="waiting", message="", output="", download="", report=None)
 
+    def unlink(self, number: int, **news: str) -> None:
+        """Nobody can get the result of one file any more."""
+        self.links = {secret: one for secret, one in self.links.items() if one[0] != self.outputs.get(number)}
+        self.files[number].update({"download": "", "report": None} | news)
+
     def drop(self, number: int, **news: str) -> None:
         """The result of one file goes, with every link to it."""
+        self.unlink(number, **news)
         if output := self.outputs.get(number):
-            self.links = {secret: one for secret, one in self.links.items() if one[0] != output}
             _gone(output)
-        self.files[number].update({"download": "", "report": None} | news)
 
     def _without_zip(self) -> None:
         zipped = self.folder / "all.zip"
@@ -287,7 +291,7 @@ class Server(ThreadingHTTPServer):
         if what == "again":
             work.message = f"Names were found in a later file. Looking for them in {'an earlier one' if len(rest[0]) == 1 else f'{len(rest[0])} earlier ones'} too."
             for number in rest[0]:  # these results still hold a name that is known by now
-                work.drop(number, state="waiting")
+                work.unlink(number, state="waiting")  # the worker replaces the file, and may have done so already
         elif what == "stopped":
             self._over(work, rest[0])
         elif what == "finished":
