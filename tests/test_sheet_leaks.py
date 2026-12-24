@@ -818,6 +818,12 @@ def test_a_name_in_codes_in_a_formula_stops_the_file(go):
         go([["Client", "Amount"], ["Quill Demo", 5100], [None, ('=IF(A2="Qu_x0069_ll Demo",1,0)', 1)]], hide_details=False, **KNOWN)
 
 
+def test_many_formulas_with_codes_end(go):
+    start = time.process_time()
+    go([["Item", "Amount"], *([f"Line {i}", (f'=LEN("_x0041_ {i}")', 9)] for i in range(3000))], hide_details=False)
+    assert time.process_time() - start < 30
+
+
 def test_codes_inside_codes_end():
     text = "A"
     for _ in range(12):
