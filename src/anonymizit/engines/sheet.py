@@ -31,7 +31,7 @@ from . import sheet_pivots
 from .ooxml import Package, drop, local, open_clean
 from .sheet_charts import write_charts
 from .sheet_hidden import SETTING, WORDS, clean_structure
-from .sheet_read import MAIN, Reader, Workbook, is_sheet_part
+from .sheet_read import MAIN, Reader, Workbook, is_sheet_part, spell_out
 from .sheet_text import Texts, formula_places, looks_like_format, write_formulas, write_texts
 
 _SHOWN = 8  # places that the report names before it only counts
@@ -412,6 +412,7 @@ def _seed(package: Package) -> bytes:
 
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report, seed: bytes | None = None) -> None:
     package = open_clean(source, ".xlsm" if source.suffix.lower() == ".xlsm" else ".xlsx", report)  # an .xls can be an .xlsx with the wrong name
+    spell_out(package)
     macros = sheet_macros.take(package, finder, settings, report)
     pivots = sheet_pivots.Pivots(package, report)
     hidden.clean_properties(package, report)
