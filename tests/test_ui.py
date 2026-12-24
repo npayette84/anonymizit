@@ -300,6 +300,7 @@ def test_ctrl_c_twice_leaves_nothing(tmp_path):
     time.sleep(0.05)
     process.send_signal(signal.SIGINT)
     _, errors = process.communicate(timeout=30)
+    errors = [line for line in errors.splitlines() if "[W:onnxruntime:" not in line]  # on some computers it says that it doesn't know the graphics card
     assert process.returncode == 0 and not errors and not list(tmp_path.iterdir())
 
 
