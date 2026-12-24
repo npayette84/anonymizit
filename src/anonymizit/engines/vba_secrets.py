@@ -136,12 +136,16 @@ _KEYED = re.compile(
 )
 
 
+# @password and {0} are places that the program fills in.
+_PLACE = re.compile(r"[@:?]\w*|%\w*%?|[({\[].*|[?=:.…)}\]]+")
+
+
 def without_keyed(text: str, hide: Callable[[str, str], str]) -> str:
     """?user=jdoe&pwd=maple7, {"password": "maple7"} and <password>maple7</password>. hide gets the kind and the value."""
     def change(found: re.Match) -> str:
         group = "told" if found["told"] else "v"
         value = found[group]
-        if not any(c.isalnum() for c in value) or value[0] in "@:?%{[(":  # @password is a place that the program fills in
+        if _PLACE.fullmatch(value) or not any(c.isalnum() for c in value) and (found["user"] or len(value) < 2):
             return found[0]
         at = found.start(group) - found.start()
         return found[0][:at] + hide("user" if found["user"] else "secret", value) + found[0][at + len(value) :]
