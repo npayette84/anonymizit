@@ -339,6 +339,21 @@ def test_a_second_page_takes_over(page, server):
     assert second.ask("GET", second.work)["files"] == []
 
 
+def test_a_second_look_that_is_quicker_than_its_news(page, server):
+    """The worker can have replaced the first result by the time that the server reads that it will."""
+    number = page.add("a.txt", NOTE)
+    link = page.run()["files"][0]["download"]
+    work = server.work
+    work.state = "running"
+    server._note(work, "again", [number])
+    assert page.send("GET", link)[0] == 404
+    server._note(work, "start", number)
+    server._note(work, "done", number, {"replaced": 1, "review": [], "limits": [], "text": ""})
+    work.state = "done"
+    status, _, data = page.send("GET", page.ask("GET", page.work)["files"][0]["download"])
+    assert status == 200 and b"Jane" not in data
+
+
 def test_a_page_that_is_never_heard_again(page, server, monkeypatch):
     page.add("note.txt", NOTE)
     monkeypatch.setattr(ui, "IDLE", 0)
