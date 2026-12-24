@@ -215,6 +215,21 @@ def test_two_who_sign_together_do_not_become_one_person():
     assert clean(text) == "COMPANY_1 co-signent le bail.\nLe Locataire paie le loyer chaque mois."
 
 
+@pytest.mark.parametrize("hyphen", ["\u2011", "\u2010", "-\u200b", "\u00ad-"])
+def test_a_course_number_with_an_odd_hyphen(hyphen):
+    text = f"Le cours DRT{hyphen}1234 est offert.\nDans DRT{hyphen}1234, sa première partie porte sur les contrats."
+    assert clean(text, hide_details=False) == text
+
+
+def test_a_name_from_an_earlier_file_does_not_become_a_course():
+    """Hidden once too often is better than a name that shows."""
+    finder = Finder(Settings(find_names=False, hide_details=False, known_names=["NKRT360 Inc."]))
+    texts = ["Dans DRT1234, sa première partie porte sur les contrats.", "Le cours NKRT360 et le cours DRT1234 sont offerts."]
+    for text in texts:
+        finder.learn([Block(text)])
+    assert finder.clean(texts[1]) == "Le cours COMPANY_1 et le cours COMPANY_2 sont offerts."
+
+
 def test_a_group_number_does_not_hide_the_course():
     text = "Le cours DRT1234 est offert.\nGroupes : DRT1234-01, DRT1234-02"
     assert clean(text, hide_details=False) == text

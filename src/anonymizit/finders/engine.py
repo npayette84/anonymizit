@@ -9,7 +9,7 @@ from itertools import islice
 from ..errors import AnonymizitError
 from ..labels import CHANCE_KINDS, NAME_KINDS, Known, Labels, company_core, plain
 from ..settings import Settings
-from ..spelling import Search, squashed, tidied
+from ..spelling import Search, View, squashed, tidied
 from . import cells, courses, gliner, names, patterns, titles
 from .base import Block, Span, merge
 
@@ -82,6 +82,7 @@ class Finder:
         self._everyday: set[str] = set()
         self._courses: set[tuple[str, str]] = set()  # numbers that were called a course, like DRT and 1234
         self._teaching = False  # whether a text was about students or teachers
+        self._letters: set[str] = set()  # capitals that stood alone, so that they can be a name
         self.uses_models = self._want_models()
         self.uses_gliner = settings.find_names is not False and gliner.available()
         self._answers: dict[str, list[Span]] = {}  # what GLiNER found in each text
@@ -109,6 +110,7 @@ class Finder:
                 continue
             label = self.labels.label(kind, first)
             for value in [first, *others]:
+                self._letters |= courses.alone([value])
                 self._alias(kind, label, value, listed=True)
 
     def _alias(self, kind: str, label: str, value: str, listed: bool = False) -> None:
@@ -136,8 +138,7 @@ class Finder:
 
     # --- reading ---------------------------------------------------------------------------
 
-    def _detect(self, block: Block, lang: str) -> list[Span]:
-        view = tidied(block.text)
+    def _detect(self, block: Block, view: View, lang: str) -> list[Span]:
         text = view.text
         spans = patterns.always(text)
         spans += names.named(text) + names.cities(text)
@@ -156,26 +157,29 @@ class Finder:
         if block.cell:
             # The dates in the other cells stay, because formulas count with them. So "March 2024" above a column tells nothing new.
             spans = [s for s in spans if not (s.kind == "DATE" and _PERIOD.fullmatch(s.value))]
-        return [replace(s, start=start, end=end) for s in spans for start, end in [view.original(s.start, s.end)]]
+        return spans
 
     def learn(self, blocks: Iterable[Block]) -> None:
         blocks = [b for b in dict.fromkeys(blocks) if b.text.strip()]
         overall = names.language("\n".join(b.text for b in blocks))
+        views = {block: tidied(block.text) for block in blocks}
         for block in blocks:
-            self._courses |= courses.called(block.text, self.settings.hide_details)
+            self._courses |= courses.called(views[block].text, self.settings.hide_details)
             self._teaching = self._teaching or bool(courses.TEACHING.search(block.text))
             self._everyday.update(re.findall(r"(?<![\w@./-])[a-zà-öø-ÿ][\w'’-]+(?![\w@/])", block.text))
         if self.uses_gliner:
             # All at once, because the model is much faster with several texts together.
-            unread = dict.fromkeys(tidied(b.text).text for b in blocks if b not in self._cache and self._for_gliner(b))
+            unread = dict.fromkeys(views[b].text for b in blocks if b not in self._cache and self._for_gliner(b))
             self._answers.update(gliner.read([text for text in unread if text not in self._answers], self.settings.hide_details))
-        new = []
+        self._letters |= courses.alone(view.text for view in views.values())
         for block in blocks:
             if block in self._cache:
                 continue
-            self._cache[block] = self._detect(block, names.language(block.text, overall))
-            new.append(block)
-        self._correct_courses(new)
+            view = views[block]
+            spans = self._detect(block, view, names.language(block.text, overall))
+            # This waits until the whole document is read, because the letters of a course can stand alone somewhere, as a name.
+            spans = courses.corrected(view.text, spans, self._courses, self._letters, self._teaching, self.settings.hide_details)
+            self._cache[block] = [replace(s, start=start, end=end) for s in spans for start, end in [view.original(s.start, s.end)]]
         votes: dict[str, Counter] = defaultdict(Counter)
         for block in blocks:
             for span, _ in self._to_learn(block):
@@ -195,16 +199,6 @@ class Finder:
                     defined = _DEFINED.match(block.text, span.end)
                     if defined and not self._role_word(defined.group("v")):
                         self._alias("COMPANY", label, defined.group("v"))
-
-    def _correct_courses(self, blocks: list[Block]) -> None:
-        """A course number is no company. This waits until the whole document is read, because its letters can stand alone somewhere, as a name."""
-        with_codes = [block for block in blocks if courses.CODE.search(block.text)]
-        if not with_codes:
-            return
-        listed = [known.value for known in self.labels.originals.values() if known.kind in NAME_KINDS]
-        can_be_names = courses.alone([*listed, *(block.text for block in blocks)])
-        for block in with_codes:
-            self._cache[block] = courses.corrected(block.text, self._cache[block], self._courses, can_be_names, self._teaching, self.settings.hide_details)
 
     @staticmethod
     def _for_gliner(block: Block) -> bool:
