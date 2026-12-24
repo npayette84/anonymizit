@@ -22,7 +22,7 @@ If you cannot do a step, such as resolving a thread or merging, say which one an
   - `formula.py` reads a formula, `book.py` and `functions.py` work it out, `follow.py` says by how much a cell moves when a typed number moves.
   - `pivot.py` says which lines of its source each cell of a pivot table stands for. `order.py` keeps its lines where they are when Excel sorts it again.
   - `infer.py` finds totals and differences that somebody typed. `plan.py` picks the gaps that stay and the numbers that move, and `shifts.py` solves that with fractions.
-- `src/anonymizit/finders/`: what has to go. `engine.py` reads the whole document before it answers. `cells.py` is for the cells of a workbook, where no sentence helps. `gliner.py` asks the GLiNER model, which `download.py` fetches.
+- `src/anonymizit/finders/`: what has to go. `engine.py` reads the whole document before it answers. `cells.py` is for the cells of a workbook, where no sentence helps. `gliner.py` asks the GLiNER model, which `download.py` fetches. `courses.py` takes course numbers out of the names that the models find.
 - `src/anonymizit/spelling.py`: finds a known name that is written another way. `codes.py`: QR codes and barcodes.
 - `src/anonymizit/screen.py`, `faces.py`, `tracks.py`, `sound.py`: the parts of the video engine.
 - `tests/test_leaks.py` and `tests/test_sheet_leaks.py`: every leak that was found once. A new one gets a test here with its fix.

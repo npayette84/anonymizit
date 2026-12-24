@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import pairwise
 
 from ..errors import AnonymizitError, Unsupported
-from ..finders import Block, Finder, names, patterns
+from ..finders import Block, Finder, courses, names, patterns
 from ..finders.base import merge
 from ..finders.engine import all_ordinary
 from ..labels import NAME_KINDS
@@ -102,7 +102,8 @@ class _Names:
         self._at: dict[str, list[str]] = defaultdict(list)
         self._pieces: set[str] = set()  # 3M and TD are in too many words, so they only count between capitals and digits
         for known in finder.labels.originals.values():
-            letters = squashed(known.value) if known.kind in NAME_KINDS else ""
+            # KPMG360 can have been taken for a course number, which is a reference.
+            letters = squashed(known.value) if known.kind in NAME_KINDS or (known.kind == "REFERENCE" and courses.CODE.fullmatch(known.value)) else ""
             if len(letters) >= 4 and not letters.isdigit():
                 self._at[letters[:4]].append(letters)
             elif 2 <= len(letters) < 4 and not letters.isdigit():
