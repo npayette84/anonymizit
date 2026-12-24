@@ -333,8 +333,12 @@ def test_a_file_with_a_sign_in_its_name(tmp_path):
 
 
 def test_a_variable_with_the_name_of_the_project(go):
-    code = "Sub Update()\nEnd Sub\nSub Go()\nDim MyProject As Object\nMyProject.Update\nEnd Sub\n"
-    assert "\nMyProject.Update\n" in go(code, built={"name": "MyProject"}).code
+    """It hides the project from its own macro, its module or everybody, depending on where it is declared."""
+    for held, other, kept in (("Dim MyProject As Object", "", (True, False, False)), ("", "Private MyProject As Object", (True, True, False)), ("", "Public MyProject As Object", (True, True, True))):
+        code = f"{other}\nSub Update()\nEnd Sub\nSub Go()\n{held}\nMyProject.Update\nEnd Sub\nSub Too()\nMyProject.Update 2\nEnd Sub\n"
+        out = go(code, built={"name": "MyProject"}, modules={"Module2": "Sub Three()\nMyProject.Module1.Update 3\nEnd Sub\n"}).code
+        assert tuple(line in out for line in ("\nMyProject.Update\n", "\nMyProject.Update 2", "\nMyProject.Module1.Update 3")) == kept
+        assert out.count("VBAProject.") == kept.count(False)
 
 
 @pytest.mark.parametrize("name", ["MyProject", "BorealTools"])
