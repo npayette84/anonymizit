@@ -67,6 +67,18 @@ class Workbook:
     turned: int = 0  # formulas that had to become plain values
     gone: set[str] = field(default_factory=set)  # names that stood for something in another file
 
+    def type_in(self, cell: Cell) -> None:
+        """The formula goes, and what it showed becomes a typed value."""
+        sheet, place = self.book.sheets[cell[0]], cell[1:]
+        element = self.parts[cell[0]].cells[place]
+        for written in element.findall(f"{MAIN}f"):
+            element.remove(written)
+        del sheet.formulas[place]
+        value = self.saved.pop(cell, None)
+        if value is not None:
+            sheet.values[place] = value
+        self.turned += 1
+
     def uses_gone(self, text: str) -> bool:
         return _uses(text, self.gone)
 
@@ -128,10 +140,17 @@ def _named(text: str) -> set[str]:
         return set()
 
 
-def _uses(text: str, gone: set[str]) -> bool:
+def asks_a_pivot(text: str) -> bool:
+    try:
+        return "GETPIVOTDATA" in text.upper() and any(p.function == "GETPIVOTDATA" for p in pieces(text))
+    except NotReadable:
+        return False
+
+
+def _uses(text: str, gone: set[str], functions: set[str] = _GONE) -> bool:
     """The name of a range in another file, a pivot table or a data cube. None of them is in the result."""
     try:
-        return any(p.function in _GONE for p in pieces(text) if p.kind == "function") or not gone.isdisjoint(_named(text))
+        return any(p.function in functions for p in pieces(text) if p.kind == "function") or not gone.isdisjoint(_named(text))
     except NotReadable:
         return False
 
@@ -249,7 +268,9 @@ class Reader:
                 sheet.values[row, column] = value
             return
         formula = self._formula(written, row, column, shared, filled)
-        if formula is None or _uses(formula.text, self.gone):
+        # In a cell of its own, GETPIVOTDATA waits here for sheet_pivots.py to say which cell it reads.
+        waits = formula is not None and not formula.fills and asks_a_pivot(formula.text)
+        if formula is None or _uses(formula.text, self.gone, _GONE - {"GETPIVOTDATA"} if waits else _GONE):
             # What it showed becomes a typed value, and is then treated like one.
             cell.remove(written)
             self.turned += 1
@@ -338,4 +359,4 @@ def is_sheet_part(package: Package, name: str) -> bool:
     return root is not None and isinstance(root.tag, str) and root.tag.startswith(MAIN)
 
 
-__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "by_kind", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "strings_part"]
+__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "asks_a_pivot", "by_kind", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "strings_part"]

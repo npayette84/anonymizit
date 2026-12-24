@@ -36,10 +36,10 @@ _LONGEST_LIST = 257  # with its quotes
 _LONGEST = {"promptTitle": 32, "errorTitle": 32, "error": 225}
 _COUNTS = {"<", ">", "<=", ">=", "+", "-", "*", "/", "^", "%"}
 _LONGEST_NAME = 80
-_DAYS_LATE = re.compile(r"(?:0|1|31|61|91|121|181) ?(?:-|–|to|à) ?\d{2,3}(?: (?:days|jours|d|j))?|(?:over|plus de|>) ?\d{1,3}(?: (?:days|jours))?|\d{1,3} ?\+(?: (?:days|jours))?", re.I)
+_DAYS_LATE = re.compile(r"\d\d? ?(?:-|–|to|à) ?\d\d?|(?:0|1|31|61|91|121|181) ?(?:-|–|to|à) ?\d{2,3}(?: (?:days|jours|d|j))?|(?:over|plus de|>) ?\d{1,3}(?: (?:days|jours))?|\d{1,3} ?\+(?: (?:days|jours))?", re.I)
 _LABELLED = re.compile(r"(?P<head>[^:\n]{2,40}?)\s?:\s+(?P<v>[^\n]{2,80})")
 # What Excel itself calls things.
-_DEFAULT = re.compile(r"(?:sheet|feuil|feuille|table|tableau|chart|graph(?:ique)?|column|colonne|name|print[ _]area|zone[ _]d[ _]impression|print[ _]titles)[ _]?\d{0,4}", re.I)
+_DEFAULT = re.compile(r"(?:sheet|feuil|feuille|table|tableau|chart|graph(?:ique)?|groupe?|column|colonne|name|print[ _]area|zone[ _]d[ _]impression|print[ _]titles)[ _]?\d{0,4}", re.I)
 
 
 def looks_like_format(text: str) -> bool:
@@ -111,9 +111,13 @@ def _limits(text: str) -> set[int]:
     return out
 
 
+# And what stands around a pivot table.
+_OF_PIVOT = re.compile(r"(?:row|column) labels|grand total|total result|\((?:all|blank|empty|multiple items|tous|vide|plusieurs éléments)\)|étiquettes de (?:lignes|colonnes)|total général", re.I)
+
+
 def says_nothing(text: str) -> bool:
-    """"Client" and "Project manager" above a column, "31-60" above what is that many days late, or "Sheet1"."""
-    return bool(name_head(text) or _DAYS_LATE.fullmatch(text.strip()) or _DEFAULT.fullmatch(text.strip()))
+    """"Client" and "Project manager" above a column, "31-60" above what is that many days late or years old, or "Sheet1"."""
+    return bool(name_head(text) or _DAYS_LATE.fullmatch(text.strip()) or _DEFAULT.fullmatch(text.strip()) or _OF_PIVOT.fullmatch(text.strip()))
 
 
 def _is_a_title(value: str) -> bool:
@@ -155,7 +159,7 @@ class Names:
 
     def _note(self, value: str, kind: str | None) -> None:
         text = value.strip()
-        if kind and len(text) <= _LONGEST_NAME and "\n" not in text and any(c.isalpha() for c in text) and not NO_NAME.fullmatch(plain(text)):
+        if kind and len(text) <= _LONGEST_NAME and "\n" not in text and any(c.isalpha() for c in text) and not NO_NAME.fullmatch(plain(text)) and not _OF_PIVOT.fullmatch(text):
             self.kinds.setdefault(value, kind)
 
 

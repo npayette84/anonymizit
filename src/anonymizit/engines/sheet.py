@@ -13,7 +13,7 @@ from pathlib import Path
 from lxml import etree
 
 from ..errors import AnonymizitError
-from ..finders import Finder
+from ..finders import Block, Finder
 from ..finders.patterns import contact_left
 from ..pipeline import stop_on_leaks
 from ..report import Report
@@ -27,6 +27,7 @@ from ..sheets.plan import RESULT, Plan, Planner, is_code, is_number
 from ..spelling import in_words
 from . import office
 from . import office_hidden as hidden
+from . import sheet_pivots
 from .ooxml import Package, drop, local, open_clean
 from .sheet_charts import write_charts
 from .sheet_hidden import SETTING, WORDS, clean_structure
@@ -360,12 +361,13 @@ def check(target: Path, finder: Finder, plan: Plan | None) -> None:
     again = open_clean(target, ".xlsx", Report())
     if set(again.raw) != set(Package(target).raw):
         raise AnonymizitError("a part of the result cannot be read again. Nothing was written.")
-    for part, text in [*_readable(again), *office.everything_readable(again, _is_sheet(again))]:
+    for part, text in [*_readable(again), *sheet_pivots.readable(again), *office.everything_readable(again, _is_sheet(again))]:
         where = "a sheet" if is_sheet_part(again, part) else "a drawing, a chart or another part of the file"
         stop_on_leaks(finder.leaks(text), where)
         stop_on_leaks(contact_left(text.replace(hidden.DEAD_LINK, "")), where)
     for name in again.raw:
         stop_on_leaks(finder.leaks(name), "the name of a part")
+    sheet_pivots.check(again)
     if plan is not None:
         result = Reader(again).read()
         for (number, row, column), value in plan.new.items():
@@ -409,6 +411,7 @@ def _seed(package: Package) -> bytes:
 
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:
     package = open_clean(source, ".xlsx", report)
+    pivots = sheet_pivots.Pivots(package, report)
     hidden.clean_properties(package, report)
     package.tidy()
     clean_structure(package, report)
@@ -418,14 +421,15 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     office.drop_embedded(package)
     package.tidy()
     workbook = Reader(package).read()
+    pivots.prove(workbook)
     if workbook.turned:
         report.add(report.to_review, f"{workbook.turned} formulas read another file, or are written in a way that is not known. What they showed is now a typed value.")
 
     texts = Texts(workbook, finder, settings, report)
     shown = office.Texts(package, _is_sheet(package))
     texts.learn_names()
-    finder.learn([*texts.blocks(), *shown.blocks()])
-    texts.settle([block.text for block in shown.blocks()])
+    finder.learn([*texts.blocks(), *shown.blocks(), *(Block(word, cell=True) for word in pivots.words())])
+    texts.settle([*(block.text for block in shown.blocks()), *pivots.words()])
     texts.rename()
 
     planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", _seed(package))
@@ -449,14 +453,16 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     write_formulas(workbook, texts)
     _clean_links_of_shapes(package, texts)
     result = Reader(package).read()
+    pivots.install(result, texts)
     values, empty = _write_results(result, doubted)
     office.change_text(shown, finder, settings, report)
     write_charts(package, values, texts, settings, report)
+    pivots.write(package, result, values, doubted)
     office.sweep_codes(package, finder, _is_sheet(package))
     office.clean_pictures(package, finder, settings, report)
     _recalculate_on_opening(package, workbook.main)
 
-    _tell(workbook, planner, plan, values, texts, empty, codes, settings, report)
+    _tell(workbook, planner, plan, values, texts, empty, codes, pivots.usual(), settings, report)
     _tell_outside(texts, outside, settings, report)
     package.tidy()
     package.write(target)
@@ -464,7 +470,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     report.checked.append("The result was opened again, and what was found is in none of its parts")
 
 
-def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, texts: Texts, empty: int, codes: dict, settings: Settings, report: Report) -> None:
+def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, texts: Texts, empty: int, codes: dict, usual: set[str], settings: Settings, report: Report) -> None:
     places = _Places(workbook, texts)
     if plan.new:
         report.replaced.update({"NUMBER_MOVED": len(plan.new) - len(codes)} if len(plan.new) > len(codes) else {})
@@ -486,7 +492,7 @@ def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, text
     names, numbers = Counter(), Counter()
     for part, sheet in zip(workbook.parts, workbook.book.sheets):
         for value in dict.fromkeys(v for v in sheet.values.values() if isinstance(v, str) and v.strip()):
-            if value not in texts.named and not says_nothing(value):
+            if value not in texts.named and value not in usual and not says_nothing(value):
                 names[texts.sheet(part.name)] += len(texts.finder.maybe_names(value, cell=True))
                 numbers[texts.sheet(part.name)] += texts.finder.numbers_left(value, cell=True) if settings.hide_details else 0
     if +names:
