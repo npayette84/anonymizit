@@ -31,6 +31,7 @@ _DEAL = (
 _CALLED_A_DEAL = re.compile(_DEAL + r"\W*$", re.I)  # "Invoice", before "ID 88412"
 _BUSINESS = re.compile(_DEAL + _NUMBER_SIGN + r"[\s.:#°º-]*" + _LIST + "$", re.I)
 _OVER_DEALS = re.compile(_DEAL, re.I)
+_HEAD_OF_DEALS = re.compile(r"\s*" + _DEAL + r"\W*(?P<sign>(?:numbers?|num[ée]ros?|nos?|n|id|code|#)\W*)?|(?P<first>numbers?|num[ée]ros?|nos?|n|id|code|#)\W*(?:(?:de|du|d|of|the|la|l)\b\W*)*" + _DEAL + r"\W*", re.I)
 # "Employee file 48213" is about somebody, and "the client's invoice 88412" about a deal.
 _FILE_OF_SOMEBODY = re.compile(
     r"\b(?:dossiers?\s+(?:m[ée]dica(?:l|ux)|rh|personnels?)|(?:patient|employee|student|member|staff|personnel|personal|hr|immigration|permit|medical|health|insurance|tax|inmate|resident|user|customer|client)(?:['’]s?)?\s+(?:files?|records?|cases?|claims?|ref(?:erence)?s?))\b[^.!?]*$", re.I
@@ -142,6 +143,12 @@ def _spelled(text: str) -> str:
 def is_personal(head: str) -> bool:
     """Whether numbers under this heading belong to somebody: "SIN", "Bank account"."""
     return bool(_ABOVE.search(_spelled(head)))
+
+
+def is_over_deals(text: str, numbered: bool) -> bool:
+    """Whether a text is nothing but a heading over contracts, invoices or the like. numbered: "Contract no.", and not "Contract" alone."""
+    found = _HEAD_OF_DEALS.fullmatch(_spelled(text))
+    return bool(found and (found["sign"] or found["first"] or not numbered))
 
 
 def identifies(head: str) -> bool:

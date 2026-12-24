@@ -425,7 +425,8 @@ class Macros:
                 return self._hide("HIDDEN", text, "hidden")
         if len(text) > 3 and self.finder.leaks(new[::-1]):
             return self._hide("HIDDEN", text, "hidden")  # StrReverse("laeroB")
-        return re.sub(r"[^\W\d]\w*", self._inside_a_word, new).replace("█", "#")
+        kept = self.finder.where_kept(new)
+        return re.sub(r"[^\W\d]\w*", lambda m: m[0] if any(start <= m.start() and m.end() <= end for start, end in kept) else self._inside_a_word(m), new).replace("█", "#")
 
     def _user(self, name: str, around: Around, statement: Statement) -> str:
         """Somebody the finder knows keeps the label from the cells."""
@@ -1069,7 +1070,7 @@ def _in_bytes(raw: bytes, finder: Finder, codec: str) -> set[str]:
     wanted: dict[bytes, list[tuple[bytes, str]]] = defaultdict(list)
     for known in finder.labels.originals.values():
         value = known.value.casefold()
-        if len(value) >= _SURE and finder._has_to_go(known) and value not in _OWN_WORDS and not is_program_word(value):
+        if len(value) >= _SURE and finder._has_to_go(known) and value not in _OWN_WORDS and not is_program_word(value) and not finder.shown_anyway(known.kind, known.value):
             for written in {value.encode(way, "replace") for way in ("utf-8", "utf-16-le", codec)}:
                 wanted[written[:_SURE]].append((written, known.label))
     return {label for at in range(len(raw) - _SURE + 1) for written, label in wanted.get(raw[at : at + _SURE], ()) if raw.startswith(written, at)}

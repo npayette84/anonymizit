@@ -179,9 +179,13 @@ class Finder:
         """Whether somebody chose this very value to stay."""
         return bool(self._stays and self._stays.fullmatch(" ".join(value.split())))
 
+    def where_kept(self, text: str) -> list[tuple[int, int]]:
+        """The places of the values that somebody chose to keep."""
+        return [m.span() for m in self._stays.finditer(text)] if self._stays else []
+
     def _without_kept(self, text: str, spans: list[Span]) -> list[Span]:
         """A finding inside a value that stays is none. One that reaches out of it, like "Marie Roy" for "Marie", goes as a whole."""
-        places = [m.span() for m in self._stays.finditer(text)] if self._stays and spans else []
+        places = self.where_kept(text) if spans else []
         out = []
         for span in spans:
             inside = [(start, end) for start, end in places if start < span.end and span.start < end]
@@ -234,7 +238,7 @@ class Finder:
             self._explained |= {plain(s.value) for s in stay if s.detail == "references"}
             if not self.settings.hides("courses"):
                 stay = stay + [Span(*view.original(*m.span()), "REFERENCE", 71, m.group(), detail="courses") for m in courses.CODE.finditer(view.text) if (m["letters"], m["digits"]) in self._courses]
-            self._kept[block] = stay + ([Span(*m.span(), "", 0, m.group(), detail="values") for m in self._stays.finditer(block.text)] if self._stays else [])
+            self._kept[block] = stay + ([Span(start, end, "", 0, block.text[start:end], detail="values") for start, end in self.where_kept(block.text)])
         for block in new if self.settings.keep and self.settings.hide_details else []:
             self._compare(block)
         votes: dict[str, Counter] = defaultdict(Counter)
@@ -307,15 +311,19 @@ class Finder:
 
     # --- answering ---------------------------------------------------------------------------
 
-    def spans(self, text: str, context: str = "", cell: bool = False, aside: bool = False, but: frozenset[str] = frozenset()) -> list[Span]:
-        """Everything to replace in this text, in order, each with its label. but: kinds that stay here for another reason."""
+    def spans(self, text: str, context: str = "", cell: bool = False, aside: bool = False, but: frozenset[str] = frozenset(), numbers_go: bool = False) -> list[Span]:
+        """Everything to replace in this text, in order, each with its label.
+
+        but: kinds that stay here for another reason. numbers_go: also those that somebody keeps in sentences.
+        """
         if not text.strip():
             return []
         block = Block(text, context, cell, aside)
         if block not in self._cache:
             self.learn([block])
+        found = self._cache[block] + ([s for s in self._kept[block] if s.detail in {"amounts", "numbers", "counts"}] if numbers_go else [])
         out = []
-        for span in merge([s for s in self._without_kept(text, self._cache[block]) if s.kind not in but] + self._known(text)):
+        for span in merge([s for s in self._without_kept(text, found) if s.kind not in but] + self._known(text)):
             label = span.label or self.labels.label(span.kind, span.value)
             covered = text[span.start : span.end]
             for value in dict.fromkeys([covered, span.value]):
@@ -327,7 +335,7 @@ class Finder:
 
     def numbers_left(self, text: str, context: str = "", cell: bool = False, found: list[Span] | None = None) -> int:
         """found: what was replaced in this text, when that is known. Reading it again can find a name nobody replaced."""
-        stay = self._details_kept(text, context) + ([Span(*m.span(), "", 0, "") for m in self._stays.finditer(text)] if self._stays else [])
+        stay = self._details_kept(text, context) + [Span(*place, "", 0, "") for place in self.where_kept(text)]
         return patterns.numbers_left(text, [*(self.spans(text, context, cell) if found is None else found), *stay])
 
     def replacement(self, span: Span) -> str:
@@ -377,10 +385,13 @@ class Finder:
         if not text.strip():
             return []
         found = [Span(start, end, known.kind, 0, "", known.label) for start, end, known in self._gone.find(text, self.labels)]
-        found = self._without_kept(text, found)
-        if found and self.stayed:
-            # "March 2024" was replaced in one place, and "4 March 2024" stays in another. A PDF can also cut a kept name in two.
-            bare = str.maketrans("$€£", "   ")
-            shown = [(which == "values", " " + " ".join(value.translate(bare).split()) + " ") for which, value in self.stayed]
-            found = [s for s in found if not any((chosen or s.kind in CHANCE_KINDS) and f" {' '.join(plain(text[s.start : s.end]).translate(bare).split())} " in value for chosen, value in shown)]
-        return sorted({span.label for span in found})
+        return sorted({span.label for span in self._without_kept(text, found) if not self.shown_anyway(span.kind, text[span.start : span.end])})
+
+    def shown_anyway(self, kind: str, value: str) -> bool:
+        """Whether this is a part of something that stays, and so tells nothing new.
+
+        "March 2024" was replaced in one place, and "4 March 2024" stays in another. A PDF can also cut a kept name in two.
+        """
+        bare = str.maketrans("$€£", "   ")
+        value = f" {' '.join(plain(value).translate(bare).split())} "
+        return any((which == "values" or kind in CHANCE_KINDS) and value in f" {' '.join(whole.translate(bare).split())} " for which, whole in self.stayed)

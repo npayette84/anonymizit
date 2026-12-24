@@ -14,7 +14,9 @@ from reportlab.pdfgen import canvas
 
 from anonymizit import AnonymizitError, Settings, anonymize
 from anonymizit.cli import main
+from anonymizit.engines import vba, vba_clean
 from anonymizit.finders import Block, Finder
+from anonymizit.report import Report
 from anonymizit.settings import KEEP
 
 TEXT = (
@@ -369,6 +371,43 @@ def test_a_number_typed_as_a_text_is_a_number_of_a_cell(tmp_path):
     book.save(tmp_path / "in.xlsx")
     rows = cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"cell-numbers"}).output)
     assert [row[1] for row in rows] == ["Price", "12500", "13,700.50"]
+
+
+def test_numbers_in_texts_leave_a_number_typed_as_a_text_alone(tmp_path):
+    book = openpyxl.Workbook()
+    for row in [["Item", "Price", "Note"], ["Work", "12500", "See line 48213 of the list"], ["Rest", "$13,700.50", "Since 2019"], ["Same", "15200", "x"]]:
+        book.active.append(row)
+    book.save(tmp_path / "in.xlsx")
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"numbers", "amounts", "periods"}, keep_values=["15200"])
+    rows = cells(result.output)
+    assert not {"12500", "$13,700.50"} & {row[1] for row in rows} and [row[2] for row in rows[1:3]] == ["See line 48213 of the list", "Since 2019"]
+    assert rows[1][1].isdigit() and rows[3][1] == "15200" and result.report.kept["amounts of money in texts"] == 0
+
+
+def test_a_second_table_below_has_its_own_headings(tmp_path):
+    book = openpyxl.Workbook()
+    for row in [["Name", "Employee ID"], ["Anna", "48213"], [None, None], ["Deal", "Contract no."], ["North", "C-2024-311"], ["South", "C-2024-312"], [None, None], ["Name", "Badge"], ["Eva", "EB-2024-31"]]:
+        book.active.append(row)
+    book.save(tmp_path / "in.xlsx")
+    rows = cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references", "numbers", "cell-numbers"}).output)
+    assert [row[1] for row in rows[4:6]] == ["C-2024-311", "C-2024-312"] and rows[1][1] != "48213" and rows[8][1] != "EB-2024-31"
+
+
+@pytest.mark.parametrize("before", range(9))
+def test_a_kept_name_in_a_macro(before):
+    """Its core, "Boreal", is known as a name and goes. The packed bytes of the macro hold it wherever the whole name stands."""
+    settings = Settings(find_names=False, keep_values=["Boreal Inc."])
+    code = f'Sub Update()\n    {"x" * before} = 1\n    MsgBox "Boreal Inc. paid"\n    MsgBox "Quill Inc. paid"\nEnd Sub\n'.replace("\n     = 1", "")
+    data = vba_clean.clean_project(vba.write(vba.Project(1252, 1, "VBAProject", "", [], [vba.Module("Module1", vba.MODULE, code)])), Finder(settings), settings, Report())
+    text = vba.read(data).modules[0].code
+    assert "Boreal Inc." in text and "Quill" not in text
+
+
+def test_a_kept_name_goes_on_in_the_next_line_of_a_plain_text(tmp_path):
+    lines = "We met Quill Demo Inc. today.\nThe offer of Quill Demo\nInc. was good.\nQuill Demo called Boreal Inc. again.\n"
+    (tmp_path / "in.txt").write_text(lines)
+    out = anonymize(tmp_path / "in.txt", tmp_path / "out.txt", find_names=False, keep_values=["Quill Demo Inc."]).output.read_text()
+    assert out == "We met Quill Demo Inc. today.\nThe offer of Quill Demo\nInc. was good.\nCOMPANY_1 called COMPANY_2 again.\n"
 
 
 def test_amounts_in_texts_leave_the_cells_alone(tmp_path):

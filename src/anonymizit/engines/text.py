@@ -53,8 +53,16 @@ def decode(raw: bytes) -> str:
     raise Unsupported("the letters in this text file cannot be read. Save it as UTF-8 and try again")
 
 
+def _lines(text: str, finder: Finder) -> list[str]:
+    """Line by line, but a value that stays and goes on in the next line is read as one."""
+    ends = [m.end() for m in re.finditer(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]", text)]
+    inside = [place for place in finder.where_kept(text) if re.search(r"\s", text[slice(*place)])]
+    ends = [0, *(at for at in ends if at < len(text) and not any(start < at < end for start, end in inside)), len(text)]
+    return [text[start:end] for start, end in zip(ends, ends[1:])]
+
+
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:
-    lines = decode(source.read_bytes()).splitlines(keepends=True)
+    lines = _lines(decode(source.read_bytes()), finder)
     finder.learn(Block(line) for line in lines)
     out = []
     left = names = 0

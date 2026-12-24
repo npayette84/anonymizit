@@ -13,7 +13,7 @@ from lxml import etree
 from ..finders import Block, Finder, Span
 from ..finders.base import merge
 from ..finders.engine import all_ordinary
-from ..finders.keep import is_birth, is_personal
+from ..finders.keep import is_birth, is_over_deals, is_personal
 from ..labels import NAME_KINDS, plain
 from ..report import Report
 from ..settings import Settings
@@ -178,7 +178,7 @@ class Texts:
         self.named = Names(workbook, remembered, usual).kinds
         self.captions = captions - self.named.keys()  # what Excel calls the groups of a pivot table
         self._contexts: dict[str, set[str]] = defaultdict(set)
-        self._personal_from: dict[tuple[int, int], tuple[int, str] | None] = {}  # where a column begins to be about somebody's numbers
+        self._heads: dict[tuple[int, int], list[tuple[int, str, bool]]] = {}  # where a column begins to be about somebody's numbers, or about deals
         self._known: dict[str, list[Span]] = {}
         self._shapes: dict[str, str] = {}  # "North*", and what it reads now
         self._same: dict[str, str] = {}  # in small letters: how the text reads now
@@ -206,11 +206,15 @@ class Texts:
         if not self.settings.keep or not self.settings.hide_details:
             return near
         # "SIN" at the top of a column counts for every row, also when the texts between are numbers.
-        if (sheet, column) not in self._personal_from:
-            rows = self.labels.texts_below(sheet, column)
-            self._personal_from[sheet, column] = next(((at, text) for at, text in rows if len(text) <= 40 and (is_personal(text) or is_birth(text))), None)
-        head = self._personal_from[sheet, column]
-        return f"{head[1]} | {near}" if head and head[0] < row else near
+        if (sheet, column) not in self._heads:
+            heads = self._heads[sheet, column] = []
+            for n, (at, text) in enumerate(self.labels.texts_below(sheet, column)):
+                personal = len(text) <= 40 and (is_personal(text) or is_birth(text))
+                # A lone "Contract" can be one of the values, so further down only "Contract no." begins another table.
+                if (personal and not (heads and heads[-1][2])) or (not personal and is_over_deals(text, numbered=n > 0)):
+                    heads.append((at, text, personal))
+        head = next((text for at, text, _ in reversed(self._heads[sheet, column]) if at < row), "")
+        return f"{head} | {near}" if head else near
 
     def says_nothing(self, text: str) -> bool:
         """For the text of a cell. "21-30" is a group where a pivot table says so, and a reference everywhere else."""
@@ -254,7 +258,8 @@ class Texts:
             # "5,100" typed as a text: a formula can count with it like with any other number of a cell. Not when it stands under "SIN".
             a_number = not self.settings.hides("cell-numbers") and _AMOUNT_AS_TEXT.fullmatch(text) and (not self.settings.hide_details or not any(map(is_personal, contexts)))
             but = frozenset({"AMOUNT", "NUMBER"} if a_number else ())
-            found = max((self.finder.spans(text, context, cell=True, but=but) for context in contexts), key=lambda spans: sum(s.end - s.start for s in spans))
+            numbers_go = self.settings.hides("cell-numbers") and bool(_AMOUNT_AS_TEXT.fullmatch(text))  # as in every other cell
+            found = max((self.finder.spans(text, context, cell=True, but=but, numbers_go=numbers_go) for context in contexts), key=lambda spans: sum(s.end - s.start for s in spans))
             kind = self.named.get(text)
             if kind and (kind != "JOB_TITLE" or self.settings.hides("job-titles")) and not self.finder.keeps(text):
                 start = len(text) - len(text.lstrip())
