@@ -497,6 +497,6 @@ def test_a_long_sheet_treats_every_row_alike(workbook):
     assert not [n for n in range(1200) if shown[f"E{n + 2}"].value == pytest.approx((40 + n % 7) * (31.5 + n % 5))]
 
 
-@pytest.mark.parametrize("head", ["Condos Sold", "Résidence Principale", "Pont Roulant", "Quartier Général", "Inbound Ocean Freight", "Commercial Flat Roofing", "Frozen Packaged Foods", "Treasury Bond Holdings"])
+@pytest.mark.parametrize("head", ["Condos Sold", "Résidence Principale", "Pont Roulant", "Quartier Général", "Inbound Ocean Freight", "Commercial Flat Roofing", "Frozen Packaged Foods", "Treasury Bond Holdings", "Tour de Contrôle", "Pont de Glace"])
 def test_headings_with_a_trade_in_them_stay(workbook, head):
     assert head in everything(run(workbook([["Item", head], ["May", 812.4]])).output)
