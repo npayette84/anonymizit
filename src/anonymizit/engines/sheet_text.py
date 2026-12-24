@@ -47,6 +47,8 @@ def looks_like_format(text: str) -> bool:
 
 
 _LOOKS = {"VLOOKUP", "HLOOKUP", "XLOOKUP", "LOOKUP", "MATCH", "XMATCH", "SUMIF", "SUMIFS", "COUNTIF", "COUNTIFS", "AVERAGEIF", "AVERAGEIFS", "MAXIFS", "MINIFS", "FILTER", "SWITCH"}
+_COMPARES = _LOOKS | {"EXACT", "SEARCH", "FIND", "SUBSTITUTE", "REPLACE", "LEFT", "RIGHT", "MID", "LEN", "TEXT", "TEXTJOIN", "CONCAT", "CONCATENATE"}
+_ADDS = {"SUM", "MIN", "MAX", "PRODUCT", "AVERAGE", "MEDIAN", "ROUND", "ROUNDUP", "ROUNDDOWN", "CEILING", "FLOOR", "MOD", "ABS", "INT"}
 
 
 def _looked_for(text: str) -> set[int]:
@@ -75,17 +77,36 @@ def _looked_for(text: str) -> set[int]:
 
 
 def _limits(text: str) -> set[int]:
-    """Which quoted numbers of a formula are an amount to compare or to count with: C2>"50000" and C2>VALUE("50000")."""
+    """Which quoted numbers of a formula are an amount to compare or to count with: C2>"50000", or C2>IF(D2=1,VALUE("50000"),0)."""
     whole = pieces(text)
     shown = [i for i, piece in enumerate(whole) if piece.kind != "space"]
+    call: dict[int, tuple[int, int]] = {}  # for each piece: where the brackets around it open and close
+    opened: list[int] = []
+    inside: list[list[int]] = [[]]
+    for n, i in enumerate(shown):
+        if whole[i].kind == "function" or whole[i].text == "(":
+            inside[-1].append(n)
+            opened.append(n)
+            inside.append([])
+        elif whole[i].text == ")" and opened:
+            call.update(dict.fromkeys(inside.pop(), (opened.pop(), n)))
+        else:
+            inside[-1].append(n)
     out = set()
     for n, i in enumerate(shown):
-        if whole[i].kind == "string":
-            first, last = n, n
-            while first and last + 1 < len(shown) and (whole[shown[first - 1]].kind == "function" or whole[shown[first - 1]].text == "(") and whole[shown[last + 1]].text == ")":
-                first, last = first - 1, last + 1  # what stands around VALUE("50000")
-            if any(0 <= at < len(shown) and whole[shown[at]].text in _COUNTS for at in (first - 1, last + 1)):
+        if whole[i].kind != "string":
+            continue
+        first, last = n, n
+        while True:  # what stands around "50000", then around VALUE("50000"), and so on
+            beside = {whole[shown[at]].text for at in (first - 1, last + 1) if 0 <= at < len(shown)}
+            around = call.get(first)
+            name = whole[shown[around[0]]].function if around else ""
+            if beside & {"=", "<>"} or (not beside & _COUNTS and (not around or name in _COMPARES)):
+                break  # looked for, or only shown
+            if beside & _COUNTS or name in _ADDS:
                 out.add(i)
+                break
+            first, last = around
     return out
 
 

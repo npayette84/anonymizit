@@ -723,6 +723,8 @@ def test_an_account_number_that_is_a_text_in_one_cell(go):
         ('=IF(A3=VALUE("61234"),"Rent","?")', "Rent"),
         ('=IF(ISNUMBER(SEARCH("61234",A3)),"Rent","?")', "Rent"),
         ('=IF(TEXT(A3,"00000000")="00061234","Rent","?")', "Rent"),
+        ('=IF(A3=IF(B3>0,VALUE("61234"),0),"Rent","?")', "Rent"),
+        ('=IF(COUNTIF(A2:A5,IF(B3>5,"61234","72345"))>1,"Rent","?")', "Rent"),
     ],
 )
 def test_an_account_number_in_quotes_in_any_function(go, formula, shown):
@@ -743,7 +745,19 @@ def test_a_condition_with_one_very_long_word_ends(go, formula):
     assert time.process_time() - start < 20
 
 
-@pytest.mark.parametrize("formula", ['=IF(B2>VALUE("50000"),1,0)', '=IF(B2>"50000",1,0)', '=IF(VALUE( ("50000") )<=B2,1,0)', '=B2-VALUE("50000")'])
+@pytest.mark.parametrize(
+    "formula",
+    [
+        '=IF(B2>VALUE("50000"),1,0)',
+        '=IF(B2>"50000",1,0)',
+        '=IF(VALUE( ("50000") )<=B2,1,0)',
+        '=B2-VALUE("50000")',
+        '=IF(B2>NUMBERVALUE("50000",".",","),1,0)',
+        '=IF(B2>IF(C1=1,VALUE("50000"),VALUE("80000")),1,0)',
+        '=MAX(B2,VALUE("50000"))',
+        '=IF(IFERROR(VALUE("50000"),0)*2<B2,1,0)',
+    ],
+)
 def test_a_limit_in_quotes_that_is_also_an_account_number(go, formula):
     out = go([["Account no", "Amount"], [50000, 1200], [61234, 3400], [None, None, (formula, 0)]])
     assert '"50000"' in out.parts[SHEET].decode()
