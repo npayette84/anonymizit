@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from .base import Span
-from .names import _NOT_NAMES
+from .names import _NOT_NAMES, ordinary
 
 # Words of workbooks that no dictionary has, or that a model takes for a company.
 ORDINARY = set(
@@ -43,7 +43,11 @@ _NO_SITE = set("the our main head new old home first second third north south ea
 
 def named(text: str) -> list[Span]:
     spans = [Span(m.start(), m.end(), "COMPANY", 58, m.group()) for m in _TRADE.finditer(text)]
-    spans += [Span(m.start(), m.end(), "NAME", 56, m.group()) for m in _PROJECT.finditer(text)]
+    for m in _PROJECT.finditer(text):
+        # "Tour de Contrôle" is a thing, and "Domaine de Beauport" a name.
+        *_, link, last = re.split(r"[ \u00a0]", m.group())
+        if link != "de" or not (last.casefold() in ORDINARY or ordinary(last)):
+            spans.append(Span(m.start(), m.end(), "NAME", 56, m.group()))
     for m in _TRADE_EN.finditer(text):
         # "Total Dairy" and "Net Sales Dairy" are lines of a budget.
         first = re.split(r"[ \u00a0]", m.group())[:-1]
