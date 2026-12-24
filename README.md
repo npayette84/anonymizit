@@ -9,7 +9,7 @@ This is a part of a larger plan. Documents, workbooks and videos work today. Ful
 | In the file | What happens |
 |---|---|
 | Names of people, companies, places and products, emails, phones, addresses, ID and card numbers | Always replaced |
-| Job titles, amounts, percentages, dates, contract and file numbers, headcounts, any other number that could be traced | Replaced, unless you pass `--keep-details` |
+| Job titles, amounts, percentages, dates, contract, file and course numbers, headcounts, any other number that could be traced | Replaced, unless you pass `--keep-details` |
 | Macros in an Excel workbook | Kept, without comments. Names, passwords, paths and amounts in the code are replaced. Or taken out with `--macros remove` |
 | Numbers in an Excel workbook | Moved. The gaps between them that the workbook compares, like budget against actual, stay exact, and so do the formulas |
 | Pivot tables in a workbook | Built again from the cleaned cells. What the old one remembered goes |
@@ -204,6 +204,7 @@ No tool finds everything. A person has to look at each result before it is share
 
 - **Names made of ordinary words** ("Mistral Énergie", "Silver Lake") can be missed when they are not on your list. They show up in `possible-names.txt`.
 - **Pictures inside a scan:** marks in the top and bottom margins are covered. Logos and faces elsewhere in a scan or photo are not recognized yet, and the report says to look.
+- **Course numbers** like DRT1234 are references, not names. `--keep-details` leaves one only when the file, or an earlier one of the same run, calls it a course, as in "cours DRT 1234" or "Prerequisites: DRT 1234". So name the course outline first: a number that was taken for a company in one file stays one in the next. Any other can be taken for a company, and then it goes, because "NKRT360" looks the same. So does "LOG 2010", written apart, because it looks like a year. In a list after "cours", only numbers with the same letters as the first one stay.
 - **What the text tells:** "the largest port on the East Coast" still points to somebody. Hiding the industry is planned and has no code yet.
 - **Labels keep patterns:** a reader can still see that one company appears ten times.
 - **How long a name was in a PDF:** boxes are rounded to half a letter size, and the rest of the line is set again around them, so many names fit. A line that was stretched to the margin therefore gets ordinary spaces and ends a little earlier.

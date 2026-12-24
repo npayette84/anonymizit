@@ -44,6 +44,12 @@ def test_leaves_ordinary_text(text):
     assert clean(text) == text
 
 
+@pytest.mark.parametrize("text", ["Sa filiale est nommée."])
+def test_a_verb_without_a_role_is_no_trouble(text):
+    """The whole file was refused."""
+    assert clean(text) == text
+
+
 def test_details_can_stay():
     text = "Marie Tremblay, Chief Financial Officer, earns $187,500 since March 4, 2024."
     assert clean(text, hide_details=False) == "PERSON_1, Chief Financial Officer, earns $187,500 since March 4, 2024."
@@ -137,3 +143,108 @@ def test_two_companies_stay_two():
 
 def test_amount_and_date_side_by_side():
     assert clean("$121,000.00 May 4, 2020") == "AMOUNT_1 DATE_1"
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("Aux étudiants : dans DRT1234, sa première partie porte sur les contrats.", "Aux étudiants : dans REFERENCE_1, sa première partie porte sur les contrats."),
+        ("Le cours DRT1234 co-enseigné par la faculté.", "Le cours REFERENCE_1 co-enseigné par la faculté."),
+        ("Le Locataire remet au Bailleur sa clé.", "Le Locataire remet au Bailleur sa clé."),
+        ("The Tenant co-signs the lease.", "The Tenant co-signs the lease."),
+        # The name in front still goes.
+        ("Marie sa voisine est venue.", "PERSON_1 sa voisine est venue."),
+        ("Selon Zentrix, sa filiale a signé.", "Selon COMPANY_1, sa filiale a signé."),
+        ("Quill Demo Inc. co-signs the lease.", "COMPANY_1 co-signs the lease."),
+        # And these are legal forms.
+        ("Zentrix SA a signé.", "COMPANY_1 a signé."),
+        ("Zentrix sa a signé.", "COMPANY_1 a signé."),
+        ("Zentrix, SA, à Laval", "COMPANY_1, à PLACE_1"),
+        ("Quill Demo co paid.", "COMPANY_1 paid."),
+    ],
+)
+def test_sa_and_co_are_words_too(text, expected):
+    assert clean(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("Le cours DRT 1234 est offert.\nJ'ai réussi DRT 1234.", "Le cours REFERENCE_1 est offert.\nJ'ai réussi REFERENCE_1."),
+        ("Préalables : DRT 1234, DRT 2345 et IFT1015", "Préalables : REFERENCE_1, REFERENCE_2 et REFERENCE_3"),
+        ("Prerequisites: ACCT 301, MATH-140; BIOL2010", "Prerequisites: REFERENCE_1, REFERENCE_2; REFERENCE_3"),
+        ("The standard is ISO 27001.", "The standard is ISO 27001."),
+        ("Le cours NKRT 2024 est offert.", "Le cours NKRT DATE_1 est offert."),
+    ],
+)
+def test_course_numbers_are_references(text, expected):
+    assert clean(text) == expected
+
+
+def test_a_course_number_before_sa_stays_with_keep_details():
+    text = "Le cours DRT1234 est offert.\nDans DRT1234, sa première partie porte sur les contrats."
+    assert clean(text, hide_details=False) == text
+
+
+@pytest.mark.parametrize(
+    "text, name",
+    [
+        ("Property Management Ltd co-signs the lease.", "Property"),
+        ("We heard that Safety First Inc co-signs the lease.", "Safety"),
+        ("Selon First Aid Training SA, sa voisine est venue.", "Training"),
+        ("Hier, Marchand ltée co-signe le bail.", "Marchand"),
+        ("Silver Lake co-signs the lease.", "Silver"),
+        ("MARIE sa voisine est venue.", "MARIE"),
+        ("Rose co-signs the lease.", "Rose"),
+        ("Price co-signs the lease.", "Price"),
+        ("Boucher sa voisine est venue.", "Boucher"),
+        ("An Tran co-owns the house.", "An "),
+        ("Dans NKRT360, sa filiale est nommée.", "NKRT360"),
+        ("MTL514 Inc. signed the lease.", "MTL514"),
+        ("Le cours MTL514 Inc. est offert.", "MTL514"),
+        ("Entreprises BZK360 a signé.", "BZK360"),
+    ],
+)
+@pytest.mark.parametrize("details", [True, False])
+def test_a_name_before_sa_or_co_or_with_a_number_goes(text, name, details):
+    assert name not in clean(text, hide_details=details)
+
+
+def test_two_who_sign_together_do_not_become_one_person():
+    text = "Marie Tremblay et le Locataire co-signent le bail.\nLe Locataire paie le loyer chaque mois."
+    assert clean(text) == "COMPANY_1 co-signent le bail.\nLe Locataire paie le loyer chaque mois."
+
+
+@pytest.mark.parametrize("hyphen", ["\u2011", "\u2010", "-\u200b", "\u00ad-"])
+def test_a_course_number_with_an_odd_hyphen(hyphen):
+    text = f"Le cours DRT{hyphen}1234 est offert.\nDans DRT{hyphen}1234, sa première partie porte sur les contrats."
+    assert clean(text, hide_details=False) == text
+
+
+def test_a_name_from_an_earlier_file_does_not_become_a_course():
+    """Hidden once too often is better than a name that shows."""
+    finder = Finder(Settings(find_names=False, hide_details=False, known_names=["NKRT360 Inc."]))
+    texts = ["Dans DRT1234, sa première partie porte sur les contrats.", "Le cours NKRT360 et le cours DRT1234 sont offerts."]
+    for text in texts:
+        finder.learn([Block(text)])
+    assert finder.clean(texts[1]) == "Le cours COMPANY_1 et le cours COMPANY_2 sont offerts."
+
+
+def test_a_group_number_does_not_hide_the_course():
+    text = "Le cours DRT1234 est offert.\nGroupes : DRT1234-01, DRT1234-02"
+    assert clean(text, hide_details=False) == text
+
+
+def test_a_teacher_beside_a_course_number_is_known_elsewhere():
+    text = "Le cours DRT 1234 est offert.\nMme Tremblay DRT 1234 lundi.\nHier Tremblay est venue."
+    assert clean(text) == "Le cours REFERENCE_1 est offert.\nMme PERSON_1 REFERENCE_1 lundi.\nHier PERSON_1 est venue."
+
+
+@pytest.mark.parametrize("text", ["A co-signer is required.", "I co-own the house.", "Any co-tenant may sign.", "Malgré sa demande, rien.", "Le Bailleur, sa conjointe et le Locataire signent."])
+def test_everyday_words_before_sa_and_co_stay(text):
+    assert clean(text) == text
+
+
+def test_a_listed_name_wins_over_a_course_number():
+    text = "Le cours DRT 1234 est offert. Le cours IFT1015 aussi."
+    assert clean(text, known_names=["DRT", "IFT1015"], hide_details=False) == "Le cours COMPANY_1 1234 est offert. Le cours COMPANY_2 aussi."

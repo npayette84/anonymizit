@@ -8,6 +8,7 @@ from bisect import bisect_right
 from collections.abc import Iterable
 
 from ..labels import COMPANY_SUFFIXES
+from . import names
 from .base import Span
 
 SP = r"[ \u00a0\u202f]"
@@ -159,6 +160,18 @@ _NOT_COMPANY_START = re.compile(
     r"^(?:(?:The|This|Between|And|With|By|For|From|To|In|On|At|Of|Dear|Client|Supplier|Vendor|Customer|Company|Le|La|Les|L['’]|Entre|Et|Avec|Par|Pour|De|Du|À|Chez|Fournisseur|Société)\s+)+"
 )
 
+# "sa" is also French for his and her, and "co-" starts words like "co-signs" and "co-requis". Written small, "sa" only counts
+# as a legal form at the end of a phrase or before a word that cannot belong to it: "Zentrix sa a signé". The name in front goes
+# in any case, unless it is one everyday word like "Bailleur".
+_SMALL_FORM = re.compile(rf",?{SP}(?P<form>sa|co)$")
+_NOT_A_FORM = {
+    "sa": re.compile(
+        rf"{SP}(?!(?:a|est|et|ou|sont|était|avait|ont|qui|que|dont|du|de|des|à|au|aux|pour|par|en|dans|sur|avec|sans|ne|se|y|doit|peut|sera|le|la|les|un|une"
+        rf"|the|and|or|of|is|has|was|will|in|for|to|with)\b)[{LOW}]"
+    ),
+    "co": re.compile(rf"-(?!op\b)[{LOW}]"),
+}
+
 # --- traceable details (hide_details) ---------------------------------------------------------
 
 _NUM = rf"\d{{1,3}}(?:(?:,|{SP}|['’.])\d{{3}}){{1,6}}(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d+)?"
@@ -272,6 +285,39 @@ def _each(pattern: re.Pattern, text: str, kind: str, priority: int):
             yield Span(m.start(group), m.end(group), kind, priority, m.group(group))
 
 
+# Not "Ma", "Son", "An" or "My": those are names too.
+_BEFORE_A_NAME = set(
+    """the this that a our your their his her its any every each another some no all both when if since until after before under over during without against near
+    le la les l un une des du de d au aux à ce cet cette ces mon notre votre leur nos vos leurs chaque tout toute aucun aucune
+    dans selon après dès pendant avant sous vers sauf durant malgré jamais hors chez sur avec sans contre entre comme lorsque quand si puis ensuite hier demain""".split()
+)
+# Everyday words that are surnames too.
+_SURNAMES = set("price page law day april may march june august friday sunday base rent rain head long flow stage level sales cash hall major balance bonus figure figures lieu loyer cher low more old work word marchand marchande".split())
+_ROLES = names._NOT_NAMES - _SURNAMES | set(
+    """preneur subcontractor corporation manager agency authority applicant claimant defendant plaintiff trustee shareholder insurer insured compagnie entreprise gestionnaire directeur directrice propriétaire demandeur
+    demanderesse défendeur défenderesse notaire assureur assuré assurée actionnaire actionnaires étudiant étudiante candidat candidate enseignant enseignante professeur professeure faculté université école purchaser council""".split()
+)
+_FIRST_NAMES = {name.casefold() for name in names.FIRST_NAMES}
+
+
+def _without_form(value: str) -> tuple[str, int, int, int] | None:
+    """The kind, place and priority of the name in "Marie sa" when "sa" is no legal form. None when no name is left, as in "Le Bailleur sa".
+
+    One word too many is better than a name that stays, so only words on two short lists count as everyday words.
+    """
+    words = [m for m in re.finditer(r"[^\s,]+", _SMALL_FORM.sub("", value))]
+    while words and words[0].group().casefold() in _BEFORE_A_NAME:
+        words.pop(0)
+    if not words or (len(words) == 1 and (len(words[0].group()) == 1 or words[0].group().casefold() in _ROLES)):
+        return None
+    start, end = words[0].start(), words[-1].end()
+    # Only a first name by itself. Of more words, the last would become a surname, as in "Anne Roy and Landlord co-own".
+    if len(words) == 1 and words[0].group().casefold() in _FIRST_NAMES:
+        return "PERSON", start, end, 78
+    # One word with a digit can be a course number. Whether it is one shows when the whole document is read, as for the models.
+    return "COMPANY", start, end, 56 if len(words) == 1 and any(c.isdigit() for c in value) else 78
+
+
 def always(text: str) -> list[Span]:
     """What goes whatever the settings are."""
     out: list[Span] = []
@@ -302,8 +348,15 @@ def always(text: str) -> list[Span]:
     for m in COMPANY.finditer(text):
         cut = _NOT_COMPANY_START.match(m.group())
         start = m.start() + (cut.end() if cut else 0)
-        if m.end() - start > 4 and text[start].isupper():
-            out.append(Span(start, m.end(), "COMPANY", 78, text[start : m.end()]))
+        value = text[start : m.end()]
+        small = _SMALL_FORM.search(value)
+        if small and _NOT_A_FORM[small["form"]].match(text, m.end()):
+            left = _without_form(value)
+            if left:
+                kind, first, last, priority = left
+                out.append(Span(start + first, start + last, kind, priority, value[first:last]))
+        elif len(value) > 4 and value[0].isupper():
+            out.append(Span(start, m.end(), "COMPANY", 78, value))
     out += _each(COMPANY_FRENCH, text, "COMPANY", 77)
     return out
 
