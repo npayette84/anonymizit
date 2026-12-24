@@ -91,8 +91,13 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
         raise AnonymizitError(f"the output must end in {suffix}")
 
     report = Report(file_type=source.suffix.lower().lstrip("."))
-    if not finder.uses_models:
-        report.add(report.limits, "Names were found from your list and fixed patterns only. Names nobody listed can remain.")
+    if not finder.uses_models and not finder.uses_gliner:
+        report.add(report.limits, "Names were found from your list and fixed patterns only. Names and job titles nobody listed can remain.")
+    elif not finder.uses_models:
+        report.add(report.limits, "Names were found from your list, fixed patterns and GLiNER, without the language models. More names nobody listed can remain.")
+    elif not finder.uses_gliner:
+        missing = "job titles and company names" if settings.hide_details else "company names"
+        report.add(report.limits, f"The GLiNER model was not used, so unusual {missing} can remain. See README.")
     output.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(suffix=suffix, dir=output.parent)
     os.close(handle)

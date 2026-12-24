@@ -4,7 +4,7 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md), all of it. In short: raise a pull req
 
 If you cannot do a step, such as resolving a thread or merging, say which one and stop there. Do not go around a rule or a check.
 
-- **Set up:** `pip install -e ".[names,ocr,video,voice,dev]" -c tests/constraints.txt`, and the language models from the README. Without them many tests are skipped, and skipped is not passed.
+- **Set up:** `pip install -e ".[names,titles,ocr,video,voice,dev]" -c tests/constraints.txt`, then the language models and `python -m anonymizit.download` as in the README. Without them many tests are skipped, and skipped is not passed.
 - **Test:** `pytest`. For one type: `pytest tests/test_documents.py -k pdf`.
 - **Lint:** `ruff check .`
 
@@ -19,7 +19,7 @@ If you cannot do a step, such as resolving a thread or merging, say which one an
 - `src/anonymizit/sheets/`: the numbers of a workbook. It knows nothing about files.
   - `formula.py` reads a formula, `book.py` and `functions.py` work it out, `follow.py` says by how much a cell moves when a typed number moves.
   - `infer.py` finds totals and differences that somebody typed. `plan.py` picks the gaps that stay and the numbers that move, and `shifts.py` solves that with fractions.
-- `src/anonymizit/finders/`: what has to go. `engine.py` reads the whole document before it answers. `cells.py` is for the cells of a workbook, where no sentence helps.
+- `src/anonymizit/finders/`: what has to go. `engine.py` reads the whole document before it answers. `cells.py` is for the cells of a workbook, where no sentence helps. `gliner.py` asks the GLiNER model, which `download.py` fetches.
 - `src/anonymizit/spelling.py`: finds a known name that is written another way. `codes.py`: QR codes and barcodes.
 - `src/anonymizit/screen.py`, `faces.py`, `tracks.py`, `sound.py`: the parts of the video engine.
 - `tests/test_leaks.py` and `tests/test_sheet_leaks.py`: every leak that was found once. A new one gets a test here with its fix.

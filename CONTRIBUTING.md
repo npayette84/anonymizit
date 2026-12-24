@@ -40,7 +40,7 @@ Use "Squash and merge", then delete the branch. If a review needs a decision abo
 
 - Files that are not sure to be clean are refused, or the report says so. Never let something through in silence.
 - The source file is never changed, and reports hold no original text.
-- Nothing is sent anywhere: no network call while anonymizing.
+- Nothing is sent anywhere: no network call while anonymizing. Only `python -m anonymizit.download` uses the network.
 - Test files are invented. No real person, company or document, in files or in an issue.
 - A test looks at the result a user gets, not at how the code is written.
 - Commits and pull requests are signed by people. No line that credits a tool.

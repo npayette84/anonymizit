@@ -1,7 +1,7 @@
 # COMPANY_1
-- Interview with PERSON_1, JOB_TITLE_1, COMPANY_2
+- Interview with PERSON_1, JOB_TITLE_1, COMPANY_3
 - If the JOB_TITLE_2 is absent, PERSON_2 signs for COMPANY_1.
-- COMPANY_1, COMPANY_2 and the City of PLACE_1 share the cost.
+- COMPANY_1, COMPANY_3 and the PLACE_1 share the cost.
 - COMPANY_1 looks after a crew of NUMBER_1 and wants to grow by PERCENT_1.
 - Loan of AMOUNT_1 at PERCENT_1, secured by the building at REFERENCE_1 PLACE_2.
 - According to PERSON_2, JOB_TITLE_3 at COMPANY_1 dropped PERCENT_2 in one season.
