@@ -1,7 +1,7 @@
 """Invented documents with known values planted in them, to measure what is missed.
 
 Each set was run once before any rule was changed because of it, and "unseen" gave the first-try numbers
-in the README. The rules have since been fixed for all of them. For a new honest number, write a new set
+in docs/accuracy.md. The rules have since been fixed for all of them. For a new honest number, write a new set
 with other names, titles, number styles and sentences, and run it once.
 """
 
