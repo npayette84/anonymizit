@@ -11,8 +11,8 @@ import pytest
 import xlsxwriter
 
 from anonymizit import Settings, anonymize
-from anonymizit.engines.sheet_read import _spelled
-from anonymizit.errors import Unsupported
+from anonymizit.engines.sheet_read import spelled
+from anonymizit.errors import LeakFound, Unsupported
 from anonymizit.finders import Finder
 from anonymizit.sheets.functions import _place, wildcard
 
@@ -803,7 +803,19 @@ def test_letters_written_as_codes(go):
     "written,read", [("a_x005F_x0041_", "a_x005F_x0041_"), ("_xD83D__xDE00_", "\U0001f600"), ("_x_x0030_041_", "A"), ("a_x000D_\nb", "a_x000d_\nb"), ("a_x00A0_b", "a\xa0b"), ("_xD83D_", "\ufffd"), ("_xlfn.XLOOKUP", "_xlfn.XLOOKUP")]
 )
 def test_what_a_code_stands_for(written, read):
-    assert _spelled(written) == read
+    assert spelled(written) == read
+
+
+def test_codes_in_a_formula_stay(go):
+    """They can be part of what it counts, and part of the name of a range."""
+    rows = [["Item", "Amount"], ["a", 5100], ["b", 6200], [None, ('=LEN("_x0041_")+rate_x2024_a', 5107)]]
+    out = go(rows, more=lambda book, sheet: book.define_name("rate_x2024_a", "=Sheet1!$B$2"), hide_details=False)
+    assert b'LEN("_x0041_")+rate_x2024_a' in out.parts[SHEET].replace(b"&quot;", b'"') and b'name="rate_x2024_a"' in out.parts["xl/workbook.xml"]
+
+
+def test_a_name_in_codes_in_a_formula_stops_the_file(go):
+    with pytest.raises(LeakFound):
+        go([["Client", "Amount"], ["Quill Demo", 5100], [None, ('=IF(A2="Qu_x0069_ll Demo",1,0)', 1)]], hide_details=False, **KNOWN)
 
 
 def test_codes_inside_codes_end():
@@ -812,7 +824,7 @@ def test_codes_inside_codes_end():
         text = f"_x{'_x0030_' * 2}41_" if text == "A" else text.replace("0030", "0_x0030_30")
     start = time.process_time()
     with pytest.raises(Unsupported, match="codes inside codes"):
-        _spelled(text)
+        spelled(text)
     assert time.process_time() - start < 5
 
 
