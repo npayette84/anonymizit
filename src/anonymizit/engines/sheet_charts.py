@@ -95,7 +95,7 @@ def write_charts(package: Package, values: Values, texts: Texts, settings: Setti
                     shown.text = text(cells[0]) if cells and not isinstance(cells[0], Error) else ""
         for copy in [e for e in root.iter() if local(e) in _COPIES and e.getparent().find(f"{{{C}}}f") is None]:
             drop(copy)  # nothing says which cells these come from
-        if settings.hide_details:
+        if settings.hides("cell-numbers"):
             _without_real_numbers(root, report)
 
 

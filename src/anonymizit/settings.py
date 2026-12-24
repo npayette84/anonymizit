@@ -10,6 +10,20 @@ VOICE_MODES = ("mute", "mask", "full")
 FACE_MODES = ("blur", "box")
 GAP_MODES = ("compared", "all")
 MACRO_MODES = ("clean", "remove")
+# What can stay readable, kind by kind. Names, ways to reach somebody and ID numbers are not here: a kind of name that stays
+# would take others along, because a company can be read as a person. They can only stay one exact value at a time.
+KEEP = {
+    "job-titles": "job titles",
+    "amounts": "amounts of money in texts",
+    "percentages": "percentages and rates in texts",
+    "dates": "full dates",
+    "periods": "years, quarters and months",
+    "references": "contract, file and invoice numbers",
+    "courses": "numbers that a file calls a course",
+    "counts": "headcounts and other counts",
+    "numbers": "other numbers in texts",
+    "cell-numbers": "numbers in cells, charts and macros, which are otherwise changed",
+}
 
 
 @dataclass
@@ -23,6 +37,10 @@ class Settings:
     text: str = "label"
     # Job titles, amounts, percentages, reference numbers, dates and telling numbers.
     hide_details: bool = True
+    # Which of these stay, by their names in KEEP. All of them is the same as hide_details=False.
+    keep: set[str] = field(default_factory=set)
+    # Exact values that stay, of any kind: "Phase 2" or one name. "Marie" does not keep "Marie Roy".
+    keep_values: list[str] = field(default_factory=list)
     # Workbooks. "compared" keeps every gap between two numbers, like budget and actual, and lets profits and balances move.
     # "all" keeps every subtraction as it was, so real profits stay in the file.
     gaps: str = "compared"
@@ -68,6 +86,18 @@ class Settings:
             raise NotBuiltYet("voice='full' is planned and has no code yet. Use mute or mask")
         if self.hide_industry:
             raise NotBuiltYet("hide_industry is planned and has no code yet")
+        self.keep = {self.keep} if isinstance(self.keep, str) else set(self.keep)
+        if unknown := self.keep - KEEP.keys():
+            raise AnonymizitError(f"keep can be {', '.join(KEEP)}, not {', '.join(sorted(map(str, unknown)))}")
+        if not self.hide_details:
+            self.keep = set(KEEP)
+        self.hide_details = self.keep != set(KEEP)
+        self.keep_values = [self.keep_values] if isinstance(self.keep_values, str) else self.keep_values
+        self.keep_values = list(dict.fromkeys(" ".join(value.split()) for value in self.keep_values if value.strip()))
         self.keep_pictures = set(self.keep_pictures)
         if self.review_folder is not None:
             self.review_folder = Path(self.review_folder)
+
+    def hides(self, *kinds: str) -> bool:
+        """Whether one of these kinds of details goes."""
+        return not self.keep.issuperset(kinds)

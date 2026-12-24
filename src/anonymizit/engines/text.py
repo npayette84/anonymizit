@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import codecs
 import re
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from pathlib import Path
 
 from ..errors import Unsupported
 from ..finders import Block, Finder
-from ..finders.patterns import contact_left
 from ..pipeline import stop_on_leaks
 from ..report import Report
 from ..settings import Settings
@@ -54,8 +54,22 @@ def decode(raw: bytes) -> str:
     raise Unsupported("the letters in this text file cannot be read. Save it as UTF-8 and try again")
 
 
+def _lines(text: str, finder: Finder) -> list[str]:
+    """Line by line, but a value that stays and goes on in the next line is read as one."""
+    ends = [m.end() for m in re.finditer(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]", text)]
+    inside = set()
+    for start, end in finder.where_kept(text):
+        first, last = bisect_right(ends, start), bisect_left(ends, end)
+        if last - first == 1:  # not over an empty line
+            inside.add(ends[first])
+    ends = [0, *(at for at in ends if at < len(text) and at not in inside), len(text)]
+    return [text[start:end] for start, end in zip(ends, ends[1:])]
+
+
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:
-    lines = decode(source.read_bytes()).splitlines(keepends=True)
+    text = decode(source.read_bytes())
+    lines = _lines(text, finder)
+    finder.read_labels(text.splitlines())
     finder.learn(Block(line) for line in lines)
     out = []
     left = names = 0
@@ -71,6 +85,6 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     if names:
         report.add(report.to_review, f"{names} capitalized words could be names nobody recognized. The review folder lists them.")
     stop_on_leaks(finder.leaks(result), "the text")
-    stop_on_leaks(contact_left(result), "the text")
+    stop_on_leaks(finder.contact_left(result), "the text")
     report.checked.append("The result was searched again for everything that was found")
     target.write_text(result, encoding="utf-8", newline="")

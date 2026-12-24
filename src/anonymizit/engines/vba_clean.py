@@ -9,12 +9,13 @@ from __future__ import annotations
 import random
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from decimal import Decimal, InvalidOperation
 from itertools import pairwise
 
 from ..errors import AnonymizitError, Unsupported
 from ..finders import Block, Finder, courses, names, patterns
+from ..finders.keep import identifies
 from ..finders.base import merge
 from ..finders.engine import all_ordinary
 from ..labels import NAME_KINDS
@@ -25,7 +26,7 @@ from ..sheets.words import DAY
 from ..spelling import fold, in_words, squashed
 from . import vba, vba_code, vba_forms, vba_order, vba_secrets
 from . import vba_about as about
-from .sheet_text import HEADER_CODES, says_nothing
+from .sheet_text import AMOUNT_AS_TEXT, HEADER_CODES, says_nothing
 from .vba_code import Around, Statement, Token
 from .vba_words import ENVIRONMENT, FOLDERS, KNOWN_FILES, LANGUAGE, PROGRAMS_INSIDE, is_constant, is_program_word
 
@@ -385,7 +386,7 @@ class Macros:
 
     def _leaks(self, text: str) -> bool:
         held = PROGRAMS_INSIDE.sub("\ufffc", text)
-        return bool(self.finder.leaks(held)) or any(self.finder.leaks(way) or patterns.contact_left(way) for way in vba_secrets.readings(held))
+        return bool(self.finder.leaks(held)) or any(self.finder.leaks(way) or self.finder.contact_left(way) for way in vba_secrets.readings(held))
 
     def _is_escaped(self, text: str, around: Around) -> bool:
         """Bor%C3%A9al is a name in an address. Nothing can take it out of its signs, so the whole text goes. SQL and formulas have rules of their own."""
@@ -424,7 +425,8 @@ class Macros:
                 return self._hide("HIDDEN", text, "hidden")
         if len(text) > 3 and self.finder.leaks(new[::-1]):
             return self._hide("HIDDEN", text, "hidden")  # StrReverse("laeroB")
-        return re.sub(r"[^\W\d]\w*", self._inside_a_word, new).replace("█", "#")
+        kept = self.finder.where_kept(new) if new.casefold() not in self.new else []  # Application.Run "BorealImport" needs the new name
+        return re.sub(r"[^\W\d]\w*", lambda m: m[0] if any(start <= m.start() and m.end() <= end for start, end in kept) else self._inside_a_word(m), new).replace("█", "#")
 
     def _user(self, name: str, around: Around, statement: Statement) -> str:
         """Somebody the finder knows keeps the label from the cells."""
@@ -611,7 +613,7 @@ class Macros:
         return text if new is None else text.replace(digits, new.zfill(len(digits)) if digits.startswith("0") and digits.isdigit() else new)
 
     def _day(self, text: str, statement: Statement) -> str:
-        if about.is_birth(statement) and self.settings.hide_details:
+        if about.is_birth(statement) and self.settings.hides("dates"):
             return self._hide("DATE", text, "birth")
         self._note("kept")
         return text
@@ -688,7 +690,11 @@ class Macros:
             return text
         if not any(c.isalpha() for c in text):  # "520,000.50" and "4500 1234 5678 9010"
             new = Outside.word(self.outside, text)
-            many = new == text and sum(c.isdigit() for c in text) >= 3 and self.settings.hide_details
+            stays = self.finder.where_kept(text)
+            if not (self.settings.hides("cell-numbers") and AMOUNT_AS_TEXT.fullmatch(text)):  # a number alone is treated like one in a cell
+                stays += self.finder.where_details_stay(text)
+            digits = sum(c.isdigit() and not any(start <= at < end for start, end in stays) for at, c in enumerate(text))
+            many = new == text and digits >= 3 and (self.settings.hides("amounts", "numbers") or (self.settings.hide_details and digits > 6))
             return self._hide("NUMBER", text, "moved") if many else new
         new = about.FILE_INSIDE.sub(lambda m: m[0] if m[0].casefold() in KNOWN_FILES else self._folder(m[0]), text)
         spans = self.finder.spans(new, cell=True)
@@ -724,6 +730,7 @@ class Macros:
         whole = value == value.to_integral_value()
         person = whole and value >= 100_000_000 and any(s.kind in {"PHONE", "CARD", "ID_NUMBER"} for s in patterns.always(about.plain(value)))
         name = self._words.get(around.named, around.named)
+        person = person or bool(self.settings.keep and self.settings.hide_details and whole and value >= 1000 and (identifies(name) or identifies(around.named)))
         if whole and value < 100 and not (value > 1 and suffix == "@") and not (value >= 10 and about.is_money(name)):
             self._small += 1
             self._keep_between(value, around, statement)
@@ -732,13 +739,13 @@ class Macros:
         in_cells = None if counts else self.outside.number(value)
         if in_cells is not None:
             self._fixed[value] = in_cells
-            if in_cells == value and self.settings.hide_details:
+            if in_cells == value and self.settings.hides("cell-numbers"):
                 self._note("kept")
             if value in self._turned:
                 self._note("turned")
             return in_cells
-        if not person and (not self.settings.hide_details or is_code or counts or about.says_little(value, around, statement, name)):
-            if self.settings.hide_details:
+        if not person and (not self.settings.hides("cell-numbers") or is_code or counts or about.says_little(value, around, statement, name)):
+            if self.settings.hides("cell-numbers"):
                 self._note("kept")
             self._keep_between(value, around, statement)
             return None
@@ -920,7 +927,7 @@ class Macros:
         return found
 
     def _date(self, text: str, statement: Statement) -> str:
-        if not self.settings.hide_details:
+        if not self.settings.hides("dates"):
             return text
         if about.is_birth(statement):
             day = re.search(r"(\d{1,2})([-/])(\d{1,2})[-/](\d{4})", text)
@@ -985,7 +992,7 @@ class Macros:
         for what, line in _SENTENCES.items():
             if self._lines[what]:
                 report.add(report.to_review, f"{line}: {self._places(what)}.")
-        if self._small and self.settings.hide_details:
+        if self._small and self.settings.hides("cell-numbers"):
             report.add(report.limits, f"{self._small} numbers below 100 stay in the macros.")
         if self.forms:
             report.add(report.to_review, f"{len(self.forms)} forms with their fields, texts and pictures were taken out. An empty stand-in has their name, so that the other macros still start. It holds nothing, and what a form did is gone.")
@@ -1058,16 +1065,21 @@ def check(data: bytes, finder: Finder) -> None:
                     texts += [token.text, *vba_secrets.readings(token.text)]
         text = "\n\ufffc\n".join(dict.fromkeys(texts))
         stop_on_leaks(finder.leaks(text), "a macro")
-        stop_on_leaks(patterns.contact_left(text), "a macro")
-    stop_on_leaks(_in_bytes(data.lower(), finder, project.codec), "the bytes of the macros")
+        stop_on_leaks(finder.contact_left(text), "a macro")
+    stop_on_leaks(_in_bytes(data.lower(), finder, project.codec, finder.shown_anyway), "the bytes of the macros")
+    if finder.settings.keep_values:  # a part of a kept name was no reason to stop there, and here it is one, outside that name
+        code = "\n".join([project.name, project.constants, *(text for module in project.modules for text in (module.name, module.code))])
+        for start, end in reversed(finder.where_kept(code)):
+            code = f"{code[:start]}\ufffc{code[end:]}"
+        stop_on_leaks(_in_bytes(code.casefold().encode(), finder, project.codec), "a macro")
 
 
-def _in_bytes(raw: bytes, finder: Finder, codec: str) -> set[str]:
+def _in_bytes(raw: bytes, finder: Finder, codec: str, fine: Callable[[str, str], bool] = lambda kind, value: False) -> set[str]:
     """Values that can be read in the file as it is, unpacked or not. One walk over the bytes, however many values there are."""
     wanted: dict[bytes, list[tuple[bytes, str]]] = defaultdict(list)
     for known in finder.labels.originals.values():
         value = known.value.casefold()
-        if len(value) >= _SURE and finder._has_to_go(known) and value not in _OWN_WORDS and not is_program_word(value):
+        if len(value) >= _SURE and finder._has_to_go(known) and value not in _OWN_WORDS and not is_program_word(value) and not fine(known.kind, known.value):
             for written in {value.encode(way, "replace") for way in ("utf-8", "utf-16-le", codec)}:
                 wanted[written[:_SURE]].append((written, known.label))
     return {label for at in range(len(raw) - _SURE + 1) for written, label in wanted.get(raw[at : at + _SURE], ()) if raw.startswith(written, at)}

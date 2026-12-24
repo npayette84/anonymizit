@@ -26,8 +26,10 @@ Call PERSON_1 at PHONE_1 or EMAIL_1 with questions.
 
 ## Features
 
+- **Two ways to use it:** a page in your browser with drag and drop, or the command line.
 - **Many file types:** Word, PowerPoint, Excel, PDF, scans, images, text (`.txt` and `.md`) and video.
 - **Consistent labels:** the same person or company gets the same label throughout a file, and across all the files in one run.
+- **You choose what stays:** keep amounts, dates or other kinds of detail readable, or one exact value at a time.
 - **Finds names you didn't list,** using local language models (spaCy, Presidio and GLiNER).
 - **Spreadsheets that still work:** amounts are changed, but formulas, pivot tables and macros are kept.
 - **Real removal in PDFs:** the text is deleted from the file, not just covered with a black box.
@@ -73,6 +75,18 @@ To open old Excel files (`.xls`), you also need [LibreOffice](https://www.libreo
 
 ## Usage
 
+### In your browser
+
+```bash
+anonymizit ui
+```
+
+This opens a page where you can drop files or whole folders, choose what to hide, and download the results one by one or as a ZIP file. You can then check possible names and covered images, change your choices and run it again. Folders keep their structure, but files and folders get neutral names.
+
+The page runs on your computer and only your computer can open it. Your files aren't uploaded anywhere. Temporary copies are deleted when you close or reload the page, choose **Quit** or stop the command, so save your results first.
+
+### On the command line
+
 ```bash
 anonymizit contract.docx -o out/contract.docx --name "Boreal Freight Inc. | Boreal | BFI" --review private/
 ```
@@ -83,13 +97,14 @@ Here's how to get a good result:
 2. **Read the report.** It's saved next to the result, as `contract.report.md`. It says what was replaced and what you should check, and it never contains the original values.
 3. **Check the review folder.** `possible-names.txt` lists words that might be names. Add the real ones to your list and run the command again. `pictures.html` shows the images that were covered, each with a code you can pass to `--keep-picture` if you want it back. This folder contains original content, so keep it private and delete it when you're done.
 
-To anonymize several files at once, give a folder as the output:
+To anonymize several files or a whole folder, give a folder as the output:
 
 ```bash
 anonymizit *.pdf -o out/ --known names.txt
+anonymizit clients/ -o out/ --known names.txt
 ```
 
-The results get neutral names, such as `document-1-anonymized.pdf`, because a file name can also identify someone.
+The results get neutral names, such as `folder-1/document-1-anonymized.pdf`, because the name of a file or a folder can also identify someone. Files that Anonymizit can't read are skipped and listed, and so are results and review folders from earlier runs.
 
 ### What gets replaced
 
@@ -97,23 +112,33 @@ In Word, PowerPoint, Excel and text files, each value is replaced with a label. 
 
 | | By default | To change it |
 |---|---|---|
-| Names of people, companies, places and products | Replaced | |
-| Emails, phone numbers, addresses, ID and card numbers | Replaced | |
-| Job titles, amounts, percentages, dates, headcounts, reference numbers in documents | Replaced | `--keep-details` leaves them in |
-| Amounts in spreadsheet cells | Changed to other amounts | `--keep-details` leaves them in |
+| Names of people, companies, places and products | Replaced | `--keep-value` keeps one exact value |
+| Emails, phone numbers, addresses, ID and card numbers | Replaced | `--keep-value` keeps one exact value |
+| Job titles, amounts, percentages, dates, headcounts, reference numbers in documents | Replaced | `--keep` keeps one kind, `--keep-details` keeps them all |
+| Amounts in spreadsheet cells | Changed to other amounts | `--keep cell-numbers` |
 | Dates, percentages and rates in spreadsheet cells | **Not changed**, see [Spreadsheets](docs/spreadsheets.md) | |
 | Images inside documents, such as logos | Covered | `--keep-picture CODE` |
 | QR codes and barcodes | Covered | |
 | Metadata, comments, tracked changes and hidden text | Removed | |
 | Hidden slides, sheets, rows and columns | Anonymized, but still in the file | |
 
+For example, this keeps amounts and years readable and replaces everything else:
+
+```bash
+anonymizit contract.docx -o out/contract.docx --keep amounts --keep periods
+```
+
+[Choosing what stays](docs/choosing-what-stays.md) lists all the choices and what to watch out for.
+
 ### Options
 
 | Option | What it does |
 |---|---|
-| `-o`, `--output` | Output file, or a folder if there are several files |
+| `-o`, `--output` | Output file, or a folder if you give several files or a folder |
 | `--name NAME`, `--known FILE` | Names that must always be replaced |
-| `--keep-details` | Keep job titles, amounts, dates and reference numbers |
+| `--keep KIND` | Keep one kind of detail, such as `amounts` or `dates` |
+| `--keep-value VALUE` | Keep one exact value |
+| `--keep-details` | Keep all details: job titles, amounts, dates, reference numbers and more |
 | `--text label\|remove\|box` | What to put in place of the text. The default is a label |
 | `--review FOLDER` | Save possible names and covered images for you to check |
 | `--keep-picture CODE` | Keep an image you've checked |
@@ -154,6 +179,7 @@ Real documents are messier than invented ones, so try it on a few of your own be
 
 ## Documentation
 
+- [Choosing what stays](docs/choosing-what-stays.md): keeping some details readable
 - [Spreadsheets](docs/spreadsheets.md): how amounts are changed, pivot tables, macros and old `.xls` files
 - [Videos](docs/videos.md): faces, logos, text on screen and voices
 - [Accuracy](docs/accuracy.md): what was tested and what was missed
@@ -162,7 +188,6 @@ Real documents are messier than invented ones, so try it on a few of your own be
 
 ## Roadmap
 
-- A local page where you can drop files instead of using the command line ([#9](https://github.com/npayette84/anonymizit/issues/9))
 - Full voice replacement in videos
 - Replacing descriptions that give away a company, such as its industry
 

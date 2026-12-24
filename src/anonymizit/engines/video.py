@@ -39,6 +39,14 @@ def times(text: str) -> tuple[float, float]:
     return span
 
 
+def check_choices(cover: list[str], silence: list[str]) -> None:
+    """Says at once when an area or a time cannot be read, and not after the whole film was."""
+    for one in cover:
+        area(one, 10**9, 10**9)
+    for one in silence:
+        times(one)
+
+
 def area(text: str, width: int, height: int) -> tuple[tuple[int, int, int, int], tuple[float, float] | None]:
     place, at, when = text.partition("@")
     parts = [p.strip() for p in place.split(",")]
@@ -465,7 +473,7 @@ def _nothing_else(target: Path) -> None:
         raise LeakFound("the result still holds a track or a note from the source. Nothing was written.")
 
 
-def _review(folder: Path, review: list, plan: _Plan) -> int:
+def _review(folder: Path, finder: Finder, review: list, plan: _Plan) -> int:
     """Pictures of spots that could be a face and were not covered."""
     import cv2
 
@@ -481,6 +489,7 @@ def _review(folder: Path, review: list, plan: _Plan) -> int:
         folder.mkdir(parents=True, exist_ok=True)
         cv2.imencode(".png", pixels[y0:y1, x0:x1])[1].tofile(folder / name)
         place = f"{x0},{y0},{x1 - x0},{y1 - y0}@{max(0, time - 1):.1f}-{time + 1:.1f}"
+        finder.spots.append((name, place))
         cards.append(f"<figure><img src={name} alt=><figcaption>{int(time // 60)}:{time % 60:04.1f}<br><code>{html.escape(place)}</code></figcaption></figure>")
     if cards:
         (folder / "possible-faces.html").write_text(
@@ -523,7 +532,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     report.add(report.to_review, "Watch the result once. A face seen from behind, very small or very dark can be missed, and so can a name on screen for a blink.")
     report.add(report.to_review, "Logos are only covered when you show them with --logo, or when their text is a known name.")
     if settings.review_folder:
-        spots = _review(settings.review_folder, review, plan)
+        spots = _review(settings.review_folder, finder, review, plan)
         if spots:
             report.add(report.to_review, f"{spots} spots looked a little like a face and were left. possible-faces.html in the review folder shows them.")
     report.checked.append(f"{inspector.frames_seen} covered frames were searched again for faces")

@@ -14,7 +14,6 @@ from PIL import Image
 
 from ..errors import AnonymizitError
 from ..finders import Block, Finder
-from ..finders.patterns import contact_left
 from ..pictures import ReviewSheet, picture_id
 from ..pipeline import stop_on_leaks
 from ..report import Report
@@ -272,7 +271,7 @@ def clean_charts(package: Package, settings: Settings, report: Report) -> None:
             continue
         for formula in root.iter(f"{{{C}}}f", f"{{{CX}}}f"):
             formula.text = "Sheet1!$A$1"
-        if settings.hide_details:
+        if settings.hides("cell-numbers"):
             count = hide_chart_numbers(root)
             if count:
                 report.replaced["CHART_VALUE"] += count
@@ -403,7 +402,7 @@ class _Uses:
 
 def clean_pictures(package: Package, finder: Finder, settings: Settings, report: Report) -> None:
     uses = _Uses(package)
-    sheet = ReviewSheet(settings)
+    sheet = ReviewSheet(settings, finder.pictures)
     covered, keep = list(uses.linked), set()
     for number, name in enumerate(uses.places, 1):
         data = package.raw[name]
@@ -523,7 +522,7 @@ def check(target: Path, finder: Finder, extension: str) -> None:
     for name, text in everything_readable(again):
         stop_on_leaks(finder.leaks(text), _where(again, name))
         stop_on_leaks(finder.leaks(_own_namespaces(again.raw[name])), _where(again, name))
-        stop_on_leaks(contact_left(text.replace(hidden.DEAD_LINK, "")), _where(again, name))
+        stop_on_leaks(finder.contact_left(text.replace(hidden.DEAD_LINK, "")), _where(again, name))
     for name in again.raw:
         stop_on_leaks(finder.leaks(name), "the name of a part")
 

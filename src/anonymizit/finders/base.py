@@ -25,6 +25,8 @@ class Span:
     value: str
     # Set when the label is already known.
     label: str | None = None
+    # For a detail: which setting lets it stay, a name in settings.KEEP.
+    detail: str = ""
 
 
 def merge(spans: list[Span]) -> list[Span]:

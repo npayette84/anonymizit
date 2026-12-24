@@ -14,7 +14,7 @@ from lxml import etree
 
 from ..errors import AnonymizitError
 from ..finders import Block, Finder
-from ..finders.patterns import contact_left
+from ..finders.keep import identifies
 from ..pipeline import stop_on_leaks
 from ..report import Report
 from ..settings import Settings
@@ -45,10 +45,14 @@ _NO_AMOUNT = {100, 360, 365, 366, 1000, 1_000_000}
 def _codes(workbook: Workbook, texts: Texts) -> dict[Cell, float]:
     """Invoice, account and phone numbers that are typed as numbers. Short ones say little and stay."""
     out = {}
+    chosen = texts.settings.keep and texts.settings.hide_details  # otherwise other numbers move, or all of them stay
     for i, sheet in enumerate(workbook.book.sheets):
         for (row, column), value in sheet.values.items():
             cell = (i, row, column)
-            if is_number(value) and value >= 10_000 and is_code(cell, value, workbook.shapes.get(cell, "plain"), texts.labels):
+            shape = workbook.shapes.get(cell, "plain")
+            if is_number(value) and value >= 10_000 and is_code(cell, value, shape, texts.labels):
+                out[cell] = value
+            elif chosen and is_number(value) and value >= 1000 and value == int(value) and shape in {"plain", "text"} and any(map(identifies, (texts.labels.heading(cell), texts.labels.left(cell)))):
                 out[cell] = value
     return out
 
@@ -362,7 +366,7 @@ def check(target: Path, finder: Finder, plan: Plan | None) -> None:
     for part, text in [*_readable(again), *sheet_pivots.readable(again), *office.everything_readable(again, _is_sheet(again))]:
         where = "a sheet" if is_sheet_part(again, part) else "a drawing, a chart or another part of the file"
         stop_on_leaks(finder.leaks(text), where)
-        stop_on_leaks(contact_left(text.replace(hidden.DEAD_LINK, "")), where)
+        stop_on_leaks(finder.contact_left(text.replace(hidden.DEAD_LINK, "")), where)
     for name in again.raw:
         stop_on_leaks(finder.leaks(name), "the name of a part")
     for data in again.aside.values():  # nothing but the macros can be here
@@ -444,13 +448,13 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", seed or _seed(package))
     codes = _codes(workbook, texts)
     texts.renumber(_new_codes(set(codes.values()), planner))
-    if settings.hide_details:
+    if settings.hides("cell-numbers"):
         texts.move_numbers(planner.random)
     others = {cell: texts.codes[value] for cell, value in codes.items()}
     others.update(texts.new_numbers())
-    birthdays = _birthdays(workbook, texts, planner) if settings.hide_details else {}
+    birthdays = _birthdays(workbook, texts, planner) if settings.hides("dates") else {}
     others.update(birthdays)
-    plan = planner.make(settings.hide_details, others)
+    plan = planner.make(settings.hides("cell-numbers"), others)
     plan.new.update({cell: Decimal(int(texts.codes[value])) for cell, value in codes.items()})
     plan.new.update({cell: Decimal(repr(value)) for cell, value in birthdays.items()})
     doubted = _doubted(workbook, planner.before)
@@ -488,12 +492,14 @@ def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, text
     if plan.new:
         report.replaced.update({"NUMBER_MOVED": len(plan.new) - len(codes)} if len(plan.new) > len(codes) else {})
         report.replaced.update({"REFERENCE": len(codes)} if codes else {})
-    if settings.hide_details:
+    if settings.hides("cell-numbers"):
         _report_gaps(planner, plan, places, report)
         _report_rules(planner, plan, places, report)
         _report_left(workbook, plan, places, report)
     else:
-        report.add(report.limits, "Amounts, dates and other numbers are the real ones, because details were kept.")
+        report.add(report.limits, "Numbers in cells are the real ones, because they were kept.")
+    if not settings.hides("dates") and _birthdays(workbook, texts, planner):
+        report.add(report.to_review, "Days of birth in cells are the real ones, because dates were kept. A day of birth points to one person.")
     changed = [cell for cell in planner.trees if _differs(plan.after.known(cell), values.known(cell))]
     if changed:
         report.add(report.to_review, f"Formulas that find something else, because two names read the same now: {places(changed)}.")

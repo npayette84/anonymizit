@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections import Counter
 from dataclasses import dataclass, fields
 from pathlib import Path
 
 from .errors import AnonymizitError, LeakFound, Unsupported
 from .finders import Finder
 from .report import Report
-from .settings import Settings
+from .settings import KEEP, Settings
 
-
+NAMES_FILE = "possible-names.txt"  # in the review folder
+NAMES_HEAD = "# Words that stayed in the text and could be names"
 VIDEOS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
+PICTURES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
+READS = {".docx", ".pptx", ".xlsx", ".xlsm", ".xls", ".pdf", ".txt", ".md"} | PICTURES | VIDEOS
 
 
 def result_suffix(source: Path, macros: str = "clean") -> str:
@@ -49,7 +53,7 @@ def _engine(suffix: str):
         from .engines import pdf
 
         return pdf.run
-    if suffix in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}:
+    if suffix in PICTURES:
         from .engines import image
 
         return image.run
@@ -100,8 +104,9 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
     elif not finder.uses_models:
         report.add(report.limits, "Names were found from your list, fixed patterns and GLiNER, without the language models. More names nobody listed can remain.")
     elif not finder.uses_gliner:
-        missing = "job titles and company names" if settings.hide_details else "company names"
+        missing = "job titles and company names" if settings.hides("job-titles") else "company names"
         report.add(report.limits, f"The GLiNER model was not used, so unusual {missing} can remain. See README.")
+    finder.start_file()
     output.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(suffix=suffix, dir=output.parent)
     os.close(handle)
@@ -120,15 +125,23 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
         raise Unsupported(f"something went wrong with this file ({type(error).__name__}). It may be damaged. Nothing was written") from error
     finally:
         temporary.unlink(missing_ok=True)
+    report.kept = _what_stayed(settings, finder)
     if settings.review_folder and finder.candidates:
         settings.review_folder.mkdir(parents=True, exist_ok=True)
         lines = "".join(f"{name}\n" for name, _ in finder.candidates.most_common())
-        (settings.review_folder / "possible-names.txt").write_text(
-            "# Words that stayed in the text and could be names. Move the real ones to your list of known names\n"
+        (settings.review_folder / NAMES_FILE).write_text(
+            f"{NAMES_HEAD}. Move the real ones to your list of known names\n"
             "# and run anonymizit again. This file shows originals: keep it private and delete it afterwards.\n" + lines,
             encoding="utf-8",
         )
     return Result(output, report)
+
+
+def _what_stayed(settings: Settings, finder: Finder) -> dict[str, int | None]:
+    """How many different values each choice left in the file. None for numbers in cells: they stay all, and nobody counted them."""
+    counts = Counter(which for which, _ in finder.stayed)
+    out: dict[str, int | None] = {KEEP[which]: None if which == "cell-numbers" else counts[which] for which in KEEP if which in settings.keep}
+    return out | ({"exact values you chose": counts["values"]} if settings.keep_values else {})
 
 
 def stop_on_leaks(leaks: set[str] | list[str], where: str) -> None:

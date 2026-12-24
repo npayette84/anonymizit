@@ -12,7 +12,6 @@ import pypdfium2 as pdfium
 
 from ..errors import AnonymizitError, Unsupported
 from ..finders import Finder
-from ..finders.patterns import contact_left
 from ..pipeline import stop_on_leaks
 from ..report import Report
 from ..spelling import in_words
@@ -261,7 +260,7 @@ def leaking_pages(data: bytes, finder: Finder) -> dict[int, list[str]]:
         for number in range(len(document)):
             text = document[number].get_textpage().get_text_range()
             readings = (text, re.sub(r"\s*[\r\n]+\s*", " ", text))
-            leaks = sorted({leak for reading in readings for leak in [*finder.leaks(reading), *contact_left(reading)]})
+            leaks = sorted({leak for reading in readings for leak in [*finder.leaks(reading), *finder.contact_left(reading)]})
             if leaks:
                 found[number] = leaks
     finally:
@@ -288,4 +287,4 @@ def check(data: bytes, finder: Finder) -> None:
                 word = str(thing).lstrip("/")
                 if isinstance(thing, pikepdf.String) or in_words(word):  # Times-Roman is no Roman
                     words.append(word)
-        stop_on_leaks([*finder.leaks("\n\ufffc\n".join(words + code)), *contact_left("\n\ufffc\n".join(words))], "the hidden parts of the PDF")
+        stop_on_leaks([*finder.leaks("\n\ufffc\n".join(words + code)), *finder.contact_left("\n\ufffc\n".join(words))], "the hidden parts of the PDF")

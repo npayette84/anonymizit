@@ -18,9 +18,9 @@ def picture_id(data: bytes) -> str:
 class ReviewSheet:
     """A page with a thumbnail of every covered picture. It shows originals, so it stays private."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, rows: dict[str, tuple[str, bool]]) -> None:
         self.folder = settings.review_folder
-        self.rows: dict[str, tuple[str, bool]] = {}
+        self.rows = rows  # those of the files before stay on the page
 
     def add(self, data: bytes, why: str) -> str:
         name = picture_id(data)

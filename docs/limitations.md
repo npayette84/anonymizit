@@ -15,7 +15,7 @@ The final check makes sure that nothing that was *found* is still in the result.
 
 ### Course numbers
 
-Course numbers such as DRT1234 are treated as reference numbers. With `--keep-details`, one stays only if the document calls it a course, as in "cours DRT 1234" or "Prerequisites: DRT 1234". Otherwise it can be taken for a company and replaced, because "NKRT360" looks just the same.
+Course numbers such as DRT1234 are treated as reference numbers. With `--keep courses` or `--keep-details`, one stays only if the document calls it a course, as in "cours DRT 1234" or "Prerequisites: DRT 1234". Otherwise it can be taken for a company and replaced, because "NKRT360" looks just the same.
 
 - If you're anonymizing several files, put the course outline first. A number that was taken for a company in one file stays a company in the next ones.
 - "LOG 2010", with a space, can be replaced because the number looks like a year.

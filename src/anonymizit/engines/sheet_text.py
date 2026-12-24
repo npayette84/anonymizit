@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Set
 from decimal import Decimal
@@ -13,6 +14,7 @@ from lxml import etree
 from ..finders import Block, Finder, Span
 from ..finders.base import merge
 from ..finders.engine import all_ordinary
+from ..finders.keep import is_birth, is_over_deals, is_over_files_of_people, is_personal, without_deals
 from ..labels import NAME_KINDS, plain
 from ..report import Report
 from ..settings import Settings
@@ -31,7 +33,8 @@ HEADER_CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3
 _LOOK = re.compile(r"(?:[#0?.,%$€£ ()/:;_*+ymdhsYMDHS-]|AM/PM)+")
 _SIGN = re.compile(r"<=|>=|<>|[=<>]")
 _NUMBER = re.compile(r"[\s\d.,-]*")
-_AMOUNT_AS_TEXT = re.compile(r"(?P<a>\s*[$€£]?\s?-?)(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?|\d+\.\d+)(?P<z>\s*[$€£]?\s*)", re.ASCII)
+AMOUNT_AS_TEXT = re.compile(r"(?P<a>\s*[$€£]?\s?-?)(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?|\d+\.\d+)(?P<z>\s*[$€£]?\s*)", re.ASCII)
+_A_CODE = re.compile(r"\s*(?P<letters>[A-Za-z]{0,5})[-/.]?\d[\w/.-]*\s*")  # C-2024-311
 _LONGEST_LIST = 257  # with its quotes
 _LONGEST = {"promptTitle": 32, "errorTitle": 32, "error": 225}
 _COUNTS = {"<", ">", "<=", ">=", "+", "-", "*", "/", "^", "%"}
@@ -177,6 +180,7 @@ class Texts:
         self.named = Names(workbook, remembered, usual).kinds
         self.captions = captions - self.named.keys()  # what Excel calls the groups of a pivot table
         self._contexts: dict[str, set[str]] = defaultdict(set)
+        self._heads: dict[tuple[int, int], list[tuple[int, str]]] = {}
         self._known: dict[str, list[Span]] = {}
         self._shapes: dict[str, str] = {}  # "North*", and what it reads now
         self._same: dict[str, str] = {}  # in small letters: how the text reads now
@@ -199,7 +203,53 @@ class Texts:
         self.heads: dict[tuple[int, int, int], str] = {}  # a head of a table has to read like the column of the table
 
     def _context(self, sheet: int, row: int, column: int) -> str:
-        return " | ".join(text for text in (self.labels.above((sheet, row, column)), self.labels.left((sheet, row, column))) if text)[:200]
+        cell = (sheet, row, column)
+        above, left = self.labels.above(cell), self.labels.left(cell)
+        if not self.settings.keep or not self.settings.hide_details:
+            return " | ".join(text for text in (above, left) if text)[:200]
+        # "SIN" at the top of a column counts for every row, also when the texts between are numbers.
+        if (sheet, column) not in self._heads:
+            self._heads[sheet, column] = self._read_heads(sheet, column)
+        heads = self._heads[sheet, column]
+        head = heads[at - 1][1] if (at := bisect_left(heads, (row,))) else ""
+        if not head and "references" in self.settings.keep and not is_personal(above):
+            above = without_deals(above)
+        near = " | ".join(text for text in (above, left) if text)[:200]
+        return f"{head} | {near}" if head else near
+
+    def _read_heads(self, sheet: int, column: int) -> list[tuple[int, str]]:
+        """From which row on what counts.
+
+        A heading about people counts to the end, also in another table further down. One over contracts or invoices only
+        counts where nothing about people is above it, and as far as code follows on code of the same kind.
+        """
+        heads: list[tuple[int, str]] = []
+        people = ""
+        letters: str | None = None  # those of the first code
+        last = None  # the row of the last code below a heading over contracts
+        somebody = False
+        for n, (at, text) in enumerate(self.labels.texts_below(sheet, column)):
+            code = _A_CODE.fullmatch(text)
+            if last is not None:
+                if at == last + 1 and code and letters in {None, code["letters"]}:
+                    last, letters = at, code["letters"]
+                    continue
+                heads.append((last, ""))
+                last = None
+            about_people, birth = is_personal(text), is_birth(text)
+            if len(text) > 40:
+                somebody = somebody or about_people or birth  # too long for a heading, and still a reason to look twice
+            elif (about_people and not is_personal(people)) or (birth and not is_birth(people)):
+                people = f"{people} | {text}" if people else text
+                heads.append((at, people))
+            elif not people and is_over_files_of_people(text, self.labels.in_row(sheet, at)):
+                people = f"id | {text}"  # as if it said "Employee ID"
+                heads.append((at, people))
+            # A lone "Contract" further down can be one of the values. And "File no." beside "Patient" is about somebody.
+            elif not people and not somebody and is_over_deals(f"{self.labels.left((sheet, at, column))} | {text}", text, numbered=n > 0):
+                heads.append((at, text))
+                last, letters = at, None
+        return heads
 
     def says_nothing(self, text: str) -> bool:
         """For the text of a cell. "21-30" is a group where a pivot table says so, and a reference everywhere else."""
@@ -224,7 +274,7 @@ class Texts:
     def learn_names(self) -> None:
         """Before the finder reads: a name in a list of customers is a name everywhere."""
         for text, kind in self.named.items():
-            if kind == "JOB_TITLE" and not self.settings.hide_details:
+            if (kind == "JOB_TITLE" and not self.settings.hides("job-titles")) or self.finder.keeps(text):
                 continue
             value = text.strip()
             if kind in NAME_KINDS and (not all_ordinary(value) or _is_a_title(value)):
@@ -240,9 +290,13 @@ class Texts:
             return []
         if text not in self._known:
             contexts = sorted(self._contexts.get(text, {""}))
-            found = max((self.finder.spans(text, context, cell=True) for context in contexts), key=lambda spans: sum(s.end - s.start for s in spans))
+            # "5,100" typed as a text: a formula can count with it like with any other number of a cell. Not when it stands under "SIN".
+            a_number = not self.settings.hides("cell-numbers") and AMOUNT_AS_TEXT.fullmatch(text) and (not self.settings.hide_details or not any(map(is_personal, contexts)))
+            but = frozenset({"AMOUNT", "NUMBER"} if a_number else ())
+            numbers_go = self.settings.hides("cell-numbers") and bool(AMOUNT_AS_TEXT.fullmatch(text))  # as in every other cell
+            found = max((self.finder.spans(text, context, cell=True, but=but, numbers_go=numbers_go) for context in contexts), key=lambda spans: sum(s.end - s.start for s in spans))
             kind = self.named.get(text)
-            if kind and (kind != "JOB_TITLE" or self.settings.hide_details):
+            if kind and (kind != "JOB_TITLE" or self.settings.hides("job-titles")) and not self.finder.keeps(text):
                 start = len(text) - len(text.lstrip())
                 end = start + len(text.strip())
                 if not any(s.start <= start and s.end >= end for s in found):
@@ -304,10 +358,10 @@ class Texts:
     def move_numbers(self, chance) -> None:
         """"5,100" in a cell of texts: formulas can still count with it, so it becomes another number and not a label."""
         for text in list(self._contexts):
-            shape = _AMOUNT_AS_TEXT.fullmatch(text)
+            shape = AMOUNT_AS_TEXT.fullmatch(text)
             if shape and not self._code(text) and any(s.kind in {"AMOUNT", "NUMBER"} for s in self.spans(text)):
                 digits = shape["n"].replace(",", "")
-                value = Decimal(digits) * Decimal(repr(round(chance.uniform(0.55, 1.6), 3)))
+                value = Decimal(digits) * Decimal(repr(round(chance.choice((chance.uniform(0.55, 0.95), chance.uniform(1.05, 1.6))), 3)))
                 places = len(digits.partition(".")[2])
                 self._same[text.casefold()] = shape["a"] + (f"{value:,.{places}f}" if "," in shape["n"] else f"{value:.{places}f}") + shape["z"]
                 self._moved.add(text)

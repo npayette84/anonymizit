@@ -1,11 +1,16 @@
 """The command, as somebody types it. No models, so this runs everywhere."""
 
+import os
 import signal
+import subprocess
+import sys
 import threading
+from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
 from anonymizit import __version__, cli
+from anonymizit.batch import neutral
 from anonymizit.cli import main
 
 TEXT = "Jane Doe (jane.doe@example.com) pays $1,200 to Brindle Foods on 3 March 2025."
@@ -123,3 +128,111 @@ def test_version(capsys):
     with pytest.raises(SystemExit):
         main(["--version"])
     assert __version__ in capsys.readouterr().out
+
+
+def test_a_folder_with_folders_in_it(note, tmp_path, capsys):
+    source = tmp_path / "Brindle Foods"
+    (source / "Jane Doe" / "old").mkdir(parents=True)
+    (source / ".git").mkdir()
+    for place in ("plan.txt", "Jane Doe/a.txt", "Jane Doe/old/b.txt", ".git/c.txt", ".hidden.txt", "~$plan.txt", "Thumbs.db", "Jane Doe/data.csv"):
+        (source / place).write_text(TEXT, encoding="utf-8")
+    out = source / "out"
+    for _ in range(2):  # the results of the first time are no sources of the second
+        assert main([str(source), "-o", str(out), "--no-models"]) == 0
+    files = sorted(path.relative_to(out).as_posix() for path in out.rglob("*.txt"))
+    assert files == ["document-1-anonymized.txt", "folder-1/document-2-anonymized.txt", "folder-1/folder-2/document-3-anonymized.txt"]
+    assert "data.csv: skipped" in capsys.readouterr().err
+
+
+def test_what_a_folder_leaves_out_is_said(note, tmp_path, capsys):
+    source = tmp_path / "source"
+    (source / "locked").mkdir(parents=True)
+    (source / "plan.txt").write_text(TEXT + " We met Zorbex and Zorbex.", encoding="utf-8")
+    (source / "gone.txt").symlink_to(tmp_path / "nowhere.txt")
+    (source / "elsewhere").symlink_to(tmp_path)
+    (source / "locked").chmod(0)
+    command = [str(source), "-o", str(tmp_path / "out"), "--review", str(source / "review"), "--no-models"]
+    try:
+        locked = not os.access(source / "locked", os.R_OK)  # root can read everything
+        for _ in range(2):
+            assert main(command) == int(locked)
+        said = capsys.readouterr().err
+    finally:
+        (source / "locked").chmod(0o700)
+    assert "gone.txt: skipped" in said and "elsewhere: skipped, a link" in said and ("locked: skipped" in said) == locked
+    assert (source / "review" / "possible-names.txt").exists() and len(list((tmp_path / "out").rglob("*.txt"))) == 1
+    # Another place for the results and no word about the review: what is there from last time is still no source.
+    assert main([str(source), "-o", str(source / "new"), "--no-models"]) == 0
+    assert main([str(source), "-o", str(tmp_path / "third"), "--no-models"]) == 0
+    said = capsys.readouterr().err
+    assert "review: skipped, a review folder" in said and "document-1-anonymized.txt: skipped, it came from" in said and "document-1-anonymized.report.md: skipped" in said
+    assert len(list((tmp_path / "third").rglob("*.txt"))) == 1
+
+
+def test_one_name_that_leads_nowhere_does_not_stop_the_others(note, tmp_path, capsys):
+    assert main([str(note), str(tmp_path / ("x" * 300 + ".txt")), "-o", str(tmp_path / "out"), "--no-models"]) == 1
+    assert "not anonymized" in capsys.readouterr().err and (tmp_path / "out" / "document-1-anonymized.txt").exists()
+
+
+def test_without_a_terminal(note, tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "stdout", None)
+    assert main([str(note), "-o", str(tmp_path / "out.txt"), "--no-models"]) == 0
+
+
+def test_what_an_earlier_run_left_is_said(note, tmp_path, capsys):
+    source, out = tmp_path / "source", tmp_path / "source" / "out"
+    source.mkdir()
+    for name in ("a.txt", "b.txt"):
+        (source / name).write_text(TEXT, encoding="utf-8")
+    assert main([str(source), "-o", str(out), "--no-models"]) == 0
+    (source / "b.txt").unlink()
+    capsys.readouterr()
+    assert main([str(source), "-o", str(out), "--no-models"]) == 0
+    said = capsys.readouterr().err
+    assert f"{out}: from an earlier run and not made again, so it can hold what you hide now: document-2-anonymized.txt\n" in said and "document-1" not in said and "out: skipped, the folder for" in said
+
+
+def test_an_old_result_of_a_file_that_fails_now(note, tmp_path, capsys):
+    out = tmp_path / "out.txt"
+    assert main([str(note), "-o", str(out), "--no-models"]) == 0
+    note.write_bytes(b"\x00\x01\x02")
+    capsys.readouterr()
+    assert main([str(note), "-o", str(out), "--no-models"]) == 1
+    assert "out.txt: from an earlier run" in capsys.readouterr().err
+
+
+def test_a_folder_with_nothing_in_it_is_said(note, tmp_path, capsys):
+    (tmp_path / "empty").mkdir()
+    assert main([str(note), str(tmp_path / "empty"), "-o", str(tmp_path / "out"), "--no-models"]) == 0
+    assert "empty: skipped, there is no file in it" in capsys.readouterr().err
+
+
+def test_a_source_cannot_hold_its_results(note, tmp_path, capsys):
+    (tmp_path / "other").mkdir()
+    for sources in ([tmp_path], [tmp_path, tmp_path / "other"]):
+        assert main([*map(str, sources), "-o", str(tmp_path), "--no-models"]) == 2
+        assert "another folder" in capsys.readouterr().err
+
+
+def test_folders_from_any_system_get_neutral_names():
+    for kind in (PurePosixPath, PureWindowsPath):
+        assert [path.as_posix() for path in neutral([kind("a/b/x.txt"), kind("y.pdf"), kind("a/z.mp4")])] == ["folder-1/folder-2/document-1-anonymized.txt", "document-2-anonymized.pdf", "folder-1/video-3-anonymized.mp4"]
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="no such names there")
+def test_a_name_that_cannot_be_printed(tmp_path):
+    source = os.fsencode(tmp_path / "source")
+    os.mkdir(source)
+    for name in (b"\xff\xfe.txt", b"b.txt"):
+        with open(os.path.join(source, name), "w", encoding="utf-8") as file:
+            file.write(TEXT)
+    done = subprocess.run([sys.executable, "-m", "anonymizit.cli", tmp_path / "source", "-o", tmp_path / "out", "--no-models"], env=os.environ | {"PYTHONIOENCODING": "utf-8:strict"}, capture_output=True)
+    assert done.returncode == 0 and len(list((tmp_path / "out").glob("*.txt"))) == 2
+
+
+def test_a_folder_needs_a_place_for_the_results(note, tmp_path, capsys):
+    (tmp_path / "empty").mkdir()
+    assert main([str(tmp_path), "--no-models"]) == 2
+    assert main([str(tmp_path), "-o", str(note), "--no-models"]) == 2
+    assert main([str(tmp_path / "empty"), "-o", str(tmp_path / "out"), "--no-models"]) == 2
+    assert note.read_text(encoding="utf-8") == TEXT

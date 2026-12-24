@@ -10,6 +10,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+FIRST_LINE = "# Anonymization report "
+
 
 @dataclass
 class Report:
@@ -21,6 +23,8 @@ class Report:
     to_review: list[str] = field(default_factory=list)
     limits: list[str] = field(default_factory=list)
     checked: list[str] = field(default_factory=list)
+    # What was left in on purpose, and how many different values that were. Never the values.
+    kept: dict[str, int | None] = field(default_factory=dict)
     _unreviewed: int = 0
 
     @property
@@ -44,6 +48,7 @@ class Report:
             "file_type": self.file_type,
             "needs_review": self.needs_review,
             "replaced": dict(sorted(self.replaced.items())),
+            "kept_on_purpose": self.kept,
             "hidden_parts_cleaned": self.hidden_parts,
             "pictures_covered": self.pictures_covered,
             "pictures_kept": self.pictures_kept,
@@ -53,12 +58,14 @@ class Report:
         }
 
     def as_text(self) -> str:
-        lines = [f"# Anonymization report ({self.file_type})", ""]
+        lines = [f"{FIRST_LINE}({self.file_type})", ""]
         lines.append("Some points below need a person." if self.needs_review else "Nothing was flagged. Still read the result once before you share it.")
         total = sum(self.replaced.values())
         lines += ["", f"## Replaced: {total}", ""]
         lines += [f"- {kind.replace('_', ' ').lower()}: {n}" for kind, n in sorted(self.replaced.items())] or ["- nothing"]
+        kept = [f"{what}: {'the real ones' if n is None else f'{n} different' if n else 'none found'}" for what, n in self.kept.items()]
         for title, rows in (
+            ("Still readable, because you chose to keep it", kept),
             ("Look at these", self.to_review),
             ("Hidden parts cleaned", self.hidden_parts),
             ("Pictures covered", self.pictures_covered),

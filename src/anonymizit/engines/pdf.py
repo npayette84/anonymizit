@@ -116,7 +116,7 @@ def _why_covered(picture: Picture) -> str:
 
 
 def clean_pictures(pdf: pikepdf.Pdf, reads: list[PageRead], as_picture: set[int], finder: Finder, settings: Settings, report: Report) -> None:
-    sheet = ReviewSheet(settings)
+    sheet = ReviewSheet(settings, finder.pictures)
     here = [p for p in find_pictures(pdf, reads).values() if not (p.pages and p.pages <= as_picture)]  # the others are redrawn with their page
     for number, picture in enumerate(here, 1):
         shown = _shown(picture.stream)

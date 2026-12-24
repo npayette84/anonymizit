@@ -10,7 +10,7 @@ from ..errors import AnonymizitError
 from ..labels import CHANCE_KINDS, NAME_KINDS, Known, Labels, company_core, plain
 from ..settings import Settings
 from ..spelling import Search, View, squashed, tidied
-from . import cells, courses, gliner, names, patterns, titles
+from . import cells, courses, gliner, keep, names, patterns, titles
 from .base import Block, Span, merge
 
 # (the "Client") names a role, ("BFI") names a company.
@@ -28,6 +28,8 @@ _PERIOD = re.compile(
     r"|[QTHS][1-4]|(?:spring|summer|fall|autumn|winter|printemps|été|automne|hiver)(?: (?:19|20)\d\d)?",
     re.I,
 )
+
+_NO_CURRENCY = str.maketrans("$€£", "   ")
 
 
 def all_ordinary(value: str) -> bool:
@@ -78,6 +80,8 @@ class Finder:
         self._gone = _Values(self._has_to_go)  # no result may hold these
         # Possible names left in, for the private review folder only.
         self.candidates: Counter = Counter()
+        self.pictures: dict[str, tuple[str, bool]] = {}  # covered ones by their code: why, and whether the review folder shows it
+        self.spots: list[tuple[str, str]] = []  # what looked a little like a face: the picture in the review folder, and the place
         # Words the document writes in small letters somewhere.
         self._everyday: set[str] = set()
         self._courses: set[tuple[str, str]] = set()  # numbers that were called a course, like DRT and 1234
@@ -86,7 +90,19 @@ class Finder:
         self.uses_models = self._want_models()
         self.uses_gliner = settings.find_names is not False and gliner.available()
         self._answers: dict[str, list[Span]] = {}  # what GLiNER found in each text
+        # Exact values that stay. Not a part of something longer: "Phase 2" is not in "Phase 2.5", nor "demo.ca" in an address.
+        values = "|".join(r"\s+".join(map(re.escape, value.split())) for value in sorted(settings.keep_values, key=len, reverse=True))
+        self._stays = re.compile(rf"(?<!\w)(?<!\w[-./\\,@])(?<!\d:)(?<![^\WldcjmnstuLDCJMNSTU]['’])(?:{values})(?!\w|[-./\\,@:]\w)") if values else None
+        self._kept: dict[Block, list[Span]] = {}
+        self.stayed: set[tuple[str, str]] = set()  # which setting, and what it left. The report only says how many
+        self._shown: tuple[int, str, str] = (0, "", "")  # the same as one text, for shown_anyway
+        self._personal: set[str] = set()  # numbers that belong to somebody, wherever they stand
+        self._explained: set[str] = set()  # codes that were called a contract, an invoice or the like
         self._add_known()
+
+    def start_file(self) -> None:
+        """What stayed is counted for each file."""
+        self.stayed, self._shown = set(), (0, "", "")
 
     def _want_models(self) -> bool:
         want = self.settings.find_names
@@ -110,6 +126,8 @@ class Finder:
                 continue
             label = self.labels.label(kind, first)
             for value in [first, *others]:
+                if self.keeps(value):
+                    raise AnonymizitError("a name cannot be on the list of names that go and among the values that stay")
                 self._letters |= courses.alone([value])
                 self._alias(kind, label, value, listed=True)
 
@@ -138,13 +156,18 @@ class Finder:
 
     # --- reading ---------------------------------------------------------------------------
 
-    def _detect(self, block: Block, view: View, lang: str) -> list[Span]:
+    def _detect(self, block: Block, view: View, lang: str) -> tuple[list[Span], list[Span]]:
+        """What goes, and the details that stay."""
         text = view.text
         spans = patterns.always(text)
         spans += names.named(text) + names.cities(text)
-        if self.settings.hide_details:
-            spans += patterns.details(text, block.context)
-            spans += titles.titles(text)
+        details, stay = keep.divide(text, block.context, patterns.details(text, block.context), self.settings.keep)
+        spans += details
+        roles = titles.titles(text)
+        if self.settings.hides("job-titles"):
+            spans += roles
+        else:
+            stay += [replace(s, detail="job-titles") for s in merge(roles)]
         if block.cell:
             spans += cells.named(text)
         if self.uses_models:
@@ -152,34 +175,90 @@ class Finder:
             spans += [s for s in found if not (block.cell and all_ordinary(s.value))]
         if self._for_gliner(block):
             spans += gliner.apart(self._answers.get(text, []), spans)
-        if self.settings.hide_details:
+        if self.settings.hides("job-titles"):
             spans += titles.titles_near(text, [s for s in spans if s.kind == "PERSON"])
         if block.cell:
             # The dates in the other cells stay, because formulas count with them. So "March 2024" above a column tells nothing new.
             spans = [s for s in spans if not (s.kind == "DATE" and _PERIOD.fullmatch(s.value))]
-        return spans
+        return spans, stay
+
+    # --- values that stay --------------------------------------------------------------------
+
+    def keeps(self, value: str) -> bool:
+        """Whether somebody chose this very value to stay."""
+        return bool(self._stays and self._stays.fullmatch(" ".join(value.split())))
+
+    def where_kept(self, text: str) -> list[tuple[int, int]]:
+        """The places of the values that somebody chose to keep."""
+        return [m.span() for m in self._stays.finditer(text)] if self._stays else []
+
+    def where_details_stay(self, text: str) -> list[tuple[int, int]]:
+        """The places of the amounts, dates and so on that stay because their kind was chosen."""
+        return [(span.start, span.end) for span in self._details_kept(text)]
+
+    def _without_kept(self, text: str, spans: list[Span]) -> list[Span]:
+        """A finding inside a value that stays is none. One that reaches out of it, like "Marie Roy" for "Marie", goes as a whole."""
+        places = self.where_kept(text) if spans else []
+        out = []
+        for span in spans:
+            inside = [(start, end) for start, end in places if start < span.end and span.start < end]
+            if any(start <= span.start and span.end <= end for start, end in inside):
+                continue
+            if span.kind != "JOB_TITLE" or not inside:
+                out.append(span)
+                continue
+            # "director at Quill Demo" is one answer, but the company in it can stay. What is around it still goes.
+            edges = [span.start, *(at for place in inside for at in place), span.end]
+            for start, end in zip(edges[::2], edges[1::2]):  # a slice that ends before it starts is empty
+                if word := re.search(r"\w(?:.*\w)?", text[start:end], re.S):
+                    out.append(replace(span, start=start + word.start(), end=start + word.end(), value=word.group()))
+        return out
+
+    def _details_kept(self, text: str, context: str = "") -> list[Span]:
+        return keep.divide(text, context, patterns.details(text, context), self.settings.keep)[1] if self.settings.keep else []
+
+    def contact_left(self, text: str) -> list[str]:
+        """What still plainly looks like a way to reach somebody, apart from what stays."""
+        return patterns.contact_left(self._stays.sub("\ufffc", text) if self._stays else text)
+
+    def read_labels(self, lines: list[str]) -> None:
+        """A label like "Badge number:" says whose number stands in the next line."""
+        if self.settings.keep and self.settings.hide_details:
+            self._personal |= {plain(value) for value in keep.under_labels(lines)}
 
     def learn(self, blocks: Iterable[Block]) -> None:
+        blocks = list(blocks)
+        if len(blocks) > 1:
+            self.read_labels([b.text for b in blocks if not b.context])
         blocks = [b for b in dict.fromkeys(blocks) if b.text.strip()]
         overall = names.language("\n".join(b.text for b in blocks))
         views = {block: tidied(block.text) for block in blocks}
         for block in blocks:
-            self._courses |= courses.called(views[block].text, self.settings.hide_details)
+            self._courses |= courses.called(views[block].text, self.settings.hides("courses"))
             self._teaching = self._teaching or bool(courses.TEACHING.search(block.text))
             self._everyday.update(re.findall(r"(?<![\w@./-])[a-zà-öø-ÿ][\w'’-]+(?![\w@/])", block.text))
         if self.uses_gliner:
             # All at once, because the model is much faster with several texts together.
             unread = dict.fromkeys(views[b].text for b in blocks if b not in self._cache and self._for_gliner(b))
-            self._answers.update(gliner.read([text for text in unread if text not in self._answers], self.settings.hide_details))
+            self._answers.update(gliner.read([text for text in unread if text not in self._answers], self.settings.hides("job-titles")))
         self._letters |= courses.alone(view.text for view in views.values())
+        new = []
         for block in blocks:
             if block in self._cache:
                 continue
             view = views[block]
-            spans = self._detect(block, view, names.language(block.text, overall))
+            spans, stay = self._detect(block, view, names.language(block.text, overall))
             # This waits until the whole document is read, because the letters of a course can stand alone somewhere, as a name.
-            spans = courses.corrected(view.text, spans, self._courses, self._letters, self._teaching, self.settings.hide_details)
-            self._cache[block] = [replace(s, start=start, end=end) for s in spans for start, end in [view.original(s.start, s.end)]]
+            spans = courses.corrected(view.text, spans, self._courses, self._letters, self._teaching, self.settings.hides("courses"))
+            self._cache[block], stay = ([replace(s, start=start, end=end) for s in some for start, end in [view.original(s.start, s.end)]] for some in (spans, stay))
+            new.append(block)
+            self._personal |= {plain(s.value) for s in self._cache[block] if s.detail == keep.PERSONAL and sum(c.isdigit() for c in s.value) >= 4}
+            self._explained |= {plain(s.value) for s in stay if s.detail == "references"}
+            if not self.settings.hides("courses"):
+                stay = stay + [Span(*view.original(*m.span()), "REFERENCE", 71, m.group(), detail="courses") for m in courses.CODE.finditer(view.text) if (m["letters"], m["digits"]) in self._courses]
+            self._kept[block] = stay + ([Span(start, end, "", 0, block.text[start:end], detail="values") for start, end in self.where_kept(block.text)])
+        for block in new if self.settings.keep and self.settings.hide_details else []:
+            self._compare(block)
         votes: dict[str, Counter] = defaultdict(Counter)
         for block in blocks:
             for span, _ in self._to_learn(block):
@@ -199,6 +278,17 @@ class Finder:
                     defined = _DEFINED.match(block.text, span.end)
                     if defined and not self._role_word(defined.group("v")):
                         self._alias("COMPANY", label, defined.group("v"))
+
+    def _compare(self, block: Block) -> None:
+        """Every mention of a number is treated like the one that says what it is.
+
+        "The guard saw 48213" goes when "Badge 48213" stands on another page, and C-2024-311 stays with "Contract C-2024-311".
+        """
+        theirs = [s for s in self._kept[block] if s.detail != "values" and plain(s.value) in self._personal]
+        same = [s for s in self._cache[block] if s.detail == keep.UNCLEAR and plain(s.value) in self._explained - self._personal]
+        inside = [s for s in self._cache[block] if s.detail and any(one.start <= s.start and s.end <= one.end for one in same)]
+        self._cache[block] = [s for s in self._cache[block] if s not in inside] + theirs
+        self._kept[block] = [s for s in self._kept[block] if s not in theirs] + [replace(s, detail="references") for s in same]
 
     @staticmethod
     def _for_gliner(block: Block) -> bool:
@@ -235,30 +325,36 @@ class Finder:
         return known.kind != "NUMBER" and (len(known.value) >= 3 or known.value in self._short) and not re.fullmatch(r"\d{3,4}", known.value)
 
     def _known(self, text: str) -> list[Span]:
-        return [Span(start, end, known.kind, 80, text[start:end], known.label) for start, end, known in self._names.find(text, self.labels)]
+        return self._without_kept(text, [Span(start, end, known.kind, 80, text[start:end], known.label) for start, end, known in self._names.find(text, self.labels)])
 
     # --- answering ---------------------------------------------------------------------------
 
-    def spans(self, text: str, context: str = "", cell: bool = False, aside: bool = False) -> list[Span]:
-        """Everything to replace in this text, in order, each with its label."""
+    def spans(self, text: str, context: str = "", cell: bool = False, aside: bool = False, but: frozenset[str] = frozenset(), numbers_go: bool = False) -> list[Span]:
+        """Everything to replace in this text, in order, each with its label.
+
+        but: kinds that stay here for another reason. numbers_go: also those that somebody keeps in sentences.
+        """
         if not text.strip():
             return []
         block = Block(text, context, cell, aside)
         if block not in self._cache:
             self.learn([block])
+        found = self._cache[block] + ([s for s in self._kept[block] if s.detail in {"amounts", "numbers", "counts"}] if numbers_go else [])
         out = []
-        for span in merge(self._cache[block] + self._known(text)):
+        for span in merge([s for s in self._without_kept(text, found) if s.kind not in but] + self._known(text)):
             label = span.label or self.labels.label(span.kind, span.value)
             covered = text[span.start : span.end]
             for value in dict.fromkeys([covered, span.value]):
                 # One word counts as it is written: "Peakwise" and "PEAKWISE" are the company, "peakwise" can be a word.
                 self.labels.remember(span.kind, label, value, exact_case=span.kind in NAME_KINDS and " " not in value)
             out.append(Span(span.start, span.end, span.kind, span.priority, span.value, label))
+        self.stayed |= {(s.detail, plain(s.value)) for s in self._kept[block] if not any(o.start < s.end and s.start < o.end for o in out)}
         return out
 
     def numbers_left(self, text: str, context: str = "", cell: bool = False, found: list[Span] | None = None) -> int:
         """found: what was replaced in this text, when that is known. Reading it again can find a name nobody replaced."""
-        return patterns.numbers_left(text, self.spans(text, context, cell) if found is None else found)
+        stay = self._details_kept(text, context) + [Span(*place, "", 0, "") for place in self.where_kept(text)]
+        return patterns.numbers_left(text, [*(self.spans(text, context, cell) if found is None else found), *stay])
 
     def replacement(self, span: Span) -> str:
         if self.settings.text == "remove":
@@ -289,6 +385,8 @@ class Finder:
         for s in self.spans(text, context, cell) if found is None else found:
             rest = rest[: s.start] + "\0" * (s.end - s.start) + rest[s.end :]
         out = []
+        if self._stays:
+            rest = self._stays.sub(lambda m: "\0" * len(m.group()), rest)
         for m in _CAPITALS.finditer(rest):
             words = [w for w in m.group().split() if w.strip(".").casefold() not in names._NOT_NAMES and w.casefold() not in names._COUNTRIES]
             before = text[: m.start()].rstrip()
@@ -304,4 +402,18 @@ class Finder:
         """Labels whose original value can still be read in this text."""
         if not text.strip():
             return []
-        return sorted({known.label for _, _, known in self._gone.find(text, self.labels)})
+        found = [Span(start, end, known.kind, 0, "", known.label) for start, end, known in self._gone.find(text, self.labels)]
+        return sorted({span.label for span in self._without_kept(text, found) if not self.shown_anyway(span.kind, text[span.start : span.end])})
+
+    def shown_anyway(self, kind: str, value: str) -> bool:
+        """Whether this is a part of something that stays, and so tells nothing new.
+
+        "March 2024" was replaced in one place, and "4 March 2024" stays in another. A PDF can also cut a kept name in two.
+        """
+        def spaced(text: str) -> str:
+            return f" {' '.join(text.translate(_NO_CURRENCY).split())} "
+
+        if self._shown[0] != len(self.stayed):  # it only grows while a file is read
+            chosen, others = ("\n".join(spaced(whole) for which, whole in self.stayed if (which == "values") is wanted) for wanted in (True, False))
+            self._shown = len(self.stayed), chosen, others
+        return spaced(plain(value)) in self._shown[1] or (kind in CHANCE_KINDS and spaced(plain(value)) in self._shown[2])
