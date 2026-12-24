@@ -325,6 +325,18 @@ def test_a_macro_of_another_file_is_not_taken_for_one_of_this_file(go):
     assert runs[1:] == ["Update", "Module1.Update"] and "Update" not in runs[0] and "Tools" not in runs[0]
 
 
+def test_a_file_with_a_sign_in_its_name(tmp_path):
+    macros = projects.project({"ThisWorkbook": "", "Sheet1": "", "Module1": "Sub Update()\nEnd Sub\nSub Go()\nApplication.Run \"'Budget!2026.xlsm'!Update\"\nEnd Sub\n"})
+    source = projects.workbook(tmp_path / "Budget!2026.xlsm", ROWS, macros, lambda book, sheet: sheet.insert_button(0, 6, {"macro": "'Budget!2026.xlsm'!Update", "caption": "Go"}))
+    out = Out(anonymize(source, tmp_path / "out.xlsm", find_names=False, ocr=False))
+    assert 'macro="[0]!Update"' in out.xml and 'Application.Run "Update"' in out.code
+
+
+def test_a_variable_with_the_name_of_the_project(go):
+    code = "Sub Update()\nEnd Sub\nSub Go()\nDim MyProject As Object\nMyProject.Update\nEnd Sub\n"
+    assert "\nMyProject.Update\n" in go(code, built={"name": "MyProject"}).code
+
+
 @pytest.mark.parametrize("name", ["MyProject", "BorealTools"])
 def test_the_name_of_the_project_in_a_call(go, name):
     code = f'Sub Update()\nEnd Sub\nSub Go()\n{name}.Module1.Update\nCall {name}.Update\nApplication.Run "{name}.Module1.Update"\nx.{name}.Module1 = 1\nEnd Sub\n'
