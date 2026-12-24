@@ -1,6 +1,6 @@
 # Anonymizit
 
-Anonymize Word, PowerPoint, Excel, PDF, scanned and text files, and videos, on your own computer. No account, no key, no cloud: once it is installed, it makes no network call.
+Anonymize Word, PowerPoint, Excel, PDF, scanned and text files, and videos, on your own computer. No account, no key, no cloud: once it is installed and has its models, it makes no network call.
 
 This is a part of a larger plan. Documents, workbooks and videos work today. Full voice replacement comes later.
 
@@ -31,14 +31,17 @@ It needs Python 3.11 or newer. From this folder:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[names,ocr,video]"
+pip install -e ".[names,titles,ocr,video]"
 python -m spacy download en_core_web_md
 python -m spacy download fr_core_news_md
+python -m anonymizit.download
 ```
 
 Old Excel files (`.xls`) also need [LibreOffice](https://www.libreoffice.org) on the same computer. No other type of file does.
 
-`names` finds names nobody listed, `ocr` reads scans and pictures, and `video` adds videos. For the voice mask, also run `pip install -e ".[voice]"`. It is built on your computer, so it needs a C++ compiler. Without them, anonymizit goes by your list and fixed patterns only, and says so in its report.
+`names` and `titles` find names and job titles nobody listed, `ocr` reads scans and pictures, and `video` adds videos. For the voice mask, also run `pip install -e ".[voice]"`. It is built on your computer, so it needs a C++ compiler. Without them, anonymizit goes by your list and fixed patterns only, and says so in its report.
+
+The last line fetches the model for `titles`, GLiNER, once: 600 MB from huggingface.co, one fixed version, checked when it arrives. It is kept in `~/.cache/anonymizit`, or in the folder that `ANONYMIZIT_MODELS` names. It needs about 1.5 GB of memory while it runs. On a computer with four cores, a sentence takes a fraction of a second and a paragraph of 250 words about one second.
 
 ## Use
 
@@ -132,7 +135,18 @@ Measured on invented English and French files, with one customer name on the lis
 | Street addresses | 9 of 97 | 1 |
 | Headcounts | 7 of 56 | 0 |
 
-The 141 were spread out: 80 of the 102 files had at least one. The missed company names were listed for review. Expect the first column on your own files, with job titles as the weakest spot. Real documents are messier than invented ones, so try some of yours before you rely on it.
+The 141 were spread out: 80 of the 102 files had at least one. The missed company names were listed for review. Both columns are from before GLiNER was added. Real documents are messier than invented ones, so try some of yours before you rely on it.
+
+GLiNER was then measured on 60 other new files, in both languages, with many job titles and with company names made of ordinary words. Nothing was on the list of names:
+
+| | Without GLiNER | With GLiNER |
+|---|---|---|
+| Planted values missed | 76 of 888 (9%) | 14 of 888 (2%) |
+| Job titles | 70 of 395 | 14 of 395 |
+| Companies | 6 of 120 | 0 of 120 |
+| Ordinary sentences that lost a word | 10 of 240 | 35 of 240 |
+
+So it leaves much less behind, and it also takes some words that were nobody's title, such as "operator panel" or "analyst report". The sentences in this test were chosen to be hard in that way. In a workbook, GLiNER only reads cells, headers and messages of five words or more. Leave out `titles` when that matters more to you than a missed title. Run `python tests/measure.py roles 20 docx pptx pdf --no-list` to repeat it.
 
 Workbooks were measured on invented files of 29 kinds, from pay lists and cap tables to loans and bids, in English and French, written by somebody who had not seen the code. The first column is again the honest one.
 
@@ -146,6 +160,8 @@ Workbooks were measured on invented files of 29 kinds, from pay lists and cap ta
 | Ordinary words replaced | 39 of 1,529 | 0 of 1,601 |
 
 Every gap that was not exact was named in the report. The results were worked out again with LibreOffice, not with Excel itself.
+
+What both sets showed was fixed since, so neither is new any more: none of the 174 files is refused now, and no name on them is left.
 
 Videos were measured on invented films, frame by frame: people who walk, turn and pass behind a post, video calls with names under the faces, and screen recordings that scroll. Each number counts one thing in one frame.
 
@@ -208,13 +224,14 @@ To change something, read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 ## Check it yourself
 
 ```bash
-pip install -e ".[names,ocr,video,voice,dev]" -c tests/constraints.txt
+pip install -e ".[names,titles,ocr,video,voice,dev]" -c tests/constraints.txt
 python -m spacy download en_core_web_md
 python -m spacy download fr_core_news_md
+python -m anonymizit.download
 pytest
 ```
 
-`tests/constraints.txt` holds the exact versions the expected results were made with. Without the language models or LibreOffice, some tests are skipped, and pytest says so. `tests/documents` has no `.xls` file, because its result depends a little on the version of LibreOffice. `tests/test_xls.py` makes its own. The same tests run on GitHub for every pull request, on Linux, and on a Mac when GitHub has one free.
+`tests/constraints.txt` holds the exact versions the expected results were made with. Without the models or LibreOffice, some tests are skipped, and pytest says so. `tests/documents` has no `.xls` file, because its result depends a little on the version of LibreOffice. `tests/test_xls.py` makes its own. The same tests run on GitHub for every pull request, on Linux, and on a Mac when GitHub has one free.
 
 **The test documents.** `tests/documents` holds files of every type that is read in its own way: contracts, slides, workbooks, reports, scans, photos, notes and videos, in English and French, and a few with nothing to hide. For each one the tests check four things:
 

@@ -56,10 +56,17 @@ jobs:
           else sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libreoffice-writer libreoffice-impress libreoffice-calc; fi
       - name: Install
         run: |
-          pip install -e ".[names,ocr,video,voice,dev]" -c tests/constraints.txt
+          pip install -e ".[names,titles,ocr,video,voice,dev]" -c tests/constraints.txt
           pip install --no-deps \
             https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl \
             https://github.com/explosion/spacy-models/releases/download/fr_core_news_md-3.8.0/fr_core_news_md-3.8.0-py3-none-any.whl
+      # 600 MB, so it is kept between runs. The file names the one version that is used.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/anonymizit
+          key: gliner-${{ hashFiles('src/anonymizit/download.py') }}
+          enableCrossOsArchive: true
+      - run: python -m anonymizit.download
       # A test that is skipped here would look like one that passed.
       - name: Run every test, none skipped
         run: |
@@ -111,7 +118,8 @@ jobs:
           test "$OTHERS" = "success success success"
           case "$MAC" in
             success) ;;
-            cancelled) echo "::warning::GitHub had no Mac free, so nothing ran on a Mac." ;;
+            # "abandoned" is what GitHub calls it when no Mac took the job within 15 minutes.
+            cancelled|abandoned) echo "::warning::GitHub had no Mac free, so nothing ran on a Mac." ;;
             *) exit 1 ;;
           esac
         env:

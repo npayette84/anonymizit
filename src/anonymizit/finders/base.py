@@ -11,6 +11,8 @@ class Block:
     context: str = ""
     # A cell of a workbook. It mostly holds a word or two, and the models take "Salaries" on its own for a name.
     cell: bool = False
+    # A name of a sheet, a header or a message of a workbook. Short too, but it is read like a sentence.
+    aside: bool = False
 
 
 @dataclass(frozen=True)

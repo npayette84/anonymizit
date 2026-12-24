@@ -57,9 +57,9 @@ class Shifts:
         return False
 
     def _cost(self, key: Key, row: Row) -> tuple:
-        """Best is a number that few others follow, that stands alone on its side of the gap, and that is large."""
+        """Best is a number that few others follow, that is not multiplied (an hourly rate would get many decimals), that stands alone on its side of the gap, and that is large."""
         alone = sum((by > 0) == (row[key] > 0) for by in row.values())
-        return len(self._users.get(key, ())) > 0, alone, abs(row[key]) != 1, len(self._users.get(key, ())), -self._size.get(key, 0.0), str(key)
+        return len(self._users.get(key, ())) > 0, abs(row[key]) != 1, alone, len(self._users.get(key, ())), -self._size.get(key, 0.0), str(key)
 
     def _set(self, pivot: Key, row: Row) -> None:
         for user in self._users.pop(pivot, set()):

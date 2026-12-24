@@ -15,8 +15,10 @@ One item is copied into this repository: the face model, with its licence beside
 | spaCy | Name models | MIT |
 | en_core_web_md | English model | MIT |
 | fr_core_news_md | French model | LGPL-LR |
+| GLiNER, `gliner_multi_pii-v1` | Model for job titles, people, companies and cities | Apache-2.0, see below |
+| tokenizers | Cutting text into pieces for GLiNER. It brings huggingface_hub and hf-xet (Apache-2.0) and fsspec (BSD-3-Clause), which are not used here | Apache-2.0 |
 | RapidOCR (with PaddleOCR models) | Reading scans | Apache-2.0 |
-| ONNX Runtime | Running the OCR and face models | MIT |
+| ONNX Runtime | Running the OCR, face and GLiNER models | MIT |
 | CenterFace, `src/anonymizit/models/centerface.onnx` | Finding faces | MIT, as published with [deface](https://github.com/ORB-HD/deface) |
 | OpenCV | Following faces and text from frame to frame, finding QR codes | Apache-2.0, but see below |
 | PyAV | Reading and writing videos | BSD-3-Clause, but see below |
@@ -31,6 +33,8 @@ The French model has a licence for language resources (LGPL-LR). Using it is fre
 
 **The face model.** Its licence is MIT. Its project page gives results on WIDER FACE, a public set of photos, and does not say which photos it was trained on.
 
+**The GLiNER model.** It is not in this repository: `python -m anonymizit.download` fetches it. [Its page](https://huggingface.co/urchade/gliner_multi_pii-v1) gives Apache-2.0 and says that it was tuned on made-up texts, from `urchade/gliner_multi-v2.1`. The file comes from [onnx-community](https://huggingface.co/onnx-community/gliner_multi_pii-v1), which publishes the same model for ONNX Runtime and names no licence of its own.
+
 Two packages carry parts under other terms, which do not reach your own code: Shapely (used by RapidOCR) includes GEOS under the LGPL-2.1, and pikepdf's ready-made builds include GCC runtime files under the GPL-3.0 with the GCC Runtime Library Exception.
 
-This list was read from the installed packages on December 22, 2026.
+This list was read from the installed packages on December 22, 2026, and GLiNER and tokenizers were added on December 23.
