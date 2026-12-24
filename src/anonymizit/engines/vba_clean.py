@@ -146,6 +146,8 @@ class Macros:
         self.new: dict[str, str] = {}  # in small letters: the names that somebody gave, and what they are called now
         self._own, self._words = self._given_names()
         self.procedures = self._procedures()
+        shown = [statement.tokens for code in self.code.values() for statement in code]
+        self._project_is_a_variable = any(t.small == self._old_project and "".join(x.text for x in tokens[i + 1 : i + 2]) != "." for tokens in shown for i, t in enumerate(tokens) if t.kind == "word")
         self._known_names: _Names | None = None
         self._secrets: dict[str, str] = {}
         self._users: set[str] = set()
@@ -551,7 +553,7 @@ class Macros:
     def _is_elsewhere(self, name: str) -> bool:
         """[0]! is this file, and [1]! the first one that it is linked to."""
         front = _BOOK.match(name) or _BOOK.match(name.strip("'"))
-        books = [book.strip("'").replace("''", "'") for book in front[0].split("!")] if front else []
+        books = [book.strip("'").replace("''", "'") for book in re.findall(r"'(?:[^']|'')*'|[^!]+", front[0])] if front else []
         own = {"", "[0]", self._old_project, self.file.casefold(), self.file.rpartition(".")[0].casefold(), *self.code_names}
         return any(any(c.isalnum() for c in book) and re.split(r"[\\/]", book)[-1].casefold() not in own and book.casefold() not in own for book in books)
 
@@ -863,8 +865,8 @@ class Macros:
         return out
 
     def _is_project(self, tokens: list[Token], at: int) -> bool:
-        """MyProject in MyProject.Module1.Update. A variable can have the same name."""
-        if tokens[at].small != self._old_project or len(tokens) < at + 3 or tokens[at + 1].text != "." or (at and tokens[at - 1].text in {".", "!"}):
+        """MyProject in MyProject.Module1.Update. A variable can have the same name, and only that one stands somewhere without a dot behind it."""
+        if tokens[at].small != self._old_project or self._project_is_a_variable or len(tokens) < at + 3 or tokens[at + 1].text != "." or (at and tokens[at - 1].text in {".", "!"}):
             return False
         return tokens[at + 2].small in self.code_names or tokens[at + 2].small in self.procedures
 
