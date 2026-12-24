@@ -108,9 +108,9 @@ def _number_or_text(text: str) -> object:
     return float(text)
 
 
-def _day(text: str, starts_1904: bool) -> float | str:
+def day_or_text(text: str, starts_1904: bool) -> float | str:
     try:
-        moment = datetime.datetime.fromisoformat(text.rstrip("Z"))
+        moment = datetime.datetime.fromisoformat(text.rstrip("Z")).replace(tzinfo=None)
     except ValueError:
         return text
     start = datetime.datetime(1904, 1, 1) if starts_1904 else datetime.datetime(1899, 12, 30)
@@ -176,7 +176,7 @@ def _values(cell, kind: str, strings: list, starts_1904: bool) -> object:
     if kind == "str":
         return text
     if kind == "d":
-        return _day(text, starts_1904)
+        return day_or_text(text, starts_1904)
     return _number_or_text(text)
 
 
@@ -354,6 +354,7 @@ def decoded(text: str) -> str:
     return re.sub(r"_x([0-9A-Fa-f]{4})_", lambda m: chr(int(m[1], 16)), text)
 
 
+_DEEPEST = 10  # codes that only show up when other codes are read
 _CODE = re.compile(r"_x005[Ff]_|(?:_x(?!005[Ff])[0-9A-Fa-f]{4}_)+")
 
 
@@ -378,9 +379,12 @@ def _spelled(text: str) -> str:
         read = b"".join(unit.to_bytes(2, "little") for unit in units).decode("utf-16-le", "replace")
         return "".join(f"_x{ord(c):04x}_" if c in "\t\n\r\v\f" else c for c in read if c in "\t\n\r\v\f" or unicodedata.category(c)[0] != "C")
 
-    while (new := _CODE.sub(letters, text)) != text and len(new) < len(text):
+    for _ in range(_DEEPEST):
+        new = _CODE.sub(letters, text)
+        if len(new) == len(text):
+            return new
         text = new
-    return new
+    raise Unsupported("a text of this workbook has codes inside codes, which cannot be read safely")
 
 
 def is_sheet_part(package: Package, name: str) -> bool:
@@ -389,4 +393,4 @@ def is_sheet_part(package: Package, name: str) -> bool:
     return root is not None and isinstance(root.tag, str) and root.tag.startswith(MAIN)
 
 
-__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "asks_a_pivot", "by_kind", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "spell_out", "strings_part"]
+__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "asks_a_pivot", "by_kind", "day_or_text", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "spell_out", "strings_part"]
