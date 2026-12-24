@@ -1,0 +1,620 @@
+"""Excel 97 to 2003: LibreOffice writes the file anew, and nothing may be lost, changed or left behind on the way. All data is invented."""
+
+import datetime
+import http.server
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import threading
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+
+import old_workbooks as old
+import openpyxl
+import pytest
+import xlsxwriter
+
+from anonymizit import Unsupported, anonymize
+from anonymizit.cli import main
+from anonymizit.engines import xls
+
+OPTIONS = {"find_names": False, "ocr": False}
+SECRET = "Quill Demo Ltd."
+KNOWN = {"known_names": ["Quill Demo Ltd. | Quill Demo | Quill"]}
+needs_libreoffice = pytest.mark.skipif(shutil.which("soffice") is None, reason="needs LibreOffice")
+
+ROWS = [["Item", "Budget", "Actual", "Variance"], ["Sales", 520000, 498000, "=C2-B2"], ["Salaries", 210000, 215300, "=C3-B3"], ["Total", "=SUM(B2:B3)", "=SUM(C2:C3)", "=C4-B4"]]
+
+
+def parts(path):
+    with zipfile.ZipFile(path) as z:
+        return {n: z.read(n) for n in z.namelist()}
+
+
+def holds(path, word):
+    """Whether a word is anywhere in the result, in any of the ways that Office writes letters."""
+    held = parts(path)
+    return any(word.encode(code).lower() in data.lower() for data in [*held.values(), *(n.encode() for n in held)] for code in ("utf-8", "utf-16-le", "utf-16-be", "latin-1"))
+
+
+@pytest.fixture(scope="module")
+def to_xls(tmp_path_factory):
+    """LibreOffice as the program that saves an .xls file, with everything worked out."""
+    profile = tmp_path_factory.mktemp("profile")
+    (profile / "user").mkdir()
+    (profile / "user" / "registrymodifications.xcu").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Calc/Formula/Load">'
+        '<prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop></item></oor:items>', encoding="utf-8")
+
+    def convert(source):
+        subprocess.run(["soffice", f"-env:UserInstallation={profile.as_uri()}", "--headless", "--convert-to", "xls:MS Excel 97", "--outdir", str(source.parent), str(source)], check=True, capture_output=True, timeout=600)
+        return source.with_suffix(".xls")
+
+    return convert
+
+
+@pytest.fixture
+def workbook(tmp_path, to_xls):
+    """Writes an .xls file from rows. Formulas are texts that start with =. inject changes the parts of the .xlsx it is made from."""
+
+    def make(rows=ROWS, more=None, inject=None, title="Sheet1", **options):
+        path = tmp_path / "in.xlsx"
+        book = xlsxwriter.Workbook(path, {"in_memory": True, **options})
+        book.set_properties({"created": datetime.datetime(2025, 1, 2)})
+        sheet = book.add_worksheet(title)
+        for r, row in enumerate(rows):
+            for c, value in enumerate(row):
+                if value is not None:
+                    sheet.write(r, c, value)
+        if more:
+            more(book, sheet)
+        book.close()
+        if inject:
+            held = parts(path)
+            inject(held)
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                for name, data in held.items():
+                    z.writestr(name, data)
+        return to_xls(path)
+
+    return make
+
+
+def run(source, **options):
+    return anonymize(source, source.with_name("out.xlsx"), **{**OPTIONS, **options})
+
+
+def cells(result, shown=False, sheet=0):
+    return openpyxl.load_workbook(result.output, data_only=shown).worksheets[sheet]
+
+
+def says(result, words):
+    return any(words in line for line in result.report.to_review)
+
+
+# --- nothing is lost on the way ------------------------------------------------------------------------------
+
+
+@needs_libreoffice
+def test_numbers_move_and_gaps_and_formulas_stay(workbook):
+    result = run(workbook())
+    now, shown = cells(result), cells(result, shown=True)
+    assert result.output.suffix == ".xlsx" and result.report.file_type == "xls"
+    assert [now[p].value for p in ("D2", "D3", "B4", "D4")] == ["=C2-B2", "=C3-B3", "=SUM(B2:B3)", "=C4-B4"]
+    assert [shown[p].value for p in ("D2", "D3", "D4")] == [-22000, 5300, -16700]
+    assert not {520000, 498000, 210000, 215300, 730000} & {cell.value for row in shown.iter_rows() for cell in row}
+    assert any("LibreOffice" in line for line in result.report.limits)
+
+
+FORMULAS = [
+    "=SUM($B$2:$C3)", "='Coûts d''été'!$A1*2", "=Taux*B2", '=IF(B2>1000,"Élevé","Bas")', '=VLOOKUP("Salaries",A2:C3,2,0)', "=SUM(B2:B3,D2)", "=SUMPRODUCT((B2:B3>100)*(C2:C3))", "=-B2^2", "=B2%",
+    "=CHOOSE(2,B2,C2)", "=INDEX(B1:C3,2,2)", "=DATE(2024,3,5)", "=ROUND(B2/7,2)", '=B2&" $ "&"""x"""', "=IF(B2<>C2,1,2)", "=SUBTOTAL(9,B2:B3)", '=SUMIFS(B2:B3,A2:A3,"Sales")', "=IFERROR(1/0,5)",
+    "=EOMONTH(40000,1)", "=1E+300*0.00001", "=SUM(Zone)", "=SUM(B2:INDEX(B1:B9,3))",
+]
+
+
+@needs_libreoffice
+def test_every_formula_is_the_same_formula_with_the_same_result(workbook):
+    def more(book, sheet):
+        other = book.add_worksheet("Coûts d'été")
+        other.write_column("A1", [10, 20, 30])
+        book.define_name("Taux", "='Coûts d''été'!$A$2")
+        book.define_name("Zone", "=Sheet1!$B$2:$B$3")
+        for n, formula in enumerate(FORMULAS):
+            sheet.write_formula(n, 7, formula)
+
+    result = run(workbook(more=more), hide_details=False)
+    assert [cells(result)[f"H{n}"].value for n in range(1, len(FORMULAS) + 1)] == FORMULAS
+    shown = cells(result, shown=True)
+    expected = [1443300, 20, 10400000, "Élevé", 210000, 708000, 713300, 270400000000, 5200, 498000, 498000, datetime.datetime(2024, 3, 5), 74285.71, '520000 $ "x"', 1, 730000, 520000, 5, 40056, 1e295, 730000, 730000]
+    assert [shown[f"H{n}"].value for n in range(1, len(FORMULAS) + 1)] == [pytest.approx(v) if isinstance(v, int | float) else v for v in expected]
+    assert not says(result, "no saved result") and not says(result, "LibreOffice")
+
+
+@needs_libreoffice
+@pytest.mark.parametrize("since_1904", [False, True])
+def test_dates_stay_the_same_days(workbook, since_1904):
+    def more(book, sheet):
+        sheet.write_datetime("F1", datetime.datetime(2024, 3, 5), book.add_format({"num_format": "yyyy-mm-dd"}))
+        sheet.write_formula("F2", "=YEAR(F1)")
+
+    result = run(workbook(more=more, date_1904=since_1904))
+    assert str(cells(result)["F1"].value).startswith("2024-03-05") and cells(result, shown=True)["F2"].value == 2024
+
+
+@needs_libreoffice
+def test_the_look_of_a_sheet_stays(workbook):
+    def more(book, sheet):
+        sheet.write("F1", 0.075, book.add_format({"num_format": "0.0%"}))
+        sheet.write("F2", 0.5, book.add_format({"num_format": '#,##0.00 "$"', "bold": True}))
+        sheet.merge_range("A6:C6", "Notes", book.add_format({"align": "center"}))
+        sheet.set_column("B:B", 33)
+        sheet.set_column("H:H", None, None, {"hidden": True})
+        sheet.set_row(7, None, None, {"hidden": True})
+        sheet.conditional_format("B2:B3", {"type": "cell", "criteria": ">", "value": 5, "format": book.add_format({"bold": True})})
+        sheet.data_validation("G1", {"validate": "list", "source": ["Yes", "No"]})
+        chart = book.add_chart({"type": "column"})
+        chart.add_series({"values": "=Sheet1!$B$2:$B$3", "categories": "=Sheet1!$A$2:$A$3"})
+        sheet.insert_chart("J2", chart)
+        book.add_worksheet("Later").hide()
+
+    def freeze(rows):  # LibreOffice forgets this when it writes a file, and when it reads one
+        at = next(n for n, (kind, data) in enumerate(rows) if kind == 0x23E)
+        rows[at] = (0x23E, bytes([rows[at][1][0] | 8]) + rows[at][1][1:])
+        rows.insert(at + 1, (0x41, struct.pack("<5H", 1, 1, 1, 1, 0)))
+
+    result = run(old.change(workbook(more=more), freeze))
+    sheet = cells(result)
+    assert sheet["F1"].number_format == "0.0%" and "$" in sheet["F2"].number_format and sheet["F2"].font.bold
+    assert [str(area) for area in sheet.merged_cells.ranges] == ["A6:C6"] and sheet.freeze_panes == "B2"
+    assert 32 < sheet.column_dimensions["B"].width < 35 and sheet.column_dimensions["H"].hidden and sheet.row_dimensions[8].hidden
+    assert len(sheet.conditional_formatting) == 1 and sheet.data_validations.dataValidation[0].formula1 == '"Yes,No"'
+    assert cells(result, sheet=1).sheet_state == "hidden"
+    chart = next(data for name, data in parts(result.output).items() if name.startswith("xl/charts/chart"))
+    assert b"$B$2:$B$3" in chart and b"520000" not in chart
+
+
+@needs_libreoffice
+def test_a_sheet_that_is_a_chart_becomes_a_sheet_with_a_chart(workbook):
+    def more(book, sheet):
+        chart = book.add_chart({"type": "line"})
+        chart.add_series({"values": "=Sheet1!$B$2:$B$3"})
+        sheet.insert_chart("F2", chart)
+
+    def edit(rows):
+        first, last, _ = [n for n, (kind, _) in enumerate(rows) if kind in {old.BOF, old.EOF}][-3:]
+        at = next(n for n, (kind, _) in enumerate(rows) if kind == old.SHEET)
+        rows += rows[first : last + 1]
+        rows.insert(at + 1, (old.SHEET, struct.pack("<IBBBB", 0, 0, 2, 5, 0) + b"Chart"))
+
+    result = run(old.change(workbook(more=more), edit))
+    assert says(result, "1 sheets that were only a chart") and [n for n in parts(result.output) if n.startswith("xl/charts/chart")] == ["xl/charts/chart1.xml", "xl/charts/chart2.xml"]
+
+
+@needs_libreoffice
+def test_what_a_formula_showed_comes_from_the_old_file(workbook):
+    """LibreOffice works everything out again. A yes becomes a 1, the time is another one, and it does not know the functions of a macro."""
+    rows = [["A", 5100], ["B", "=B1>5"], ["C", "=NOW()"], ["D", "=_xlfn.IFS(B1>1,2)"], ["E", True], ["F", "=B4+1"]]
+    source = workbook(rows, more=lambda book, sheet: sheet.write_formula("B7", "=B1>6", book.add_format({"num_format": "0"})))
+
+    def edit(rows):
+        old.formula(rows, 2, 1, shown=44000.5)
+        old.formula(rows, 3, 1, shown=77.25)
+        old.formula(rows, 6, 1, shown=b"\1\0\1\0\0\0\xff\xff")
+        for at, (kind, data) in enumerate(rows):
+            if kind == 0x18 and b"_xlfn.IFS" in data:
+                rows[at] = (kind, data.replace(b"_xlfn.IFS", b"RateOfYou"))
+
+    result = run(old.change(source, edit), hide_details=False)
+    shown = cells(result, shown=True)
+    assert shown["B2"].value is True and shown["B7"].value is True and shown["B5"].value is True
+    assert cells(result)["B4"].value == 77.25  # the function is gone, so its result is a typed number now
+    assert str(shown["B3"].value) in {"None", "44000.5"} or shown["B3"].value.year == 2020
+
+
+@needs_libreoffice
+def test_a_result_that_does_not_fit_its_formula_is_not_trusted(workbook):
+    result = run(old.change(workbook([["A", 5100], ["B", "=B1*2"]]), lambda rows: old.formula(rows, 1, 1, shown=777)))
+    assert cells(result)["B2"].value == "=B1*2" and cells(result, shown=True)["B2"].value is None
+    assert says(result, "sheet 1, B2")
+
+
+CELL = b"\x44\0\0\1\xc0"  # B1
+AREA = b"\x25\0\0\2\0\1\xc0\1\xc0"  # B1:B3
+WRONG = {
+    "an unknown function": b"\x1e\1\0\x41\xf0\x01",
+    "a function of old macros": CELL + b"\x42\1\xb9\0",
+    "labels in place of cells": b"\x18\x01" + bytes(4),
+    "a sign that nobody knows": b"\x1e\1\0\x3f",
+    "an error typed as an argument": CELL + b"\x1c\x17\x42\2\1\0",
+}
+
+
+@needs_libreoffice
+@pytest.mark.parametrize("what", WRONG)
+def test_a_formula_that_cannot_be_read_becomes_what_it_showed(workbook, what):
+    source = old.change(workbook([["A", 5100], ["B", "=B1*2"], ["C", 3]]), lambda rows: old.formula(rows, 1, 1, WRONG[what], shown=4321))
+    result = run(source, hide_details=False)
+    assert cells(result)["B2"].value == 4321 and says(result, "1 formulas could not be read. What they showed is now a typed value: sheet 1, B2.")
+
+
+@needs_libreoffice
+def test_formulas_the_way_excel_writes_them(workbook):
+    signs = {
+        "=SUM((B1:B3,C1:C2))": b"\x29\x13\0" + AREA + b"\x25\0\0\1\0\2\xc0\2\xc0\x10\x15\x42\1\4\0",
+        "=SUM(A2:IV2)": b"\x25\1\0\1\0\0\xc0\xff\xc0\x19\x10\0\0",
+        "=SUM(B1:B3 C1:C2)": b"\x29\x13\0" + AREA + b"\x25\0\0\1\0\2\xc0\2\xc0\x0f\x19\x10\0\0",
+        "=ROUND(B1,)": CELL + b"\x16\x41\x1b\0",
+        "=B1+NA()": CELL + b"\x1c\x2a\x03",
+        '="é""~"': b"\x17\3\1" + 'é"~'.encode("utf-16-le"),
+    }
+    source = workbook([["A", 1, 2], ["B", 3, 4], ["C", 5], *[[None, None, None, "=B1*2"] for _ in signs]])
+
+    def edit(rows):
+        for n, code in enumerate(signs.values()):
+            old.formula(rows, 3 + n, 3, code)
+
+    now = cells(run(old.change(source, edit), hide_details=False))
+    assert [now[f"D{4 + n}"].value for n in range(len(signs))] == list(signs)
+
+
+@needs_libreoffice
+def test_a_what_if_table_stays_one(workbook):
+    def table(held):
+        name = "xl/worksheets/sheet1.xml"
+        held[name] = held[name].replace(b'<c r="B4"><v>', b'<c r="B4"><f t="dataTable" ref="B4:C5" dt2D="1" dtr="1" r1="B1" r2="A1"/><v>')
+
+    source = workbook([[2, 12, 1000], [], ["=C1*A1+B1", 1, 2], [3, 0, 0], [4, 0, 0]], inject=table)
+
+    def edit(rows):  # the way Excel writes this record. LibreOffice puts the two cells elsewhere
+        at = next(n for n, (kind, _) in enumerate(rows) if kind == 0x236)
+        rows[at] = (0x236, struct.pack("<HHBB5H", 3, 4, 1, 2, 0x0C, 0, 1, 0, 0))
+
+    sheet = parts(run(old.change(source, edit), hide_details=False).output)["xl/worksheets/sheet1.xml"].decode()
+    assert re.search(r'<f t="dataTable" ref="B4:C5" dt2D="1" dtr="1" r1="B1" r2="A1"/>', sheet) and "TABLE(" not in sheet and "MULTIPLE" not in sheet
+
+
+# --- nothing is left behind ----------------------------------------------------------------------------------
+
+
+S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+KIND = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+
+
+def add_part(held, name, data, kind, owner=None, link=None, number=1):
+    held[name] = data.encode()
+    held["[Content_Types].xml"] = held["[Content_Types].xml"].replace(b"</Types>", f'<Override PartName="/{name}" ContentType="{KIND}.{kind}+xml"/></Types>'.encode())
+    if owner:
+        folder, base = owner.rsplit("/", 1)
+        rels = f"{folder}/_rels/{base}.rels"
+        empty = b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+        held[rels] = held.get(rels, empty).replace(b"</Relationships>", f'<Relationship Id="rId99{number}" Type="{R}/{link}" Target="/{name}"/></Relationships>'.encode())
+
+
+def pivot(held):
+    """A table that sums up two columns. Its copy of the source still has a client and an amount that no cell shows."""
+    clients, amounts = ["Zentrix", "Vexalor Corp"], [100, 987654]
+    shared = "".join(f'<s v="{v}"/>' for v in clients)
+    fields = f'<cacheField name="Client" numFmtId="0"><sharedItems count="2">{shared}</sharedItems></cacheField><cacheField name="Amount" numFmtId="0"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1" containsInteger="1" minValue="100" maxValue="987654"/></cacheField>'
+    add_part(held, "xl/pivotCache/pivotCacheDefinition1.xml", f'<pivotCacheDefinition xmlns="{S}" xmlns:r="{R}" r:id="rId991" refreshedBy="Vexalor" recordCount="2"><cacheSource type="worksheet"><worksheetSource ref="A1:B3" sheet="Sheet1"/></cacheSource><cacheFields count="2">{fields}</cacheFields></pivotCacheDefinition>', "pivotCacheDefinition", "xl/workbook.xml", "pivotCacheDefinition")
+    rows = "".join(f'<r><x v="{n}"/><n v="{v}"/></r>' for n, v in enumerate(amounts))
+    add_part(held, "xl/pivotCache/pivotCacheRecords1.xml", f'<pivotCacheRecords xmlns="{S}" count="2">{rows}</pivotCacheRecords>', "pivotCacheRecords", "xl/pivotCache/pivotCacheDefinition1.xml", "pivotCacheRecords")
+    items = '<items count="3"><item x="0"/><item x="1"/><item t="default"/></items>'
+    add_part(held, "xl/pivotTables/pivotTable1.xml", f'<pivotTableDefinition xmlns="{S}" name="Pivot" cacheId="7" dataCaption="Values"><location ref="E1:F4" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields count="2"><pivotField axis="axisRow" showAll="0">{items}</pivotField><pivotField dataField="1" showAll="0"/></pivotFields><rowFields count="1"><field x="0"/></rowFields><rowItems count="3"><i><x/></i><i><x v="1"/></i><i t="grand"><x/></i></rowItems><colItems count="1"><i/></colItems><dataFields count="1"><dataField name="Sum of Amount" fld="1"/></dataFields></pivotTableDefinition>', "pivotTable", "xl/worksheets/sheet1.xml", "pivotTable")
+    add_part(held, "xl/other.xml", "<x/>", "other", "xl/pivotTables/pivotTable1.xml", "other")
+    held["xl/pivotTables/_rels/pivotTable1.xml.rels"] = f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{R}/pivotCacheDefinition" Target="/xl/pivotCache/pivotCacheDefinition1.xml"/></Relationships>'.encode()
+    held["xl/workbook.xml"] = held["xl/workbook.xml"].replace(b"</workbook>", b'<pivotCaches><pivotCache cacheId="7" r:id="rId991"/></pivotCaches></workbook>')
+
+
+def patched(rows, kind, data):
+    at = next(n for n, (k, _) in enumerate(rows) if k == kind)
+    rows[at] = (kind, data(rows[at][1]))
+
+
+def with_user_name(rows):
+    patched(rows, 0x5C, lambda data: struct.pack("<HB", len(SECRET), 0) + SECRET.encode().ljust(109))
+
+
+def with_client(book, sheet):
+    book.set_properties({"author": SECRET, "company": SECRET, "title": SECRET, "comments": SECRET, "manager": SECRET})
+
+
+def with_comment(book, sheet):
+    sheet.write_comment("A1", SECRET, {"author": SECRET})
+
+
+def with_hidden_sheet(book, sheet):
+    other = book.add_worksheet("Kept")
+    other.write("A1", SECRET)
+    other.very_hidden()
+
+
+def with_link(book, sheet):
+    sheet.write_formula("F1", "='[Quill costs.xlsx]Costs'!B2")
+
+
+def with_words(book, sheet):
+    sheet.set_header(f"&C{SECRET}")
+    sheet.data_validation("F1", {"validate": "list", "source": [SECRET, "Other"], "input_title": "Quill", "input_message": SECRET})
+    sheet.write_url("F2", "https://quill-demo.example/x", string="our site", tip=SECRET)
+    sheet.insert_textbox("G2", f"Text of {SECRET}")
+    sheet.write("F3", 5, book.add_format({"num_format": f'0 "{SECRET}"'}))
+    book.define_name("Quill_Rate", "=Sheet1!$B$2")
+    chart = book.add_chart({"type": "column"})
+    chart.add_series({"name": SECRET, "values": "=Sheet1!$B$2:$B$3"})
+    chart.set_title({"name": f"Sales to {SECRET}"})
+    sheet.insert_chart("J2", chart)
+
+
+WIDE = SECRET.encode("utf-16-le")
+# What is added to the .xlsx it is made from, to the records, to the streams beside them, and behind them all.
+PLACES = {
+    "author, company and title": (with_client, None, {}, b""),
+    "the user who saved it last": (None, with_user_name, {}, b""),
+    "a comment": (with_comment, None, {}, b""),
+    "a sheet that Excel does not even list": (with_hidden_sheet, None, {}, b""),
+    "a link to another file": (with_link, None, {}, b""),
+    "headers, lists, links, formats, names and charts": (with_words, None, {}, b""),
+    "deleted data that is still on the disk": (None, None, {}, SECRET.encode() + WIDE * 200),
+    "an older version": (None, None, {"Revision Log": SECRET.encode() + WIDE, "User Names": WIDE}, b""),
+    "a file inside the file": (None, None, {"MBD0001A2B3/Package": SECRET.encode() + WIDE, "MBD0001A2B3/\x01Ole10Native": WIDE}, b""),
+    "the copy behind a pivot table": (None, None, {"_SX_DB_CUR/0001": SECRET.encode() + WIDE}, b""),
+    "a macro": (None, None, {"_VBA_PROJECT_CUR/VBA/dir": SECRET.encode(), "_VBA_PROJECT_CUR/PROJECT": SECRET.encode() + WIDE}, b""),
+    "a stream that nobody knows": (None, None, {"Quill Demo Ltd.": SECRET.encode()}, b""),
+}
+
+
+@needs_libreoffice
+@pytest.mark.parametrize("place", PLACES)
+def test_nothing_survives_in(workbook, place):
+    more, edit, add, left_over = PLACES[place]
+    source = workbook(more=more)
+    if edit or add or left_over:
+        old.change(source, edit, add, left_over)
+    assert any(word in source.read_bytes() for word in (b"Quill", "Quill".encode("utf-16-le")))
+    result = run(source, **KNOWN)
+    assert not holds(result.output, "Quill")
+    assert cells(result)["D2"].value == "=C2-B2"
+
+
+@needs_libreoffice
+def test_no_old_value_survives_behind_a_pivot_table(workbook):
+    source = workbook([["Client", "Amount"], ["Zentrix", 100], ["Vexalor Corp", 987654]], inject=pivot)
+    held = old.streams(source)
+    behind = next(name for name in held if name.startswith("_sx_db_cur/"))
+    assert b"Vexalor Corp" in held[behind]
+    result = run(old.change(source, add={behind: held[behind].replace(b"Vexalor Corp", b"Harbo Foodsy")}), known_names=["Vexalor Corp | Vexalor", "Harbo Foodsy | Harbo", "Zentrix"])
+    assert not [word for word in ("Vexalor", "Harbo", "987654", "Zentrix") if holds(result.output, word)]
+
+
+@needs_libreoffice
+def test_macros_are_taken_out_and_the_report_says_so(workbook):
+    source = workbook()
+    assert not says(run(source), "macros")
+    result = run(old.change(source, add={"_VBA_PROJECT_CUR/VBA/dir": b"x", "_VBA_PROJECT_CUR/VBA/ThisWorkbook": b"x"}))
+    assert says(result, "This workbook had macros. They were taken out") and "Macros" in result.report.hidden_parts
+    assert not [name for name in parts(result.output) if "vba" in name.lower()]
+
+
+@needs_libreoffice
+def test_the_report_holds_no_original(workbook):
+    source = old.change(workbook([["Client", "Amount"], [SECRET, 64200], ["Zentrix", "=B2*2"]], title="Quill 2024"), lambda rows: old.formula(rows, 2, 1, shown=5))
+    text = run(source, **KNOWN).report.as_text()
+    assert not [word for word in ("Quill", "64200", "Zentrix") if word in text]
+
+
+@needs_libreoffice
+def test_nothing_else_is_asked_or_opened(workbook, tmp_path):
+    """A server on this computer that no file may call, and a file beside the workbook that it may not read."""
+    asked = []
+
+    class Server(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_error(404)
+
+        do_HEAD = do_OPTIONS = do_PROPFIND = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    place = f"http://127.0.0.1:{server.server_port}"
+    (tmp_path / "beside.csv").write_text("Vexalor,2\n", encoding="utf-8")
+    beside = (tmp_path / "beside.csv").as_uri().replace("beside.csv", "[beside.csv]beside")
+
+    def more(book, sheet):
+        for n, formula in enumerate([f'=_xlfn.WEBSERVICE("{place}/a")', f"='{place}/[b.xls]Sheet1'!A1", f"=INDIRECT(\"'{place}/[c.xls]Sheet1'!A1\")", f"='{beside}'!A1", f"=INDIRECT(\"'{beside}'!A1\")"]):
+            sheet.write_formula(n, 7, formula)
+        sheet.write_url("I1", f"{place}/d")
+
+    try:
+        result = run(workbook(more=more), hide_details=False)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert not asked and not holds(result.output, "Vexalor")
+
+
+@pytest.fixture
+def private(tmp_path, monkeypatch):
+    """The place for temporary files, empty before each test."""
+    place = tmp_path / "temporary files"
+    place.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(place))
+    return place
+
+
+@needs_libreoffice
+def test_no_copy_stays_on_the_disk(workbook, private, monkeypatch):
+    source = workbook([["Client"], [SECRET]])
+    run(source, **KNOWN)
+    assert not list(private.iterdir())
+    monkeypatch.setattr(xls.sheet, "run", lambda *args: 1 / 0)
+    with pytest.raises(Unsupported):
+        run(source)
+    assert not list(private.iterdir())
+
+
+# --- LibreOffice itself --------------------------------------------------------------------------------------
+
+
+@needs_libreoffice
+def test_the_same_file_gives_the_same_result_also_at_the_same_time(workbook, tmp_path):
+    def more(book, sheet):
+        sheet.write_formula("F1", "=NOW()")
+        sheet.insert_textbox("F3", "Notes")
+        for kind in ("column", "line"):
+            chart = book.add_chart({"type": kind})
+            chart.add_series({"values": "=Sheet1!$B$2:$B$3"})
+            sheet.insert_chart("J2", chart)
+
+    source = workbook([["Client", "Budget", "Actual", "Gap"], ["Zentrix", 5100, 6200, "=C2-B2"], ["Harbo", 7300, 7900, "=C3-B3"]], more=more)
+    folder = tmp_path / "Été à venir"
+    folder.mkdir()
+    copy = shutil.copy(source, folder / "coûts & budget 2024.xls")
+    jobs = [(source, tmp_path / "a.xlsx"), (copy, folder / "coûts propres.xlsx"), (source, tmp_path / "c.xlsx")]
+    with ThreadPoolExecutor(2) as pool:
+        first, *others = [result.output.read_bytes() for result in pool.map(lambda job: anonymize(*job, **OPTIONS), jobs)]
+    assert all(other == first for other in others)
+
+
+@needs_libreoffice
+def test_the_command(workbook, tmp_path, capsys):
+    source, out = workbook([["Client"], [SECRET]]), tmp_path / "out"
+    out.mkdir()
+    before = source.read_bytes()
+    command = [str(source), "-o", str(out), "--no-models", "--name", "Quill Demo Ltd. | Quill"]
+    assert main(command) == 0 and main(command) == 0  # the second time over its own result
+    assert sorted(path.name for path in out.iterdir()) == ["document-anonymized.report.json", "document-anonymized.report.md", "document-anonymized.xlsx"]
+    assert source.read_bytes() == before
+    assert main([str(source), "-o", str(tmp_path / "clean.xls"), "--no-models"]) == 1 and "must end in .xlsx" in capsys.readouterr().err
+
+
+def test_without_libreoffice_the_message_says_what_to_do(tmp_path, monkeypatch):
+    (tmp_path / "in.xls").write_bytes(old.by_hand())
+    monkeypatch.setattr(xls.shutil, "which", lambda name: None)
+    monkeypatch.setattr(xls, "_ON_A_MAC", str(tmp_path / "nothing"))
+    with pytest.raises(Unsupported, match="need LibreOffice, and it is not installed. Get it from libreoffice.org"):
+        run(tmp_path / "in.xls")
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["in.xls"]
+
+
+def pretend(tmp_path, monkeypatch, script):
+    """Another program in the place of LibreOffice."""
+    program = tmp_path / "soffice"
+    program.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    program.chmod(0o755)
+    monkeypatch.setattr(xls.shutil, "which", lambda name: str(program))
+    (tmp_path / "in.xls").write_bytes(old.by_hand(5100))
+    return tmp_path / "in.xls"
+
+
+def test_it_is_stopped_when_it_takes_too_long(tmp_path, private, monkeypatch):
+    source = pretend(tmp_path, monkeypatch, "sleep 3000 & sleep 3000")
+    monkeypatch.setattr(xls, "TIMEOUT", 1)
+    with pytest.raises(Unsupported, match="did not finish"):
+        run(source)  # it only comes back when both of them have ended
+    assert not list(private.iterdir()) and not (tmp_path / "out.xlsx").exists()
+
+
+@pytest.mark.parametrize("script", ["exit 1", "exit 0", 'while [ "$1" != "--outdir" ]; do shift; done; mkdir -p "$2"; echo no zip > "$2/in.xlsx"'])
+def test_a_failure_of_libreoffice_is_a_refusal(tmp_path, private, monkeypatch, script):
+    with pytest.raises(Unsupported):
+        run(pretend(tmp_path, monkeypatch, script))
+    assert not list(private.iterdir()) and not (tmp_path / "out.xlsx").exists()
+
+
+@pytest.mark.parametrize("wrong", [5200, "5100", None])
+def test_a_cell_that_comes_out_different_stops_the_file(tmp_path, monkeypatch, wrong):
+    """The old file has one number, 5100. The new one is written by a program that got it wrong."""
+    book = xlsxwriter.Workbook(tmp_path / "other.xlsx")
+    book.add_worksheet("Sheet").write(0, 0, wrong)
+    book.close()
+    source = pretend(tmp_path, monkeypatch, f'while [ "$1" != "--outdir" ]; do shift; done; mkdir -p "$2"; cp "{tmp_path}/other.xlsx" "$2/in.xlsx"')
+    with pytest.raises(Unsupported, match="LibreOffice reads other cells in this file than it holds"):
+        run(source)
+
+
+def test_macros_are_switched_off(tmp_path, private, monkeypatch):
+    source = pretend(tmp_path, monkeypatch, f'cp profile/user/registrymodifications.xcu "{tmp_path}/settings"; exit 1')
+    with pytest.raises(Unsupported):
+        run(source)
+    settings = dict(re.findall(r'oor:name="(\w+)"[^>]*><value>(\w+)', (tmp_path / "settings").read_text(encoding="utf-8")))
+    assert settings["DisableMacrosExecution"] == "true" and settings["Load"] == settings["Executable"] == "false" and settings["Link"] == "2"
+
+
+# --- files that are refused ----------------------------------------------------------------------------------
+
+
+REFUSED = {
+    "a password": (old.by_hand(before_sheet=[(0x2F, bytes(54))]), "protected by a password"),
+    "a password of a newer Excel": (old.container({"EncryptedPackage": b"x", "EncryptionInfo": b"x"}), "protected by a password"),
+    "Excel 95": (old.by_hand(version=0x500, name="Book"), "Excel 95 or older"),
+    "Excel 95 under the newer name": (old.by_hand(version=0x500), "Excel 95 or older"),
+    "Excel 4": (b"\x09\x04\6\0\0\0\x10\0\0\0\x0a\0\0\0", "Excel 95 or older"),
+    "a macro sheet": (old.by_hand(kind=1), "macro sheet of Excel 4"),
+    "a Word file": (old.container({"WordDocument": b"x"}), "not an Excel workbook"),
+    "a web page": (b"\xef\xbb\xbf\r\n<html><table><tr><td>5100</td></tr></table></html>", "a web page or an XML file"),
+    "an XML file": ('<?xml version="1.0"?><Workbook/>'.encode("utf-16"), "a web page or an XML file"),
+    "a plain list": (b"Client,Amount\nZentrix,5100\n", "not an Excel workbook"),
+    "an empty file": (b"", "not an Excel workbook"),
+    "half a file": (old.by_hand()[:2000], "damaged"),
+    "only the first bytes": (old.by_hand()[:60], "damaged"),
+    "a zip that is no workbook": (b"PK\3\4" + bytes(100), "cannot be opened"),
+}
+
+
+@pytest.mark.parametrize("what", REFUSED)
+def test_refused_with_a_reason(tmp_path, monkeypatch, what):
+    data, message = REFUSED[what]
+    source = pretend(tmp_path, monkeypatch, f"touch '{tmp_path}/started'")
+    source.write_bytes(data)
+    with pytest.raises(Unsupported, match=message):
+        run(source)
+    assert not (tmp_path / "started").exists() and not (tmp_path / "out.xlsx").exists()
+
+
+def test_a_macro_sheet_that_says_it_is_an_ordinary_one(tmp_path):
+    for inside in (lambda rows: rows.__setitem__(3, (old.BOF, rows[3][1][:2] + b"\x40" + rows[3][1][3:])), lambda rows: rows.insert(4, (0x81, b"\x10\0"))):
+        (tmp_path / "in.xls").write_bytes(old.by_hand())
+        with pytest.raises(Unsupported, match="macro"):
+            run(old.change(tmp_path / "in.xls", inside))
+
+
+def test_a_file_that_points_in_circles_is_refused(tmp_path):
+    data = bytearray(old.by_hand())
+    table = 512 * (struct.unpack_from("<I", data, 76)[0] + 1)
+    struct.pack_into("<I", data, table + 4, 0)  # the second piece of the workbook is followed by the first one again
+    (tmp_path / "in.xls").write_bytes(data)
+    with pytest.raises(Unsupported, match="damaged"):
+        run(tmp_path / "in.xls")
+
+
+def test_a_workbook_that_is_cut_is_refused(tmp_path):
+    (tmp_path / "in.xls").write_bytes(old.by_hand())
+    with pytest.raises(Unsupported, match="damaged"):
+        run(old.change(tmp_path / "in.xls", lambda rows: rows.pop()))
+
+
+def test_an_xlsx_with_the_wrong_name_is_read_as_one(tmp_path):
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    book.add_worksheet().write_column("A1", ["Client", SECRET])
+    book.close()
+    (tmp_path / "in.xlsx").rename(tmp_path / "in.xls")
+    result = run(tmp_path / "in.xls", **KNOWN)
+    assert cells(result)["A2"].value == "COMPANY_1" and any("it is an .xlsx file" in line for line in result.report.checked)
+
+
+def test_a_long_list_of_texts_is_read_across_its_pieces():
+    """Excel cuts the list of all texts anywhere, also inside one, and then goes on with one byte or two for each letter."""
+    from anonymizit.engines.xls_read import _Texts
+
+    first = struct.pack("<II", 4, 4) + struct.pack("<HB", 5, 0) + b"Quill" + struct.pack("<HBH", 4, 9, 1) + "Été".encode("utf-16-le")
+    second = b"\0s" + bytes(4) + struct.pack("<HBI", 3, 4, 3) + b"abc" + b"\1"
+    third = b"\2\3" + struct.pack("<HB", 0, 0)
+    assert _Texts([first, second, third]).all() == ["Quill", "Étés", "abc", ""]

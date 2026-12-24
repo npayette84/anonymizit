@@ -363,7 +363,7 @@ def test_strict_open_xml(workbook):
     assert "Quill" not in everything(result.output) and cells(result.output)["B2"].value not in {None, 5100}
 
 
-@pytest.mark.parametrize("name", ["book.xls", "book.xlsm", "book.xlsb", "book.ods"])
+@pytest.mark.parametrize("name", ["book.xlsm", "book.xlsb", "book.xltx", "book.ods", "book.numbers"])
 def test_other_kinds_of_workbooks_are_refused_with_a_way_out(tmp_path, name):
     (tmp_path / name).write_bytes(b"x")
     with pytest.raises(Unsupported, match="Save the workbook as .xlsx"):
