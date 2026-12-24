@@ -48,6 +48,7 @@ def looks_like_format(text: str) -> bool:
 
 _LOOKS = {"VLOOKUP", "HLOOKUP", "XLOOKUP", "LOOKUP", "MATCH", "XMATCH", "SUMIF", "SUMIFS", "COUNTIF", "COUNTIFS", "AVERAGEIF", "AVERAGEIFS", "MAXIFS", "MINIFS", "FILTER", "SWITCH"}
 _COMPARES = _LOOKS | {"EXACT", "SEARCH", "FIND", "SUBSTITUTE", "REPLACE", "LEFT", "RIGHT", "MID", "LEN", "TEXT", "TEXTJOIN", "CONCAT", "CONCATENATE"}
+_DEEPEST = 65  # Excel puts no more than 64 functions inside each other
 _ADDS = {"SUM", "MIN", "MAX", "PRODUCT", "AVERAGE", "MEDIAN", "ROUND", "ROUNDUP", "ROUNDDOWN", "CEILING", "FLOOR", "MOD", "ABS", "INT"}
 
 
@@ -97,7 +98,7 @@ def _limits(text: str) -> set[int]:
         if whole[i].kind != "string":
             continue
         first, last = n, n
-        while True:  # what stands around "50000", then around VALUE("50000"), and so on
+        for _ in range(_DEEPEST):  # what stands around "50000", then around VALUE("50000"), and so on
             beside = {whole[shown[at]].text for at in (first - 1, last + 1) if 0 <= at < len(shown)}
             around = call.get(first)
             name = whole[shown[around[0]]].function if around else ""

@@ -780,3 +780,9 @@ def test_one_finder_for_two_workbooks(tmp_path):
         anonymize(path, tmp_path / f"out{n}.xlsx", settings=settings, finder=finder)
         out.append("".join(d.decode("utf-8", "ignore") for d in parts(tmp_path / f"out{n}.xlsx").values()))
     assert "Zentrix" not in out[0] and "Quarvex" not in out[1]
+
+
+def test_a_formula_with_thousands_of_brackets_ends(go):
+    start = time.process_time()
+    go([*ACCOUNTS, [None, None, ("=" + "VALUE(" * 6000 + '"1"' + ',"1")' * 6000, 0)]])
+    assert time.process_time() - start < 15
