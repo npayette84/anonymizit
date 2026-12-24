@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Set
 from decimal import Decimal
 
 from lxml import etree
@@ -26,7 +26,7 @@ from .ooxml import XML_SPACE, Package
 from .sheet_hidden import XM
 from .sheet_read import MAIN, Workbook, decoded, is_sheet_part, local, reads_elsewhere, strings_part, take_out
 
-_CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3}|[A-Za-z&])")
+HEADER_CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3}|[A-Za-z&])")
 # "#,##0.00" and "yyyy-mm-dd" say how a number looks. They stand in TEXT().
 _LOOK = re.compile(r"(?:[#0?.,%$€£ ()/:;_*+ymdhsYMDHS-]|AM/PM)+")
 _SIGN = re.compile(r"<=|>=|<>|[=<>]")
@@ -111,9 +111,13 @@ def _limits(text: str) -> set[int]:
     return out
 
 
+# And what stands around a pivot table.
+_OF_PIVOT = re.compile(r"(?:row|column) labels|grand total|total result|\((?:all|blank|empty|multiple items|tous|vide|plusieurs éléments)\)|étiquettes de (?:lignes|colonnes)|total général", re.I)
+
+
 def says_nothing(text: str) -> bool:
     """"Client" and "Project manager" above a column, "31-60" above what is that many days late, or "Sheet1"."""
-    return bool(name_head(text) or _DAYS_LATE.fullmatch(text.strip()) or _DEFAULT.fullmatch(text.strip()))
+    return bool(name_head(text) or _DAYS_LATE.fullmatch(text.strip()) or _DEFAULT.fullmatch(text.strip()) or _OF_PIVOT.fullmatch(text.strip()))
 
 
 def _is_a_title(value: str) -> bool:
@@ -155,17 +159,18 @@ class Names:
 
     def _note(self, value: str, kind: str | None) -> None:
         text = value.strip()
-        if kind and len(text) <= _LONGEST_NAME and "\n" not in text and any(c.isalpha() for c in text) and not NO_NAME.fullmatch(plain(text)):
+        if kind and len(text) <= _LONGEST_NAME and "\n" not in text and any(c.isalpha() for c in text) and not NO_NAME.fullmatch(plain(text)) and not _OF_PIVOT.fullmatch(text):
             self.kinds.setdefault(value, kind)
 
 
 class Texts:
-    def __init__(self, workbook: Workbook, finder: Finder, settings: Settings, report: Report) -> None:
+    def __init__(self, workbook: Workbook, finder: Finder, settings: Settings, report: Report, captions: Set[str] = frozenset()) -> None:
         self.workbook, self.finder, self.settings, self.report = workbook, finder, settings, report
         self.package: Package = workbook.package
         self.labels = Labels(workbook.book)
         self.codes: dict[float, float] = {}  # numbers that name something, and their replacements
         self.named = Names(workbook).kinds
+        self.captions = captions - self.named.keys()  # what Excel calls the groups of a pivot table
         self._contexts: dict[str, set[str]] = defaultdict(set)
         self._known: dict[str, list[Span]] = {}
         self._shapes: dict[str, str] = {}  # "North*", and what it reads now
@@ -183,25 +188,30 @@ class Texts:
         self.long_lists = 0  # taken out, because their labels made them too long
         self.sheets: dict[str, str] = {}
         self.names: dict[str, str] = {}
-        self._taken: set[str] = set()
+        self.taken: set[str] = set()
+        self.reserved: set[str] = set()  # names in the macros, which no new name may be
         self.columns: dict[str, dict[str, str]] = {}
         self.heads: dict[tuple[int, int, int], str] = {}  # a head of a table has to read like the column of the table
 
     def _context(self, sheet: int, row: int, column: int) -> str:
         return " | ".join(text for text in (self.labels.above((sheet, row, column)), self.labels.left((sheet, row, column))) if text)[:200]
 
+    def says_nothing(self, text: str) -> bool:
+        """For the text of a cell. "21-30" is a group where a pivot table says so, and a reference everywhere else."""
+        return text in self.captions or says_nothing(text)
+
     # --- reading everything first ------------------------------------------------------------------------------
 
     def blocks(self) -> Iterator[Block]:
         for text, contexts in self._contexts.items():
-            if not says_nothing(text):
+            if not self.says_nothing(text):
                 for context in sorted(contexts):
                     yield Block(text, context, cell=True)
-        for text in [*(part.name for part in self.workbook.parts), *(in_words(name) or name for name in self._own_names()), *(text for _, text in self._loose())]:
+        for text in [*(part.name for part in self.workbook.parts), *(in_words(name) or name for name in self.own_names()), *(text for _, text in self._loose())]:
             if not says_nothing(text):
                 yield Block(text, cell=True)
 
-    def _own_names(self) -> list[str]:
+    def own_names(self) -> list[str]:
         root = self.package.xml[self.workbook.main]
         names = [name for e in root.iter(f"{MAIN}definedName") if not (name := e.get("name", "")).startswith("_xl")]
         return sorted({*names, *(table.name for _, table in self.workbook.tables)})
@@ -221,7 +231,7 @@ class Texts:
 
     def spans(self, text: str) -> list[Span]:
         """What goes in a text. Of all the places it stands in, the one that hides most counts for all."""
-        if says_nothing(text):
+        if self.says_nothing(text):
             return []
         if text not in self._known:
             contexts = sorted(self._contexts.get(text, {""}))
@@ -264,6 +274,10 @@ class Texts:
         value = text[start:end]
         return [Span(start, end, "NAME", 99, value, self.finder.labels.label("NAME", value))]
 
+    def holds(self, text: str) -> bool:
+        """Whether a cell reads like this."""
+        return text in self._contexts or text.casefold() in self._same
+
     def clean(self, text: str) -> str:
         if not text.strip():
             return text
@@ -304,15 +318,15 @@ class Texts:
         for number, part in enumerate(self.workbook.parts, 1):
             new = re.sub(r"[\[\]:*?/\\]", " ", self.clean(part.name)).strip().strip("'")[:31] or f"Sheet {number}"
             self.sheets[part.name.casefold()] = _one_of_a_kind(new, taken, 31, " ")
-        taken = {name.casefold() for name in self._own_names()}
-        for name in self._own_names():
+        taken = {name.casefold() for name in self.own_names()} | self.reserved
+        for name in self.own_names():
             if name.startswith("_xl"):
                 continue
             words = in_words(name) or name
             if not says_nothing(words) and (self.finder.spans(words, cell=True) or self.finder.known(name)):
                 taken.discard(name.casefold())
                 self.names[name.casefold()] = _one_of_a_kind("Name_1", taken, 200, "_", always=True)
-        self._taken = taken
+        self.taken = taken
         for _, table in self.workbook.tables:
             columns: dict[str, str] = {}
             used: set[str] = set()
@@ -385,9 +399,11 @@ class Texts:
         head, rest = text[:start], text[start:]
         if rest.casefold() in self.names:
             return head + self.names[rest.casefold()]
+        if "." in rest and any(part.casefold() in self.names for part in rest.split(".")):  # a function with the name of its module in front
+            return head + ".".join(self.names.get(part.casefold(), part) for part in rest.split("."))
         if not (self.finder.known(rest) or self.finder.known(in_words(rest) or rest)):
             return text
-        self.names[rest.casefold()] = _one_of_a_kind("Name_1", self._taken, 200, "_", always=True)
+        self.names[rest.casefold()] = _one_of_a_kind("Name_1", self.taken, 200, "_", always=True)
         return head + self.names[rest.casefold()]
 
     def _sheet_in_front(self, text: str, names: list[str]) -> str:
@@ -444,7 +460,7 @@ class Texts:
                         yield (lambda new, e=element, old=text: e.set("formatCode", e.get("formatCode").replace(old, new.replace('"', "")))), text
                 if kind.endswith(("Header", "Footer")) and element.text:
                     # The left, the middle and the right part, each read as one text. A name can change its font halfway.
-                    pieces, codes = _CODES.split(element.text), _CODES.findall(element.text)
+                    pieces, codes = HEADER_CODES.split(element.text), HEADER_CODES.findall(element.text)
                     parts: list[list[int]] = [[0]]
                     for i, code in enumerate(codes, 1):
                         if code in {"&L", "&C", "&R", "&P", "&N", "&D", "&T", "&F", "&A", "&Z", "&G"}:
@@ -458,7 +474,7 @@ class Texts:
     def outside(self) -> list[str]:
         """Words that stand in no cell: messages, lists, rules, formulas, names of ranges and heads of tables. Read before anything is written."""
         found = [text for _, text in self._loose()]
-        found += [in_words(name) or name for name in self._own_names()]
+        found += [in_words(name) or name for name in self.own_names()]
         found += [column for _, table in self.workbook.tables for column in table.columns]
         for text in self._formulas():
             for piece in pieces(text):
@@ -522,7 +538,7 @@ class Texts:
 
 
 def _put_header(element, numbers: list[int], new: str) -> None:
-    pieces, codes = _CODES.split(element.text), _CODES.findall(element.text)
+    pieces, codes = HEADER_CODES.split(element.text), HEADER_CODES.findall(element.text)
     for number in numbers:
         pieces[number] = ""
     pieces[numbers[0]] = new

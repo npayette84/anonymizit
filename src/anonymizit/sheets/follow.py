@@ -149,6 +149,8 @@ class Follow:
             if len(args) > 1 and not self.is_still_part(args[1], at):
                 raise NotSteady
             return self.of(args[0], at)
+        if name in {"COUNT", "COUNTA"}:
+            return {}  # another number is still one number
         if name == "SUMPRODUCT":
             return self._products(args, at)
         if name in _LOANS:

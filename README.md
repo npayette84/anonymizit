@@ -10,7 +10,9 @@ This is a part of a larger plan. Documents, workbooks and videos work today. Ful
 |---|---|
 | Names of people, companies, places and products, emails, phones, addresses, ID and card numbers | Always replaced |
 | Job titles, amounts, percentages, dates, contract and file numbers, headcounts, any other number that could be traced | Replaced, unless you pass `--keep-details` |
+| Macros in an Excel workbook | Kept, without comments. Names, passwords, paths and amounts in the code are replaced. Or taken out with `--macros remove` |
 | Numbers in an Excel workbook | Moved. The gaps between them that the workbook compares, like budget against actual, stay exact, and so do the formulas |
+| Pivot tables in a workbook | Built again from the cleaned cells. What the old one remembered goes |
 | Logos and other pictures | Always covered. A harmless picture can be kept after a person looks at it |
 | Author, comments, tracked changes, hidden text, attachments, links, GPS position and other hidden parts | Always removed |
 | QR codes and barcodes in pictures, scans, PDFs and videos | Always covered |
@@ -72,7 +74,29 @@ Names get labels, and each typed amount gets another amount in its place. The fo
 
 `--gaps all` also keeps the profits and balances. Then the real ones are in the file, and the report says so.
 
+**Pivot tables** still work in the result. A pivot table keeps its own copy of its source, also of rows and customers that were deleted long ago. That copy never goes into the result. A new pivot table is written from the cleaned cells, with the same rows, columns, filters and items that are taken out. The numbers it shows are worked out again, and formulas that read them follow, `GETPIVOTDATA` too. Excel refreshes it when it opens the file.
+
+Before that, anonymizit works out what the old pivot table shows. If that is not the same to the last number, for example because the source changed after the last refresh, the pivot table is taken out and its cells stay as ordinary cells. The report says which one and why. Refresh all pivot tables and save before you start, then most of them can stay.
+
 A gap is a real number. Somebody who knows one real amount in a table can add the gaps to it and work out the others. And when a gap is the same share of every amount, like a raise of 3% for everybody, the gap alone gives the amounts away. The report warns about that.
+
+### Workbooks with macros
+
+```bash
+anonymizit tool.xlsm -o out/tool-clean.xlsm --name "Boreal Freight Demo Inc." --review private/
+```
+
+No macro is ever run. The code is read as text, cleaned, and written into a new file. The compiled copies that Excel keeps beside the code are left out, because they still hold the old text. Excel makes new ones when it opens the file.
+
+- **Names** get the same labels as in the cells, so `Worksheets("Boreal")` and `Case "Boreal"` still find what they look for. A macro, variable, module or sheet with a name in it, like `ImportBorealBudget`, is called `Name_1` everywhere: in the code, in formulas and behind buttons.
+- **Passwords, keys, users, servers, folders and files** get labels too. In a line that speaks of a password or a user, every text counts as one, apart from the word "password" itself, names of sheets and the like. The macros need yours back before they can open anything. The report says on which lines, and it lists messages that stand beside a password or a user and stay.
+- **Comments** are all taken out. No macro needs them, and they say who wrote what, for whom and when, in words that no check can be sure about.
+- **Numbers** of 100 and more, and numbers with decimals, count as amounts. One that also stands in a cell gets the new number of that cell. Any other becomes another number, in the same order, so that limits still come one after the other. Only numbers of cells can change places, because each cell moves on its own, and the report lists the lines where they do. These stay, and the report lists their lines: rows, columns, colours, sizes, loops, sizes of arrays, search patterns, numbers for functions of Windows, error numbers, limits of Excel, years, dates that are no birthday, rates below 2, and numbers that a cell still shows. Whole numbers below 100 stay and are only counted, unless a word like price or salary stands in front of them.
+- **Forms** (UserForms) are taken out. An empty class with the same name stays, so that the other macros still start. Buttons become plain shapes with the same text and the same macro, both cleaned. One that starts a macro of another file loses it, and the report counts these.
+
+`--macros remove` takes the macros out and writes an `.xlsx` file.
+
+The results were read with olevba and loaded in LibreOffice. **They were not opened in Excel itself.** Open the copy, choose Debug and Compile in the editor, and try the macros you need.
 
 ### Videos
 
@@ -111,6 +135,7 @@ print(result.report.as_text())
 | `keep_pictures` | `--keep-picture` | none |
 | `review_folder` | `--review` | none |
 | `gaps`: `compared` or `all` | `--gaps` | `compared` |
+| `macros`: `clean` or `remove` | `--macros` | `clean` |
 | `voice`: `mute` or `mask` | `--voice` | `mute` |
 | `faces`: `blur` or `box` | `--faces` | `blur` |
 | `logos` | `--logo` | none |
@@ -188,13 +213,13 @@ No tool finds everything. A person has to look at each result before it is share
 - **Hidden slides** stay in PowerPoint files. Their text is cleaned like the rest, and the report says how many there are.
 - **Codes:** QR codes and the usual barcodes are found. Rarer ones, like Data Matrix and Aztec, are not looked for.
 - **PDF:** digital signatures, handwriting on top of a page, bookmark actions and accessibility tags are dropped. A page that cannot be edited safely becomes a picture, and the report names it.
-- **Refused with a message:** password-protected files, macros (but see old workbooks below), ActiveX, video or sound inside a document, XFA forms, text in letters it cannot read, Word, PowerPoint and Excel files with more than 40 MB of text inside, and other file types.
+- **Refused with a message:** password-protected files, macros and ActiveX in Word and PowerPoint, video or sound inside a document, XFA forms, text in letters it cannot read, Word, PowerPoint and Excel files with more than 40 MB of text inside, and other file types.
 - **Languages:** English and French only.
 
 ### Limits of workbooks
 
-- **Taken out:** pivot tables, slicers, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed. A rule or a named value that does is gone, and the report counts those.
-- **Refused with a message:** `.xlsm`, `.xlsb`, OpenDocument and Numbers files, and `.xlsx` files with macros. Save them as `.xlsx` without macros first.
+- **Taken out:** slicers, timelines, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed. A rule or a named value that does is gone, and the report counts those.
+- **Refused with a message:** `.xlsb`, templates, OpenDocument and Numbers files. Save them as `.xlsx`, or as `.xlsm` when they have macros. Also workbooks with a sheet of Excel 4 macros or a dialog sheet. So are macros that are damaged or hold more than 4 MB of text.
 - **Old workbooks (`.xls`):**
   - Macros are taken out, and the report says so. A cell that used a function of a macro keeps the result it showed.
   - Colours, charts, shapes and widths can look a little different, because LibreOffice wrote them anew. A chart that it cannot read is gone, and the report counts those. A sheet that was only a chart becomes an ordinary sheet with a chart on it.
@@ -208,7 +233,25 @@ No tool finds everything. A person has to look at each result before it is share
 - **Results that cannot move:** when all the gaps around a result are exact, the result is the real one. The report lists these.
 - **Round numbers:** amounts in round thousands move by round thousands, so fewer shifts are possible. Do not share many cleaned versions of one workbook: together they say more than one.
 - **Labels in a sheet with one name to a cell** are found by the head of the column, like "Client" or "Fournisseur". Under a head nobody expects, a name of ordinary words can stay.
+- **Pivot tables that are taken out,** with their numbers left as cells: those with a source outside the workbook, in a data model or in several ranges, with calculated items, with numbers shown as a running total, a rank or a difference, with dates grouped by hours or by a number of days, and very large ones. The same happens when two items get the same label, when amounts were grouped into ranges and moved to another range, when a slicer hides something that the pivot table itself does not show, when only sorting could keep the lines in their places and the new names or numbers sort in another way, and with `--text remove` or `--text box`.
+- **Pivot tables that stay** lose a few things: special formats for single parts of them, rules for colours that belong to a field, and the link to a pivot chart, which becomes an ordinary chart on the same cells. A filter like "the best ten" or "more than 50,000" becomes a plain choice of the same items. Typed numbers in a calculated field stay, and the report says so for each one other than 0, 1 and 100. A formula with `GETPIVOTDATA` that names an item the table does not have becomes the value it showed.
+- **The order of a pivot table** stays, also when Excel refreshes it, because formulas and charts beside it read a place and not a name. A pivot table that sorts its items only goes on sorting when the new names and numbers give the same order. Otherwise it is left as it stands, and the report says so. Lines in the order of the old alphabet still show which name came first.
+- **Counts in a pivot table** are real, because the number of rows does not change.
+- **Pivot tables were tested with LibreOffice,** which refreshed them to the same numbers, and against the published rules of the file format. They were not opened in Excel itself.
 - **Functions:** about 100 are worked out here. Cells with other functions are left empty until Excel opens the file, and the report counts them.
+
+### Limits of macros
+
+- **Taken out, and in the report:** forms with their fields and pictures, ActiveX controls, lists and tick boxes on sheets, buttons in the ribbon, digital signatures, the password of the project, and references to other workbooks or to libraries that are not on a short list of common ones. Lines that use a form or a control are listed, and they do nothing useful any more.
+- **Names nobody listed** are harder to find in code than in a sentence. Put the names you know on your list. Without the language models, a macro called `CopyDupuisSheet` keeps its name when nobody listed Dupuis.
+- **Short names and first words** inside the name of a macro, like the 3M of `Import3M` or the L'Oreal of `LOrealTotal`, are found between capitals, digits and underscores. They are not found in `import3mtotal`, and not when the first word is an everyday word or shorter than four letters. Put such a word on your list as a name of its own.
+- **Passwords and users that nothing points to** stay, like `x = "maple"` when no word in the line says what it is.
+- **Names in the writing of another program,** like `Bor%C3%A9al` or `Bor&eacute;al`, are found in the usual ways to write them, and the whole text around them gets one label.
+- **A name in pieces** is found when the pieces stand together, like `"Bor" & "eal"`, `Chr(66) & "oreal"` or `Array("Bor", "eal")`. It is not found when the pieces are kept in different lines, or worked out while the macro runs. Long rows of letters and digits that nobody can read are replaced as a whole.
+- **Numbers** are judged by the words around them. A limit in a loop or a size can be changed by mistake, two limits close to those of a cell can get decimals, and an amount below 100, or one that looks like a year or a row, can stay. Colours and codes written like `&HFF00` stay too.
+- **Two spellings of one name** read the same afterwards. A macro that needs them to differ, like a list that takes each name once, can stop.
+- **What the code does** stays. A formula for a price or a bonus still shows how it is worked out, with other amounts.
+- **Texts for other programs,** like columns of a database or keys in a settings file, can get a label and then no longer match.
 
 ### Limits of videos
 

@@ -14,10 +14,12 @@ from .settings import Settings
 VIDEOS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
 
 
-def result_suffix(source: Path) -> str:
-    """Videos come out as MP4, old workbooks as .xlsx, everything else as the type it was."""
+def result_suffix(source: Path, macros: str = "clean") -> str:
+    """Videos come out as MP4, an old workbook or one without its macros as .xlsx, everything else as the type it was."""
     suffix = source.suffix.lower()
-    return ".mp4" if suffix in VIDEOS else ".xlsx" if suffix == ".xls" else suffix
+    if suffix == ".xls" or (suffix == ".xlsm" and macros == "remove"):
+        return ".xlsx"
+    return ".mp4" if suffix in VIDEOS else suffix
 
 
 @dataclass
@@ -35,7 +37,7 @@ def _engine(suffix: str):
         from .engines import office
 
         return office.run
-    if suffix == ".xlsx":
+    if suffix in {".xlsx", ".xlsm"}:
         from .engines import sheet
 
         return sheet.run
@@ -59,8 +61,8 @@ def _engine(suffix: str):
         from .engines import video
 
         return video.run
-    if suffix in {".xlsm", ".xlsb", ".xltx", ".xltm", ".ods", ".numbers"}:
-        raise Unsupported(f"{suffix} cannot be anonymized. Save the workbook as .xlsx, without macros, and try again")
+    if suffix in {".xlsb", ".xltx", ".xltm", ".ods", ".numbers"}:
+        raise Unsupported(f"{suffix} cannot be anonymized. Save the workbook as .xlsx, or as .xlsm when it has macros, and try again")
     raise Unsupported(f"{suffix or 'files with no extension'} cannot be anonymized yet")
 
 
@@ -82,7 +84,7 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
     finder = finder or Finder(settings)
     run = _engine(source.suffix.lower())
 
-    suffix = result_suffix(source)
+    suffix = result_suffix(source, settings.macros)
     if output is None:
         # The file name can hold a name too, so it is not reused.
         output = source.with_name(f"{'video' if source.suffix.lower() in VIDEOS else 'document'}-anonymized{suffix}")
