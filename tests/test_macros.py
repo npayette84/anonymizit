@@ -821,6 +821,15 @@ def test_no_code_stops_the_clock(code):
     assert time.process_time() - start < 60
 
 
+@pytest.mark.parametrize("above,modules", [("Public MyProject As Object", 1500), ("", 1500), ("", 1)])
+def test_many_macros_with_a_variable_named_like_the_project(above, modules):
+    settings = Settings(find_names=False)
+    code = above + "\n" + "Sub S()\ny = MyProject\nEnd Sub\n" * (6000 // modules)
+    start = time.process_time()
+    vba_clean.clean_project(vba.write(vba.Project(1252, 1, "MyProject", "", [], [vba.Module(f"M{n}", vba.MODULE, code) for n in range(modules)])), Finder(settings), settings, Report())
+    assert time.process_time() - start < 60
+
+
 def test_lines_that_excel_does_not_allow():
     settings = Settings(find_names=False)
     for code in ("x = " + "1" * 5000, "x _\n" * 500, "a" * 300):

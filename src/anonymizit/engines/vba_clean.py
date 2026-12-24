@@ -865,25 +865,28 @@ class Macros:
 
     def _where_the_project_is_a_variable(self) -> set[int]:
         """The statements that see a variable with the name of the project. Only a variable stands somewhere without a dot behind it."""
-        parts: dict[tuple[str, int], list[Statement]] = defaultdict(list)  # part 0 of a module is what stands above its macros
-        for name, code in self.code.items():
-            number, inside = 0, False
+        alone = lambda one: any(t.kind == "word" and t.small == self._old_project and "".join(x.text for x in one.tokens[i + 1 : i + 2]) != "." for i, t in enumerate(one.tokens))  # noqa: E731
+        found: set[int] = set()
+        for code in self.code.values():
+            above: list[Statement] = []  # what stands in no macro, and holds for the whole module
+            macros: list[list[Statement]] = []
+            inside = False
             for statement in code:
                 start = [t.small for t in statement.tokens if t.kind == "word"][:4]
                 while start and start[0] in {"public", "private", "static", "friend"}:
                     start.pop(0)
-                opens = bool(start) and start[0] in {"sub", "function", "property"}
-                number, inside = number + opens, inside or opens
-                parts[name, number if inside else 0].append(statement)
+                if start and start[0] in {"sub", "function", "property"}:
+                    macros.append([])
+                    inside = True
+                (macros[-1] if inside else above).append(statement)
                 if start[:1] == ["end"] and set(start[1:2]) & {"sub", "function", "property"}:
                     inside = False
-        found: set[int] = set()
-        for (name, number), statements in parts.items():
-            alone = [one for one in statements if any(t.kind == "word" and t.small == self._old_project and "".join(x.text for x in one.tokens[i + 1 : i + 2]) != "." for i, t in enumerate(one.tokens))]
-            public = not number and any(one.first in {"public", "global"} for one in alone)
-            for (other, n), held in parts.items() if alone else ():
-                if public or (other == name and number in {0, n}):
-                    found |= {id(one.tokens) for one in held}
+            held = [one for one in above if alone(one)]
+            if any(one.first in {"public", "global"} for one in held):
+                return {id(one.tokens) for every in self.code.values() for one in every}
+            for part in [code] if held else macros:
+                if held or any(map(alone, part)):
+                    found |= {id(one.tokens) for one in part}
         return found
 
     def _is_project(self, tokens: list[Token], at: int) -> bool:
