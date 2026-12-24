@@ -804,3 +804,32 @@ def test_letters_written_as_codes(go):
 )
 def test_what_a_code_stands_for(written, read):
     assert _spelled(written) == read
+
+
+def test_codes_inside_codes_end():
+    text = "A"
+    for _ in range(12):
+        text = f"_x{'_x0030_' * 2}41_" if text == "A" else text.replace("0030", "0_x0030_30")
+    start = time.process_time()
+    with pytest.raises(Unsupported, match="codes inside codes"):
+        _spelled(text)
+    assert time.process_time() - start < 5
+
+
+@pytest.mark.parametrize("text", ["Quill Demo", "jo.bloggs@vexalor.example", "Call 514-555-0199", "2024-13-45 Quill"])
+@pytest.mark.parametrize("formula", ["", "<f>B2</f>"])
+def test_a_date_that_is_none(go, text, formula):
+    def inject(held):
+        held[SHEET] = re.sub(rb'<c r="A2" t="s"><v>\d+</v></c>', f'<c r="A2" t="d">{formula}<v>{text}</v></c>'.encode(), held[SHEET])
+
+    assert not re.search("quill|bloggs|0199", go(BASE, inject=inject, **KNOWN).text, re.I)
+
+
+def test_a_date_with_its_zone(go):
+    out = go(BASE, inject=lambda held: held.update({SHEET: re.sub(rb'<c r="A2" t="s"><v>\d+</v></c>', b'<c r="A2" t="d"><v>2024-05-06T10:00:00+05:00</v></c>', held[SHEET])}))
+    assert b"2024-05-06" in out.parts[SHEET]
+
+
+def test_a_name_on_two_lines(go):
+    out = go([["Client", "Amount"], ["Zentrol\nGranvex", 5100], ["Mirelto", 6200]])
+    assert "Zentrol" not in out.text and "Granvex" not in out.text

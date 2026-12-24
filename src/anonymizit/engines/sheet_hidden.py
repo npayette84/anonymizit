@@ -8,7 +8,7 @@ from lxml import etree
 
 from ..report import Report
 from .ooxml import Package, R, S, drop, local
-from .sheet_read import MAIN, by_kind, is_sheet_part
+from .sheet_read import MAIN, by_kind, day_or_text, is_sheet_part
 
 X14 = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
 XM = "http://schemas.microsoft.com/office/excel/2006/main"
@@ -97,6 +97,8 @@ def _one_content(cell) -> None:
         held.text = "1" if (held.text or "").strip() in {"1", "true"} else "0"
     if held is not None and kind == "e" and not _ERROR.fullmatch(held.text or ""):
         held.text = "#N/A"
+    if held is not None and kind == "d" and not isinstance(day_or_text(held.text or "", False), float | int):
+        cell.set("t", "str")  # no date, so it is read like any other text
 
 
 def _drop_unread(package: Package) -> None:
