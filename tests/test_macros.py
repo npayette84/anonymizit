@@ -340,9 +340,14 @@ def test_a_password_of_signs_in_a_connection(go, text, secret):
     assert "PASSWORD_1" in out and secret.strip("'") not in out and "b!" not in out
 
 
-@pytest.mark.parametrize("text,secret", [('u = "https://x.example/?pwd=!!!&a=1"', "!!!"), ('t = "<password>#$%</password>"', "#$%"), ('u = "https://x.example/?password=@Mapl!e7"', "Mapl"), ('ActiveSheet.Unprotect "!!!"', "!!!"), ('ActiveSheet.Protect Password:="#$%"', "#$%"), ('pwd = "!!!"', "!!!")])
+@pytest.mark.parametrize("text,secret", [('u = "https://x.example/?pwd=!!!&a=1"', "!!!"), ('t = "<password>#$%</password>"', "#$%"), ('u = "https://x.example/?password=@Mapl!e7"', "Mapl"), ('ActiveSheet.Unprotect "!!!"', "!!!"), ('ActiveSheet.Protect Password:="#$%"', "#$%"), ('pwd = "!!!"', "!!!"), ('s.Settings("token") = "!!!@@@"', "@@@"), ('x = "apikey=!!!@@@"', "@@@"), ('x = "token=####"', "##"), ('x = "sig=***"', "***"), ('x = "pwd=...."', "...."), ('cn.Open "DSN=x;PWD=...."', "....")])
 def test_other_passwords_of_signs(go, text, secret):
     assert secret not in line(go(text))
+
+
+@pytest.mark.parametrize("text", ['s = Split(p, ";")', 'MsgBox "Password:" & vbCrLf & "---"', 'sPass = Replace(sPass, "\'", "\'\'")', 'x = "SELECT * FROM t WHERE pwd=?"', 'x = "UPDATE t SET pwd=\'" & p & "\'"', 'If key = "*" Then x = 2'])
+def test_signs_that_are_no_password_stay(go, text):
+    assert line(go(text)) == text
 
 
 def test_a_module_name_that_cannot_be_written_is_refused():

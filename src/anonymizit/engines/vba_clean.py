@@ -631,9 +631,7 @@ class Macros:
             key = head.strip().casefold()
             bare = value.strip(" '\"")
             secret = vba_secrets.SECRET.search(key) or "password" in key
-            if secret and value.strip() not in {"", "?", "''", '""'}:  # a password can be signs only
-                bare = bare or value.strip()
-            elif not any(c.isalnum() for c in bare) or (about.HARMLESS_KEYS.fullmatch(key) and not self._leaks(piece)):
+            if bare in {"", "?"} or not secret and (not any(c.isalnum() for c in bare) or (about.HARMLESS_KEYS.fullmatch(key) and not self._leaks(piece))):  # a password can be signs only
                 out.append(piece)
                 continue
             if secret:

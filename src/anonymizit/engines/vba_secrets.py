@@ -68,7 +68,8 @@ def _is_sure(text: str, around: Around, statement: Statement, shape: re.Pattern)
 
 
 def _is_something_else(text: str, around: Around, statement: Statement) -> bool:
-    if "declare" in statement.words or not any(c.isalnum() for c in text) or says_nothing(text) or any(_is_the_word(text, shape) for shape in (SECRET, USER)) or about.is_of_a_program(text, around, statement):
+    signs = text.strip() if not any(c.isalnum() for c in text) else ""
+    if "declare" in statement.words or 0 < len(signs) < 3 or says_nothing(text) or any(_is_the_word(text, shape) for shape in (SECRET, USER)) or about.is_of_a_program(text, around, statement):
         return True
     if around.call in _PLACES or around.named in about.FORMATS | about.FORMULAS | about.RUNS | {"pattern"}:
         return True
