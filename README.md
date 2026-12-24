@@ -36,6 +36,8 @@ python -m spacy download en_core_web_md
 python -m spacy download fr_core_news_md
 ```
 
+Old Excel files (`.xls`) also need [LibreOffice](https://www.libreoffice.org) on the same computer. No other type of file does.
+
 `names` finds names nobody listed, `ocr` reads scans and pictures, and `video` adds videos. For the voice mask, also run `pip install -e ".[voice]"`. It is built on your computer, so it needs a C++ compiler. Without them, anonymizit goes by your list and fixed patterns only, and says so in its report.
 
 ## Use
@@ -62,6 +64,8 @@ Names get labels, and each typed amount gets another amount in its place. The fo
 - **What moves:** every other amount, and with it the totals, profits, balances and percentages.
 - **What stays real:** dates, years, percentages and rates that somebody typed, and quantities or prices that amounts are multiplied by. The report lists each place. Days of birth move.
 - **Results that somebody typed** instead of a formula, like totals, differences, shares, commissions and bank balances, are recognized and worked out anew, so they fit the new amounts.
+
+**Old workbooks (`.xls`, Excel 97 to 2003)** come out as `.xlsx`. LibreOffice writes the file anew in a private folder that is deleted afterwards, without running macros or opening other files. Then every typed number and text is compared with the old file, what the formulas showed is taken from there, and the new file is cleaned like any other workbook.
 
 `--gaps all` also keeps the profits and balances. Then the real ones are in the file, and the report says so.
 
@@ -168,13 +172,18 @@ No tool finds everything. A person has to look at each result before it is share
 - **Hidden slides** stay in PowerPoint files. Their text is cleaned like the rest, and the report says how many there are.
 - **Codes:** QR codes and the usual barcodes are found. Rarer ones, like Data Matrix and Aztec, are not looked for.
 - **PDF:** digital signatures, handwriting on top of a page, bookmark actions and accessibility tags are dropped. A page that cannot be edited safely becomes a picture, and the report names it.
-- **Refused with a message:** password-protected files, macros, ActiveX, video or sound inside a document, XFA forms, text in letters it cannot read, Word, PowerPoint and Excel files with more than 40 MB of text inside, and other file types.
+- **Refused with a message:** password-protected files, macros (but see old workbooks below), ActiveX, video or sound inside a document, XFA forms, text in letters it cannot read, Word, PowerPoint and Excel files with more than 40 MB of text inside, and other file types.
 - **Languages:** English and French only.
 
 ### Limits of workbooks
 
 - **Taken out:** pivot tables, slicers, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed.
-- **Refused with a message:** `.xls`, `.xlsm`, `.xlsb`, OpenDocument and Numbers files, and workbooks with macros. Save them as `.xlsx` without macros first.
+- **Refused with a message:** `.xlsm`, `.xlsb`, OpenDocument and Numbers files, and `.xlsx` files with macros. Save them as `.xlsx` without macros first.
+- **Old workbooks (`.xls`):**
+  - Macros are taken out, and the report says so. A cell that used a function of a macro keeps the result it showed.
+  - Colours, charts, shapes and widths can look a little different, because LibreOffice wrote them anew. A chart that it cannot read is gone, and the report counts those. A sheet that was only a chart becomes an ordinary sheet with a chart on it.
+  - Formulas that LibreOffice cannot read become the value they showed. The report lists them, and also the formulas that show something else there than in the old file.
+  - Refused: files with a password or a protected structure, macro sheets of Excel 4, files from Excel 95 or older, and web pages or lists that are only called `.xls`. An `.xlsx` file that is called `.xls` is read as what it is.
 - **Amounts inside formulas,** like `=B2+5000` or `=IF(C2>100000,...)`, stay, because formulas are not changed. So do amounts in rules for colours and in lists to choose from. The report says where.
 - **A price that a gap hangs on:** twelve counted at one price, less ten in the books at the same price, only stays exact when the price stays real. Then the quantities move instead, and the report lists the price.
 - **Typed results of another kind,** like hours × price less a discount, are not recognized. They move on their own, no longer fit, and a careful reader could use them to work out real amounts. Read tables without formulas with that in mind.
@@ -205,7 +214,7 @@ python -m spacy download fr_core_news_md
 pytest
 ```
 
-`tests/constraints.txt` holds the exact versions the expected results were made with. Without the language models or LibreOffice, some tests are skipped, and pytest says so. The same tests run on GitHub for every pull request, on Linux, and on a Mac when GitHub has one free.
+`tests/constraints.txt` holds the exact versions the expected results were made with. Without the language models or LibreOffice, some tests are skipped, and pytest says so. `tests/documents` has no `.xls` file, because its result depends a little on the version of LibreOffice. `tests/test_xls.py` makes its own. The same tests run on GitHub for every pull request, on Linux, and on a Mac when GitHub has one free.
 
 **The test documents.** `tests/documents` holds files of every type that is read in its own way: contracts, slides, workbooks, reports, scans, photos, notes and videos, in English and French, and a few with nothing to hide. For each one the tests check four things:
 
