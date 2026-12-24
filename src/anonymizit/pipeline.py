@@ -11,8 +11,11 @@ from .finders import Finder
 from .report import Report
 from .settings import KEEP, Settings
 
-
+NAMES_FILE = "possible-names.txt"  # in the review folder
+NAMES_HEAD = "# Words that stayed in the text and could be names"
 VIDEOS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
+PICTURES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
+READS = {".docx", ".pptx", ".xlsx", ".xlsm", ".xls", ".pdf", ".txt", ".md"} | PICTURES | VIDEOS
 
 
 def result_suffix(source: Path, macros: str = "clean") -> str:
@@ -50,7 +53,7 @@ def _engine(suffix: str):
         from .engines import pdf
 
         return pdf.run
-    if suffix in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}:
+    if suffix in PICTURES:
         from .engines import image
 
         return image.run
@@ -126,8 +129,8 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
     if settings.review_folder and finder.candidates:
         settings.review_folder.mkdir(parents=True, exist_ok=True)
         lines = "".join(f"{name}\n" for name, _ in finder.candidates.most_common())
-        (settings.review_folder / "possible-names.txt").write_text(
-            "# Words that stayed in the text and could be names. Move the real ones to your list of known names\n"
+        (settings.review_folder / NAMES_FILE).write_text(
+            f"{NAMES_HEAD}. Move the real ones to your list of known names\n"
             "# and run anonymizit again. This file shows originals: keep it private and delete it afterwards.\n" + lines,
             encoding="utf-8",
         )

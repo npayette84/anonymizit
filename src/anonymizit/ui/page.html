@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anonymizit</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect y='3' width='16' height='4' rx='1' fill='%230f766e'/%3E%3Crect y='9' width='10' height='4' rx='1' fill='%230f766e'/%3E%3C/svg%3E">
+<style nonce="NONCE">
+:root {
+  color-scheme: light dark;
+  --back: light-dark(#f7f7f5, #171816); --card: light-dark(#fff, #20211f); --text: light-dark(#1d1e1b, #ecece8); --soft: light-dark(#5f625b, #a5a89f);
+  --line: light-dark(#dddfd8, #3a3c37); --edge: light-dark(#878a81, #7b7e75); --main: light-dark(#0f766e, #2fa89c); --on-main: light-dark(#fff, #06211e); --tint: light-dark(#e8f3f1, #1c302d);
+  --bad: light-dark(#b42318, #f28b80); --warn: light-dark(#8a5a00, #e0b050);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--back); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 52rem; margin: 0 auto; padding: 2rem 1rem 5rem; }
+h1 { font-size: 1.6rem; margin: 0; }
+h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
+h3 { font-size: 1rem; margin: 1.25rem 0 .25rem; }
+p { margin: .25rem 0 .75rem; }
+.soft { color: var(--soft); }
+.small { font-size: .875rem; }
+header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; margin-bottom: 1.25rem; }
+section, details.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.25rem; margin: 0 0 1rem; }
+summary { cursor: pointer; font-weight: 600; }
+summary .soft { font-weight: 400; }
+button { font: inherit; padding: .45rem .9rem; border-radius: 8px; border: 1px solid var(--edge); background: var(--card); color: var(--text); cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--main); }
+button:disabled { opacity: .5; cursor: default; }
+button.main { background: var(--main); color: var(--on-main); border-color: var(--main); font-weight: 600; padding: .6rem 1.4rem; }
+button.plain { border: 0; background: none; padding: .1rem .3rem; color: var(--main); text-decoration: underline; }
+a.button { display: inline-block; padding: .45rem .9rem; border-radius: 8px; border: 1px solid var(--main); color: var(--main); text-decoration: none; font-weight: 600; }
+:focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+#drop { border: 2px dashed var(--edge); text-align: center; padding: 2.25rem 1rem; }
+#drop.over { border-color: var(--main); background: var(--tint); }
+#drop strong { font-size: 1.15rem; display: block; margin-bottom: .25rem; }
+.row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
+#drop .row { justify-content: center; margin-top: .9rem; }
+ul.files { list-style: none; margin: .5rem 0 0; padding: 0; max-height: 26rem; overflow: auto; }
+ul.files > li { border-top: 1px solid var(--line); padding: .55rem 0; }
+.file { display: flex; gap: .75rem; align-items: baseline; justify-content: space-between; }
+.name { overflow-wrap: anywhere; min-width: 0; }
+.state { white-space: nowrap; }
+.bad { color: var(--bad); }
+.warn { color: var(--warn); }
+label { display: block; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .3rem 1rem; }
+.checks label { display: flex; gap: .5rem; align-items: baseline; }
+textarea, select, input[type=text] { width: 100%; font: inherit; color: inherit; background: var(--back); border: 1px solid var(--edge); border-radius: 8px; padding: .5rem .6rem; }
+textarea { min-height: 5.5rem; resize: vertical; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .75rem 1.25rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chips button { padding: .2rem .7rem; border-radius: 99px; }
+.chips button[aria-pressed=true] { background: var(--main); color: var(--on-main); border-color: var(--main); }
+.pictures { display: flex; flex-wrap: wrap; gap: .75rem; }
+.pictures figure { margin: 0; width: 11rem; }
+.pictures img { width: 100%; height: 8rem; object-fit: contain; background: var(--back); border: 1px solid var(--line); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; }
+td, th { text-align: left; padding: .35rem .5rem .35rem 0; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.scroll { max-height: 24rem; overflow: auto; }
+progress { width: 100%; accent-color: var(--main); }
+.note { background: var(--tint); border-radius: 8px; padding: .6rem .8rem; }
+ul.points { margin: .3rem 0 .6rem; padding-left: 1.2rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Anonymizit</h1>
+      <p class="soft">Your files stay on this computer. Nothing is uploaded.</p>
+    </div>
+    <button id="quit" type="button">Quit</button>
+  </header>
+
+  <p id="alert" class="note bad" role="alert" hidden></p>
+  <p id="missing" class="note" hidden></p>
+
+  <section id="drop" aria-label="Add files">
+    <strong>Drop files or folders here</strong>
+    <span class="soft">Word, PowerPoint, Excel, PDF, images, text and video</span>
+    <div class="row">
+      <button id="pick-files" type="button">Choose files</button>
+      <button id="pick-folder" type="button">Choose a folder</button>
+    </div>
+    <input id="files" type="file" multiple hidden>
+    <input id="folder" type="file" webkitdirectory hidden>
+  </section>
+
+  <section id="list" hidden>
+    <div class="file"><h2 id="count"></h2><button id="clear" type="button" class="plain">Remove all</button></div>
+    <ul id="rows" class="files"></ul>
+    <details id="lost" class="bad" open hidden><summary></summary><ul class="points small"></ul></details>
+    <details id="skipped" hidden><summary></summary><ul class="points small"></ul></details>
+  </section>
+
+  <div id="options">
+    <section>
+      <h2>Names you already know</h2>
+      <p class="soft small">This helps the most. One per line, with other spellings after a |. A name counts as a company unless the line starts with <em>person:</em>, <em>product:</em>, <em>place:</em> or <em>address:</em>.</p>
+      <textarea id="names" spellcheck="false" aria-label="Names you already know" placeholder="Boreal Freight Inc. | Boreal | BFI&#10;person: Jane Doe"></textarea>
+    </section>
+
+    <details class="card" id="hide">
+      <summary>What to hide <span class="soft" id="hide-summary"></span></summary>
+      <p class="small">Names, emails, phone numbers, addresses and ID numbers are always looked for, and you can't turn them off as a group. Uncheck anything else that can stay readable.</p>
+      <div class="checks" id="kinds"></div>
+      <p class="soft small">Most of these are about text. Dates, percentages and rates that a spreadsheet stores as numbers are never changed.</p>
+      <h3>Exact values to keep</h3>
+      <p class="soft small">One per line, written exactly as in the file. This also works for a name.</p>
+      <textarea id="values" spellcheck="false" aria-label="Exact values to keep"></textarea>
+      <p id="kept" class="small" hidden><span></span> <button id="cover-again" type="button" class="plain">Cover them again</button></p>
+      <h3>Replace text with</h3>
+      <select id="text" aria-label="Replace text with">
+        <option value="label">Labels, such as COMPANY_1</option>
+        <option value="box">Black boxes</option>
+        <option value="remove">Nothing, remove it</option>
+      </select>
+    </details>
+
+    <details class="card">
+      <summary>Spreadsheets</summary>
+      <div class="two">
+        <label>Differences between numbers
+          <select id="gaps">
+            <option value="compared">Keep the ones that are compared, change profits and balances</option>
+            <option value="all">Keep all, including the real profits and balances</option>
+          </select></label>
+        <label>Macros
+          <select id="macros">
+            <option value="clean">Keep them, without names and passwords</option>
+            <option value="remove">Remove them</option>
+          </select></label>
+      </div>
+    </details>
+
+    <details class="card" id="video">
+      <summary>Videos</summary>
+      <div class="two">
+        <label>Sound
+          <select id="voice">
+            <option value="mute">Remove it</option>
+            <option value="mask">Change the voices (weak protection)</option>
+          </select></label>
+        <label>Faces
+          <select id="faces">
+            <option value="blur">Blur them</option>
+            <option value="box">Cover them with a box</option>
+          </select></label>
+        <label>Always cover these areas
+          <textarea id="cover" spellcheck="false" placeholder="900,40,200,120@0:05-0:12"></textarea>
+          <span class="soft small">One per line, in pixels or percent: x, y, width, height @ start-end</span></label>
+        <label>No sound at these times
+          <textarea id="silence" spellcheck="false" placeholder="0:12-0:15"></textarea>
+          <span class="soft small">start-end, one per line</span></label>
+      </div>
+      <p id="covering" class="small" hidden><span></span> <button id="uncover" type="button" class="plain">Leave them</button></p>
+      <h3>Logos to look for</h3>
+      <button id="pick-logos" type="button">Add pictures of logos</button>
+      <input id="logos" type="file" multiple accept="image/*" hidden>
+      <ul id="logo-rows" class="files"></ul>
+    </details>
+  </div>
+
+  <section id="go">
+    <div class="row">
+      <button id="run" type="button" class="main" disabled>Anonymize</button>
+      <button id="stop" type="button" hidden>Stop</button>
+      <span id="status" class="soft" role="status"></span>
+    </div>
+    <progress id="progress" aria-label="Files done" hidden></progress>
+  </section>
+
+  <section id="results" hidden>
+    <h2 id="results-title" tabindex="-1">Results</h2>
+    <p class="note"><strong>Read each file before you share it.</strong> No tool finds everything.</p>
+    <p class="small">Save your results before you run it again, close or reload this page, because that deletes them. Closing it also deletes the names you typed.</p>
+    <p id="stale" class="note" hidden>You changed something after this run. Run it again to apply it.</p>
+    <p id="stays" class="small"></p>
+    <p id="all"></p>
+    <ul id="done" class="files"></ul>
+  </section>
+
+  <section id="review" hidden>
+    <h2>Check these</h2>
+    <p class="soft small">Your choices apply when you run it again. What you see here is from your original files.</p>
+    <div id="maybe"><h3>Could these be names?</h3><p class="soft small">These words are still in the files. Select the ones to hide.</p><div class="chips" id="maybe-names"></div><p id="more-names" class="soft small"></p></div>
+    <div id="covered"><h3>Images that were covered</h3><p class="soft small">Select an image to keep it. Images in headers and repeated images are often logos.</p><div class="pictures" id="covered-pictures"></div></div>
+    <div id="spots"><h3>Could these be faces?</h3><p class="soft small">These spots in your videos were left as they are. Select the ones to cover.</p><div class="pictures" id="spot-pictures"></div></div>
+    <details id="found"><summary>What the labels stand for</summary>
+      <p class="soft small">Keep this list to yourself. "Keep" leaves that exact value readable the next time you run it.</p>
+      <input id="search" type="text" aria-label="Search the labels" placeholder="Search">
+      <div class="scroll"><table><tbody id="found-rows"></tbody></table></div></details>
+    <p><button id="again" type="button" class="main">Run again with these choices</button></p>
+  </section>
+</main>
+<script nonce="NONCE">
+"use strict";
+const $ = id => document.getElementById(id);
+let key = location.hash.slice(1) || sessionStorage.getItem("key") || "";
+const KINDS = {
+  "job-titles": "Job titles", "amounts": "Amounts of money in text", "percentages": "Percentages and rates in text", "dates": "Full dates in text", "periods": "Years, quarters and months",
+  "references": "Contract, file and invoice numbers", "courses": "Course numbers", "counts": "Headcounts and other counts", "numbers": "Other numbers in text", "cell-numbers": "Numbers in spreadsheets, charts and macros",
+};
+let work, info = {}, files = [], logos = [], skipped = [], lost = [], running = false, starting = false, uploading = 0, timer, tries = 0, done = 0, ran = "", chosen = {};
+const pictures = new Set(), hideToo = new Set(), spots = new Set(), unsaved = new Set();
+
+function el(tag, props = {}, ...inside) {
+  const made = Object.assign(document.createElement(tag), props);
+  made.append(...inside);
+  return made;
+}
+function plural(n, one, many = one + "s") { return `${n.toLocaleString()} ${n === 1 ? one : many}`; }
+function lines(id) { return $(id).value.split("\n").map(line => line.trim()).filter(Boolean); }
+function addLine(id, line) { if (!lines(id).includes(line)) $(id).value = [...lines(id), line].join("\n"); }
+function takeLine(id, value) {  // also when it is one of several spellings in its line
+  const rest = lines(id).map(line => {
+    const start = line.match(/^(?:company|person|product|place|address)\s*:\s*/i)?.[0] ?? "";
+    const spellings = line.slice(start.length).split("|").map(one => one.replace(/\s+/g, " ").trim()), others = spellings.filter(one => one !== value);
+    return others.length === spellings.length ? line : others.some(Boolean) ? start + others.join(" | ") : "";
+  });
+  $(id).value = rest.filter(Boolean).join("\n");
+}
+function sentence(text) { return text && text[0].toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : "."); }
+function size(n) { return n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(1)} GB`; }
+
+function alertUser(text) { $("alert").textContent = text; $("alert").hidden = !text; if (text) $("alert").scrollIntoView({ block: "nearest" }); }
+
+async function api(method, path, body, headers = {}) {
+  let answer;
+  try {
+    answer = await fetch(`/api/${path}`, { method, body, headers: { "X-Key": key, ...headers } });
+  } catch {
+    throw new Error("Anonymizit doesn't answer. If it was stopped, start it again from the terminal.");
+  }
+  const said = await answer.json();
+  if (!answer.ok) {
+    const error = new Error(sentence(said.error));
+    error.status = answer.status;
+    throw error;
+  }
+  return said;
+}
+
+// --- files -----------------------------------------------------------------------------------------------------
+
+function isLeftOver(path) {
+  const parts = path.split("/"), name = parts.at(-1).toLowerCase();
+  return parts.some(part => part.startsWith(".") || part.startsWith("~$") || part === "__MACOSX") || name === "thumbs.db" || name === "desktop.ini";
+}
+function readable(path) { const dot = path.lastIndexOf("."); return dot > path.lastIndexOf("/") && info.reads.includes(path.slice(dot).toLowerCase()); }
+
+async function entries(entry, inside = "") {
+  const path = inside + entry.name, found = [];
+  try {
+    if (entry.isFile) return [{ path, file: await new Promise((yes, no) => entry.file(yes, no)) }];
+    const reader = entry.createReader(), all = [];
+    for (;;) {  // a browser gives a folder in pieces
+      const some = await new Promise((yes, no) => reader.readEntries(yes, no));
+      if (!some.length) break;
+      all.push(...some);
+    }
+    all.sort((a, b) => a.name.localeCompare(b.name));
+    for (const one of all) if (!isLeftOver(one.name)) found.push(...await entries(one, path + "/"));
+  } catch { lost.push(`${path}: your browser can't read it.`); }
+  return found;
+}
+
+async function add(find) {  // find gives the files, because reading a large folder takes a while
+  if (running || starting || !work) return;
+  alertUser("");
+  lost = [];
+  uploading += 1;
+  draw();
+  try {
+    const some = await find();
+    if (!lost.length && some.every(one => isLeftOver(one.path))) alertUser("There was no file in what you added. Hidden files are left out.");
+    for (const { path, file } of some) {
+      if (isLeftOver(path)) continue;
+      if (!readable(path)) { skipped.push(`${path}: this type of file isn't supported.`); draw(); continue; }
+      const row = { id: null, path, size: file.size, state: "adding" };
+      files.push(row);
+      draw();
+      try {
+        row.id = (await api("PUT", `work/${work}/files`, file, { "X-Path": encodeURIComponent(path) })).id;
+        row.state = "waiting";
+      } catch (error) {
+        files = files.filter(one => one !== row);
+        if (error.status === 415) { skipped.push(`${path}: ${error.message}`); continue; }
+        if (!error.status) await api("GET", `work/${work}`);  // still there? Then only this file is the matter
+        else if (error.status === 403 || error.status === 410) throw error;
+        lost.push(`${path}: ${error.status ? error.message : "it can't be read. It may be open in another program, moved or changed."}`);
+      }
+    }
+  } catch (error) {
+    alertUser(`${error.message} Not everything was added.`);
+  } finally {
+    uploading -= 1;
+    draw();
+  }
+}
+
+async function remove(rows) {
+  const at = files.indexOf(rows[0]);
+  try {
+    for (const row of rows) {
+      await api("DELETE", `work/${work}/files/${row.id}`);
+      files = files.filter(one => one !== row);
+      unsaved.delete(row.id);
+    }
+    if (!$("results").hidden) show(await api("GET", `work/${work}`));
+  } catch (error) { alertUser(error.message); }
+  paint();
+  ($("rows").querySelectorAll("button")[Math.min(at, files.length - 1)] ?? $("pick-files")).focus();
+}
+
+// --- drawing ---------------------------------------------------------------------------------------------------
+
+let drawing;
+function draw() {  // once for many files that come together
+  drawing ??= setTimeout(() => { drawing = undefined; paint(); }, 30);
+}
+
+function paint() {
+  $("list").hidden = !files.length && !skipped.length && !lost.length;
+  $("count").textContent = plural(files.length, "file");
+  $("clear").hidden = running || uploading > 0;
+  $("rows").replaceChildren(...files.map(row => {
+    const right = el("span", { className: "state soft small" }, row.state === "adding" ? "Adding…" : size(row.size));
+    const line = el("div", { className: "file" }, el("span", { className: "name", textContent: row.path }), right);
+    if (row.id !== null && !running && !uploading) {
+      const button = el("button", { type: "button", className: "plain", textContent: "Remove", onclick: () => remove([row]) });
+      button.setAttribute("aria-label", `Remove ${row.path}`);
+      right.append(" ", button);
+    }
+    return el("li", {}, line);
+  }));
+  $("lost").hidden = !lost.length;
+  $("lost").firstElementChild.textContent = `${plural(lost.length, "file or folder", "files or folders")} couldn't be added`;
+  $("lost").lastElementChild.replaceChildren(...lost.map(line => el("li", { textContent: line })));
+  $("skipped").hidden = !skipped.length;
+  $("skipped").firstElementChild.textContent = `${plural(skipped.length, "file")} skipped`;
+  $("skipped").lastElementChild.replaceChildren(...skipped.map(line => el("li", { textContent: line })));
+  $("run").disabled = $("again").disabled = running || starting || uploading > 0 || !files.length;
+  $("run").hidden = running;
+  $("stop").hidden = !running;
+  $("options").inert = running || starting;
+  if (uploading) $("status").textContent = "Adding your files…";
+  else if ($("status").textContent === "Adding your files…") $("status").textContent = "";
+  for (const id of ["pick-files", "pick-folder"]) $(id).disabled = running;
+  $("stale").hidden = !ran || ran === state();
+}
+
+function state() { return JSON.stringify([choices(), files.map(row => row.id), logos.map(logo => logo.id)]); }
+
+function drawKinds() {
+  const open = [...document.querySelectorAll("#kinds input:not(:checked)")].map(box => KINDS[box.value].toLowerCase());
+  $("kept").hidden = !pictures.size;
+  $("kept").firstElementChild.textContent = `You chose to keep ${plural(pictures.size, "image")}.`;
+  $("covering").hidden = !spots.size;
+  $("covering").firstElementChild.textContent = `You chose to cover ${plural(spots.size, "spot")} that could be a face.`;
+  $("hide-summary").textContent = open.length ? `(${open.join(", ")} will stay readable)` : "";
+  draw();
+}
+
+function choices() {
+  const known = lines("names");
+  for (const name of hideToo) if (!known.includes(name)) known.push(name);
+  const places = {};
+  for (const spot of spots) { const [file, place] = JSON.parse(spot); (places[file] ??= []).push(place); }
+  return {
+    known_names: known, keep: [...document.querySelectorAll("#kinds input:not(:checked)")].map(box => box.value), keep_values: lines("values"),
+    keep_pictures: [...pictures], text: $("text").value, gaps: $("gaps").value, macros: $("macros").value, voice: $("voice").value, faces: $("faces").value,
+    cover: lines("cover"), silence: lines("silence"), spots: places,
+  };
+}
+
+// --- running ---------------------------------------------------------------------------------------------------
+
+async function run() {
+  if (running || starting) return;
+  const pressed = document.activeElement;
+  alertUser("");
+  for (const name of hideToo) addLine("names", name);
+  hideToo.clear();
+  starting = true;
+  paint();
+  try {
+    const now = state(), wanted = choices();
+    await api("POST", `work/${work}/run`, JSON.stringify(wanted));
+    ran = now;
+    chosen = wanted;
+    done = 0;
+    running = true;
+    lost = [];
+    unsaved.clear();
+    $("results").hidden = $("review").hidden = true;
+    $("status").textContent = "Starting. Loading the language models takes a moment.";
+    const stop = $("stop");
+    stop.disabled = true;  // the second click of a double click would land on it
+    setTimeout(() => {
+      stop.disabled = false;
+      if (running && [pressed, document.body].includes(document.activeElement)) stop.focus();  // the button that was pressed is hidden now
+    }, 700);
+    look();
+  } catch (error) { alertUser(error.message); }
+  starting = false;
+  draw();
+}
+
+async function look() {
+  clearTimeout(timer);
+  let now;
+  try {
+    now = await api("GET", `work/${work}`);
+  } catch (error) {
+    if (!work) return;
+    if (error.status) {
+      alertUser(error.message);
+      running = false; $("progress").hidden = true; $("status").textContent = "";
+      return draw();
+    }
+    tries += 1;  // it can be busy for a moment
+    if (tries === 6) alertUser(error.message);
+    timer = setTimeout(look, Math.min(tries * 500, 5000));
+    return;
+  }
+  if (tries >= 6) alertUser("");
+  tries = 0;
+  const over = now.files.filter(file => file.state === "done" || file.state === "failed").length;
+  const at = now.files.find(file => file.state === "working");
+  done = now.files.filter(file => file.state === "done").length;
+  $("progress").hidden = now.state !== "running";
+  if (now.state === "running") {
+    $("progress").max = now.files.length;
+    if (over || now.files.length > 1) $("progress").value = over; else $("progress").removeAttribute("value");
+    if (at) $("status").textContent = now.message || (now.files.length > 1 ? `${over + 1} of ${now.files.length}: ${at.path}` : `Working on ${at.path}`);
+    timer = setTimeout(look, 700);
+    return;
+  }
+  if (running) {
+    running = false;
+    for (const file of now.files) if (file.state === "done") unsaved.add(file.id);
+    show(now);
+    paint();
+    $("results-title").focus();
+  }
+  timer = setTimeout(look, 60000);  // says that this page is still open
+}
+
+function show(now) {
+  const good = now.files.filter(file => file.state === "done"), bad = now.files.filter(file => file.state === "failed").length;
+  $("status").textContent = sentence(now.message);
+  $("results").hidden = false;
+  $("results-title").textContent = !good.length ? "No results" : bad ? `${plural(good.length, "file")} ready, ${bad} not` : `${plural(good.length, "file")} ready`;
+  const open = chosen, stay = open.keep.map(kind => KINDS[kind].toLowerCase());
+  if (open.keep_values.length) stay.push(plural(open.keep_values.length, "exact value"));
+  $("stays").textContent = stay.length ? `Still readable, because you chose to keep them: ${stay.join(", ")}.` : "";
+  $("all").replaceChildren(...(now.result.zip ? [link(now.result.zip, `Download all ${good.length} files (ZIP)`, good)] : []));
+  $("done").replaceChildren(...now.files.map(result));
+  review(now.result);
+}
+
+function link(address, text, holds) {
+  return el("a", { className: "button", href: address, download: "", textContent: text, onclick: () => { for (const file of holds) unsaved.delete(file.id); } });
+}
+
+function result(file) {
+  const left = el("span", { className: "name" }, file.path);
+  if (file.state === "waiting") return el("li", {}, el("div", { className: "file" }, left, el("span", { className: "state soft", textContent: "Added after this run" })));
+  if (file.state !== "done") return el("li", {}, el("div", { className: "file" }, left, el("span", { className: "state bad", textContent: "Not anonymized" })), el("div", { className: "small bad", textContent: sentence(file.message) }));
+  left.append(el("br"), el("span", { className: "soft small", textContent: `→ ${file.output} · ${plural(file.report.replaced, "replacement")}` }));
+  const item = el("li", {}, el("div", { className: "file" }, left, link(file.download, "Download", [file])));
+  item.querySelector("a").setAttribute("aria-label", `Download the result of ${file.path}`);
+  const points = [...file.report.review, ...file.report.limits];
+  if (points.length) item.append(el("details", {}, el("summary", { className: "small warn", textContent: plural(points.length, "thing to check", "things to check") }), el("ul", { className: "points small" }, ...points.map(point => el("li", { textContent: point })))));
+  item.append(el("details", {}, el("summary", { className: "small soft", textContent: "Report" }), el("pre", { className: "small scroll", textContent: file.report.text })));
+  return item;
+}
+
+function review(found) {
+  const { names = [], more_names: more = 0, pictures: covered = [], spots: seen = [], found: labels = [] } = found;
+  $("review").hidden = !names.length && !covered.length && !seen.length && !labels.length;
+  $("maybe").hidden = !names.length;
+  $("maybe-names").replaceChildren(...names.map(name => toggle(el("button", { type: "button", textContent: name }), hideToo, name, () => takeLine("values", name))));
+  $("more-names").textContent = more ? `${plural(more, "more word")} could be names. They are too many to list here, so look for them when you read the results.` : "";
+  $("covered").hidden = !covered.length;
+  $("covered-pictures").replaceChildren(...covered.map((picture, n) => el("figure", {},
+    picture.url ? el("img", { src: picture.url, alt: `Covered image ${n + 1}` }) : el("p", { className: "small soft", textContent: "No preview for this format" }),
+    el("div", { className: "chips" }, toggle(el("button", { type: "button", className: "small", textContent: "Keep", ariaLabel: `Keep image ${n + 1}` }), pictures, picture.code)),
+    el("figcaption", { className: "small soft", textContent: picture.why }))));
+  $("spots").hidden = !seen.length;
+  $("spot-pictures").replaceChildren(...seen.map((spot, n) => el("figure", {},
+    el("img", { src: spot.url, alt: `Possible face ${n + 1}` }), el("div", { className: "chips" }, toggle(el("button", { type: "button", className: "small", textContent: "Cover", ariaLabel: `Cover spot ${n + 1}` }), spots, JSON.stringify([spot.file, spot.place]))))));
+  $("found").hidden = !labels.length;
+  $("found-rows").replaceChildren(...labels.flatMap(one => one.values.map(value => {
+    const button = el("button", { type: "button", className: "plain small" });
+    const kept = () => lines("values").includes(value);
+    const say = () => { button.textContent = kept() ? "Will be kept. Undo" : "Keep"; button.setAttribute("aria-label", kept() ? `Don't keep ${value}` : `Keep ${value}`); };
+    button.onclick = () => {
+      if (kept()) takeLine("values", value);
+      else { addLine("values", value); takeLine("names", value); hideToo.delete(value); }  // a name can't go and stay
+      say();
+      draw();
+    };
+    say();
+    return el("tr", {}, el("td", { textContent: one.label }), el("td", { textContent: value }), el("td", {}, button));
+  })));
+}
+
+function toggle(button, chosen, value, then = () => {}) {
+  button.setAttribute("aria-pressed", chosen.has(value));
+  button.onclick = () => {
+    if (!chosen.delete(value)) { chosen.add(value); then(); }
+    drawKinds();
+    button.setAttribute("aria-pressed", chosen.has(value));
+  };
+  return button;
+}
+
+// --- start -----------------------------------------------------------------------------------------------------
+
+async function start() {
+  try {
+    info = await api("POST", "work");
+  } catch (error) { alertUser(error.message); $("drop").inert = $("options").inert = true; return; }
+  work = info.id;
+  sessionStorage.setItem("key", key = info.key);  // for when this page is loaded again
+  history.replaceState(null, "", "/");
+  $("kinds").replaceChildren(...Object.keys(info.keep).map(kind => el("label", {}, el("input", { type: "checkbox", value: kind, checked: true, onchange: drawKinds }), el("span", { textContent: KINDS[kind] || info.keep[kind] }))));
+  drawKinds();
+  const missing = [];
+  if (info.installed.off) missing.push("the language models, because you started Anonymizit with --no-models, so only names on your list are found");
+  else if (!info.installed.names) missing.push("the language models, so only names on your list are found");
+  else if (!info.installed.titles) missing.push("the GLiNER model, so more job titles and company names can be missed");
+  if (!info.installed.ocr) missing.push("text recognition, so scans and images can't be read");
+  if (!info.installed.video) missing.push("video support");
+  if (!info.installed.xls) missing.push("LibreOffice, for old .xls files");
+  $("missing").hidden = !missing.length;
+  $("missing").textContent = missing.length ? `Not available: ${missing.join("; ")}. The README explains how to add what isn't installed.` : "";
+  $("voice").options[1].disabled = !info.installed.voice;
+  draw();
+  timer = setTimeout(look, 60000);
+}
+
+$("pick-files").onclick = () => $("files").click();
+$("pick-folder").onclick = () => $("folder").click();
+$("pick-logos").onclick = () => $("logos").click();
+for (const id of ["files", "folder"]) $(id).onchange = () => {
+  const some = [...$(id).files].map(file => ({ path: file.webkitRelativePath || file.name, file }));
+  $(id).value = "";
+  add(() => some);
+};
+$("logos").onchange = async () => {
+  const some = [...$("logos").files];
+  $("logos").value = "";
+  uploading += 1;
+  draw();
+  for (const file of some) {
+    try {
+      const { id } = await api("PUT", `work/${work}/logos`, file, { "X-Path": encodeURIComponent(file.name) });
+      logos.push({ id, name: file.name });
+    } catch (error) { alertUser(error.message); }
+  }
+  uploading -= 1;
+  drawLogos();
+  draw();
+};
+function drawLogos() {
+  $("logo-rows").replaceChildren(...logos.map(logo => el("li", {}, el("div", { className: "file" }, el("span", { className: "name", textContent: logo.name }), el("button", {
+    type: "button", className: "plain", textContent: "Remove", ariaLabel: `Remove ${logo.name}`, onclick: async () => {
+      try { await api("DELETE", `work/${work}/logos/${logo.id}`); logos = logos.filter(one => one !== logo); } catch (error) { alertUser(error.message); }
+      drawLogos(); draw();
+    },
+  })))));
+}
+for (const kind of ["dragenter", "dragover"]) addEventListener(kind, event => { event.preventDefault(); if (!running) $("drop").classList.add("over"); });
+addEventListener("dragleave", event => { if (!event.relatedTarget) $("drop").classList.remove("over"); });
+addEventListener("drop", event => {
+  event.preventDefault();
+  $("drop").classList.remove("over");
+  if (running || starting) return alertUser("Wait until this run is over, and drop your files again.");
+  // The browser forgets what was dropped once this function waits, so everything is taken first.
+  const dropped = [...event.dataTransfer.items].filter(item => item.kind === "file").map(item => ({ entry: item.webkitGetAsEntry?.(), file: item.getAsFile() }));
+  if (dropped.length) add(async () => {
+    const some = [];
+    for (const { entry, file } of dropped) some.push(...entry ? await entries(entry) : [{ path: file.name, file }]);
+    return some;
+  });
+});
+$("clear").onclick = () => { skipped = []; lost = []; remove([...files]); };
+$("options").addEventListener("input", draw);
+$("cover-again").onclick = () => { pictures.clear(); drawKinds(); };
+$("uncover").onclick = () => { spots.clear(); drawKinds(); };
+$("run").onclick = $("again").onclick = run;
+$("stop").onclick = async () => { if (done && !confirm(`Stop this run? You also lose the ${plural(done, "file")} that ${done === 1 ? "is" : "are"} done.`)) return; $("status").textContent = "Stopping…"; try { await api("POST", `work/${work}/stop`); } catch (error) { alertUser(error.message); } };
+$("search").oninput = () => { const text = $("search").value.toLowerCase(); for (const row of $("found-rows").rows) row.hidden = !row.textContent.toLowerCase().includes(text); };
+$("quit").onclick = async () => {
+  if ((running || unsaved.size) && !confirm(running ? "Stop this run and quit?" : "You haven't saved every result. Quit and delete them?")) return;
+  let left;
+  try {
+    left = (await api("POST", "quit")).left;
+  } catch (error) { return alertUser(error.message); }
+  clearTimeout(timer);
+  work = null; running = false; unsaved.clear();
+  document.querySelector("main").replaceChildren(el("h1", { textContent: "Anonymizit has stopped" }), el("p", { textContent: left ? `Some copies of your files couldn't be deleted, because another program uses them. They are in ${left}` : "Its copies of your files are deleted. You can close this page." }));
+};
+addEventListener("beforeunload", event => { if (running || unsaved.size) event.preventDefault(); });
+addEventListener("pagehide", () => { if (work) fetch(`/api/work/${work}`, { method: "DELETE", headers: { "X-Key": key }, keepalive: true }); });
+addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+start();
+</script>
+</body>
+</html>

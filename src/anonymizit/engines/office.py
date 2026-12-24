@@ -402,7 +402,7 @@ class _Uses:
 
 def clean_pictures(package: Package, finder: Finder, settings: Settings, report: Report) -> None:
     uses = _Uses(package)
-    sheet = ReviewSheet(settings)
+    sheet = ReviewSheet(settings, finder.pictures)
     covered, keep = list(uses.linked), set()
     for number, name in enumerate(uses.places, 1):
         data = package.raw[name]
