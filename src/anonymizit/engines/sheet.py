@@ -344,8 +344,8 @@ def _readable(package: Package) -> Iterator[tuple[str, str]]:
             elif kind == "v" and element.getparent().get("t") == "str" or kind.endswith(("Header", "Footer")):
                 texts.append(text)
             texts += [in_words(value) if key in {"name", "displayName"} else value for key, value in element.attrib.items() if any(c.isalpha() for c in value) and not _is_setting(key, value)]
-            texts += [plain for text in texts if "_x" in text and (plain := spelled(text)) != text]
             texts += [address for prefix, address in element.nsmap.items() if not address.startswith(_OFFICE)]
+        texts += [plain for text in texts if "_x" in text and (plain := spelled(text)) != text]
         yield name, "\n\ufffc\n".join(texts)
 
 
