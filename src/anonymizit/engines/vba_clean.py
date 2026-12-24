@@ -9,7 +9,7 @@ from __future__ import annotations
 import random
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from decimal import Decimal, InvalidOperation
 from itertools import pairwise
 
@@ -425,7 +425,7 @@ class Macros:
                 return self._hide("HIDDEN", text, "hidden")
         if len(text) > 3 and self.finder.leaks(new[::-1]):
             return self._hide("HIDDEN", text, "hidden")  # StrReverse("laeroB")
-        kept = self.finder.where_kept(new)
+        kept = self.finder.where_kept(new) if new.casefold() not in self.new else []  # Application.Run "BorealImport" needs the new name
         return re.sub(r"[^\W\d]\w*", lambda m: m[0] if any(start <= m.start() and m.end() <= end for start, end in kept) else self._inside_a_word(m), new).replace("█", "#")
 
     def _user(self, name: str, around: Around, statement: Statement) -> str:
@@ -1062,15 +1062,20 @@ def check(data: bytes, finder: Finder) -> None:
         text = "\n\ufffc\n".join(dict.fromkeys(texts))
         stop_on_leaks(finder.leaks(text), "a macro")
         stop_on_leaks(finder.contact_left(text), "a macro")
-    stop_on_leaks(_in_bytes(data.lower(), finder, project.codec), "the bytes of the macros")
+    stop_on_leaks(_in_bytes(data.lower(), finder, project.codec, finder.shown_anyway), "the bytes of the macros")
+    if finder.settings.keep_values:  # a part of a kept name was no reason to stop there, and here it is one, outside that name
+        code = "\n".join([project.name, project.constants, *(text for module in project.modules for text in (module.name, module.code))])
+        for start, end in reversed(finder.where_kept(code)):
+            code = f"{code[:start]}\ufffc{code[end:]}"
+        stop_on_leaks(_in_bytes(code.casefold().encode(), finder, project.codec), "a macro")
 
 
-def _in_bytes(raw: bytes, finder: Finder, codec: str) -> set[str]:
+def _in_bytes(raw: bytes, finder: Finder, codec: str, fine: Callable[[str, str], bool] = lambda kind, value: False) -> set[str]:
     """Values that can be read in the file as it is, unpacked or not. One walk over the bytes, however many values there are."""
     wanted: dict[bytes, list[tuple[bytes, str]]] = defaultdict(list)
     for known in finder.labels.originals.values():
         value = known.value.casefold()
-        if len(value) >= _SURE and finder._has_to_go(known) and value not in _OWN_WORDS and not is_program_word(value) and not finder.shown_anyway(known.kind, known.value):
+        if len(value) >= _SURE and finder._has_to_go(known) and value not in _OWN_WORDS and not is_program_word(value) and not fine(known.kind, known.value):
             for written in {value.encode(way, "replace") for way in ("utf-8", "utf-16-le", codec)}:
                 wanted[written[:_SURE]].append((written, known.label))
     return {label for at in range(len(raw) - _SURE + 1) for written, label in wanted.get(raw[at : at + _SURE], ()) if raw.startswith(written, at)}

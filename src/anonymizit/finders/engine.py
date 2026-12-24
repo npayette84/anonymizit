@@ -208,10 +208,15 @@ class Finder:
         """What still plainly looks like a way to reach somebody, apart from what stays."""
         return patterns.contact_left(self._stays.sub("\ufffc", text) if self._stays else text)
 
+    def read_labels(self, lines: list[str]) -> None:
+        """A label like "Badge number:" says whose number stands in the next line."""
+        if self.settings.keep and self.settings.hide_details:
+            self._personal |= {plain(value) for value in keep.under_labels(lines)}
+
     def learn(self, blocks: Iterable[Block]) -> None:
         blocks = list(blocks)
-        if self.settings.keep and self.settings.hide_details and len(blocks) > 1:
-            self._personal |= {plain(value) for value in keep.under_labels([b.text for b in blocks if not b.context])}
+        if len(blocks) > 1:
+            self.read_labels([b.text for b in blocks if not b.context])
         blocks = [b for b in dict.fromkeys(blocks) if b.text.strip()]
         overall = names.language("\n".join(b.text for b in blocks))
         views = {block: tidied(block.text) for block in blocks}

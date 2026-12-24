@@ -15,6 +15,7 @@ from reportlab.pdfgen import canvas
 from anonymizit import AnonymizitError, Settings, anonymize
 from anonymizit.cli import main
 from anonymizit.engines import vba, vba_clean
+from anonymizit.errors import LeakFound
 from anonymizit.finders import Block, Finder
 from anonymizit.report import Report
 from anonymizit.settings import KEEP
@@ -391,6 +392,38 @@ def test_a_second_table_below_has_its_own_headings(tmp_path):
     book.save(tmp_path / "in.xlsx")
     rows = cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references", "numbers", "cell-numbers"}).output)
     assert [row[1] for row in rows[4:6]] == ["C-2024-311", "C-2024-312"] and rows[1][1] != "48213" and rows[8][1] != "EB-2024-31"
+
+
+@pytest.mark.parametrize("column", [
+    ["Medical record", "File no.", "A-2024-311", "A-2024-312"],
+    ["Student", "File #", "48213", "48214"],
+    ["Contract no.", "C1", None, "Candidate no.", "EB-2024-31", "EB-2024-32"],
+    ["Contract no.", "C1", "Nurse", "48213", "48214"],
+    ["Files", "Volunteer", "AB-2024-13", "48214"],
+    ["Employee ID", "48213", "Contract no.", "C1", "Date of birth", "4 March 1980", "Employee ID", "48216", "48217"],
+    ["Employee ID", "48213", "Contract no.", "C1", "Nurse", "48216", "48217"],
+])
+def test_a_heading_over_contracts_ends_where_another_text_begins(tmp_path, column):
+    book = openpyxl.Workbook()
+    for value in column:
+        book.active.append(["x", value])
+    book.save(tmp_path / "in.xlsx")
+    rows = cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references"}).output)
+    assert not [value for value in column if value and value != "C1" and re.search(r"\d", value) and value in str(rows)]
+
+
+@pytest.mark.parametrize("line", ["On 4 March 2024 we met Quill Demo\nInc. Badge number:", "The people who came to the meeting yesterday work at Quill Demo\nInc. Employee number:"])
+def test_a_label_after_a_name_from_the_line_before(tmp_path, line):
+    (tmp_path / "in.txt").write_text(f"{line}\n48213\n")
+    out = anonymize(tmp_path / "in.txt", tmp_path / "out.txt", find_names=False, keep={"numbers", "references"}, keep_values=["Quill Demo Inc."]).output.read_text()
+    assert "Quill Demo\nInc." in out and "48213" not in out
+
+
+def test_a_part_of_a_kept_name_inside_a_word_of_a_macro():
+    settings = Settings(find_names=False, keep_values=["Boreal Inc."])
+    code = 'Sub Update()\n    MsgBox "Boreal Inc. paid"\n    x = "xborealx"\n    x = "myborealtotal"\n    myborealtotal = 2\nEnd Sub\n'
+    with pytest.raises(LeakFound):
+        vba_clean.clean_project(vba.write(vba.Project(1252, 1, "VBAProject", "", [], [vba.Module("Module1", vba.MODULE, code)])), Finder(settings), settings, Report())
 
 
 @pytest.mark.parametrize("before", range(9))

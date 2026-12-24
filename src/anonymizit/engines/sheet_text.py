@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Set
 from decimal import Decimal
@@ -178,7 +179,7 @@ class Texts:
         self.named = Names(workbook, remembered, usual).kinds
         self.captions = captions - self.named.keys()  # what Excel calls the groups of a pivot table
         self._contexts: dict[str, set[str]] = defaultdict(set)
-        self._heads: dict[tuple[int, int], list[tuple[int, str, bool]]] = {}  # where a column begins to be about somebody's numbers, or about deals
+        self._heads: dict[tuple[int, int], list[tuple[int, str]]] = {}
         self._known: dict[str, list[Span]] = {}
         self._shapes: dict[str, str] = {}  # "North*", and what it reads now
         self._same: dict[str, str] = {}  # in small letters: how the text reads now
@@ -207,14 +208,33 @@ class Texts:
             return near
         # "SIN" at the top of a column counts for every row, also when the texts between are numbers.
         if (sheet, column) not in self._heads:
-            heads = self._heads[sheet, column] = []
-            for n, (at, text) in enumerate(self.labels.texts_below(sheet, column)):
-                personal = len(text) <= 40 and (is_personal(text) or is_birth(text))
-                # A lone "Contract" can be one of the values, so further down only "Contract no." begins another table.
-                if (personal and not (heads and heads[-1][2])) or (not personal and is_over_deals(text, numbered=n > 0)):
-                    heads.append((at, text, personal))
-        head = next((text for at, text, _ in reversed(self._heads[sheet, column]) if at < row), "")
+            self._heads[sheet, column] = self._read_heads(sheet, column)
+        heads = self._heads[sheet, column]
+        head = heads[at - 1][1] if (at := bisect_left(heads, (row,))) else ""
         return f"{head} | {near}" if head else near
+
+    def _read_heads(self, sheet: int, column: int) -> list[tuple[int, str]]:
+        """From which row on what counts. A heading about people counts to the end, but for the tables of contracts or invoices below it."""
+        heads: list[tuple[int, str]] = []
+        people = before = ""
+        deals = False
+        for n, (at, text) in enumerate(self.labels.texts_below(sheet, column)):
+            short = len(text) <= 40
+            if short and (is_personal(text) or is_birth(text)):
+                if (is_personal(text) and not is_personal(people)) or (is_birth(text) and not is_birth(people)):
+                    people = f"{people} | {text}" if people else text
+                heads.append((at, people))
+                deals = False
+            # "File no." right under "Medical record" is the second line of one heading. And a lone "Contract" can be one of the
+            # values, so further down only "Contract no." begins another table.
+            elif short and is_over_deals(text, numbered=n > 0) and not (is_personal(before) or is_birth(before)):
+                heads.append((at, text))
+                deals = True
+            elif deals and not re.search(r"\d", text):
+                heads.append((at, people))
+                deals = False
+            before = text
+        return heads
 
     def says_nothing(self, text: str) -> bool:
         """For the text of a cell. "21-30" is a group where a pivot table says so, and a reference everywhere else."""

@@ -62,7 +62,9 @@ def _lines(text: str, finder: Finder) -> list[str]:
 
 
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:
-    lines = _lines(decode(source.read_bytes()), finder)
+    text = decode(source.read_bytes())
+    lines = _lines(text, finder)
+    finder.read_labels(text.splitlines())
     finder.learn(Block(line) for line in lines)
     out = []
     left = names = 0
