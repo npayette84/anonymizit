@@ -471,3 +471,31 @@ def test_marie_eve(workbook):
 def test_lines_of_a_budget_are_no_company(workbook):
     text = everything(run(workbook([["Item", "Amount"], ["Total Net Dairy", 5100.5], ["Tour CNC", 812.4]])).output)
     assert "Total Net Dairy" in text and "Tour CNC" in text
+
+
+@pytest.mark.parametrize("first, second", [("Quantity", "Returned"), ("Planned hours", "Actual hours"), ("Opening stock", "Units sold"), ("Regular hours", "OT hours")])
+@pytest.mark.parametrize("target", [False, True])
+def test_no_product_of_a_shared_price_stays_real(workbook, first, second, target):
+    """The price moves in both products, or the two others do. Never one thing in one and another in the other."""
+    typed = [(412 + 3 * n, 9 + 2 * n, 31.75 + n) for n in range(3)]
+    rows = [["Item", first, second, "Unit price", "Sales", "Returns", *(["Sales target", "Variance"] if target else [])]]
+    rows += [[f"P{n}", a, b, price, f"=B{n + 2}*D{n + 2}", f"=C{n + 2}*D{n + 2}", *([13000.5 + 400 * n, f"=E{n + 2}-G{n + 2}"] if target else [])] for n, (a, b, price) in enumerate(typed)]
+    shown = cells(run(workbook([*rows, ["Total", None, None, None, "=SUM(E2:E4)", "=SUM(F2:F4)"]])).output, shown=True)
+    for n, (a, b, price) in enumerate(typed):
+        assert shown[f"E{n + 2}"].value != pytest.approx(a * price) and shown[f"F{n + 2}"].value != pytest.approx(b * price)
+        if target:
+            assert shown[f"G{n + 2}"].value != 13000.5 + 400 * n and shown[f"H{n + 2}"].value == pytest.approx(a * price - 13000.5 - 400 * n)
+    assert shown["E5"].value != pytest.approx(sum(a * price for a, _, price in typed))
+
+
+def test_a_long_sheet_treats_every_row_alike(workbook):
+    rows = [["Item", "Planned hours", "Actual hours", "Hourly rate", "Planned cost", "Actual cost"]]
+    rows += [[f"P{n}", 40 + n % 7, 38 + n % 9, 31.5 + n % 5, f"=B{n + 2}*D{n + 2}", f"=C{n + 2}*D{n + 2}"] for n in range(1200)]
+    rows.append(["Total", None, None, None, "=SUM(E2:E1201)", "=SUM(F2:F1201)", "Variance", "=F1202-E1202"])
+    shown = cells(run(workbook(rows)).output, shown=True)
+    assert not [n for n in range(1200) if shown[f"E{n + 2}"].value == pytest.approx((40 + n % 7) * (31.5 + n % 5))]
+
+
+@pytest.mark.parametrize("head", ["Condos Sold", "Résidence Principale", "Pont Roulant", "Quartier Général", "Inbound Ocean Freight", "Commercial Flat Roofing", "Frozen Packaged Foods", "Treasury Bond Holdings"])
+def test_headings_with_a_trade_in_them_stay(workbook, head):
+    assert head in everything(run(workbook([["Item", head], ["May", 812.4]])).output)

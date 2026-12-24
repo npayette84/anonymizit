@@ -18,7 +18,7 @@ ORDINARY = set(
     versé versée facturé facturée encaissé encaissée comptable nette brut brute forfait forfaitaire cumulatif cumulative pi2 pi3 m2 m3 sqft""".split()
 )
 
-_CAPITAL = r"[A-ZÀ-ÖØ-Þ][\w'’]*(?:-[A-ZÀ-ÖØ-Þ]?[\w'’]+)*"
+_CAPITAL = r"[A-ZÀ-ÖØ-Þ][\w'’]*(?:-[\w'’]+)*"
 _REST = rf"(?:(?:du|de|des|de la|de l['’]|d['’]|et|&|La|Le|Les|L['’])[ \u00a0]?)*{_CAPITAL}(?:[ \u00a0](?:(?:du|de|des|de la|et|&)[ \u00a0])?{_CAPITAL})*(?:[ \u00a0](?:inc|ltée|ltd|enr|senc)\b\.?)?"
 # "Imprimerie Solstice": in French, the trade stands in front.
 _TRADE = re.compile(
@@ -27,11 +27,13 @@ _TRADE = re.compile(
     rf"[ \u00a0]{_REST}"
 )
 # "Juniper Hollow Farms": in English it stands behind. Two ordinary words in front are no name to a model, so these trades say it.
-_TRADE_EN = re.compile(
-    rf"(?<!\w){_CAPITAL}(?:[ \u00a0]{_CAPITAL}){{1,3}}[ \u00a0](?:Farms?|Orchards|Vineyards?|Winery|Marine|Seafoods|Foods|Dairy|Bakery|Brewery|Brewing|Roasters|Couriers|Freight|Roofing|Plumbing|Paving|Masonry|Millwork|Builders|Holdings|Ventures|Outfitters)(?!\w)"
+# Not "Freight" or "Roofing": those are lines of a budget too.
+_TRADE_EN = re.compile(rf"(?<!\w){_CAPITAL}(?:[ \u00a0]{_CAPITAL}){{1,3}}[ \u00a0](?:Farms|Orchards|Vineyards?|Winery|Marine|Seafoods|Bakery|Brewery|Brewing|Roasters|Couriers|Outfitters)(?!\w)")
+# "Résidences du Vallon", "Viaduc des Érables". Not "Résidence principale" or "Pont roulant".
+_PROJECT = re.compile(
+    rf"(?<!\w)(?:Résidences?|Viaduc|Pont|Tours?|Domaine|Manoir|Complexe|Quartier|Jardins|Îlot|Condos|Villas?|Carrefour|Aréna|Barrage)[ \u00a0](?:du |de la |des |de l['’]|de |d['’])(?:(?:La|Le|Les)[ \u00a0]|L['’])?"
+    rf"{_CAPITAL}(?:[ \u00a0]{_CAPITAL})*"
 )
-# "Résidences du Vallon", "Viaduc des Érables"
-_PROJECT = re.compile(rf"(?<!\w)(?:Résidences?|Viaduc|Pont|Domaine|Manoir|Complexe|Quartier|Jardins|Îlot|Condos|Villas?|Carrefour|Aréna|Barrage)[ \u00a0]{_REST}")
 # "Duluth plant", "Oakville office"
 _SITE = re.compile(rf"(?<!\w)(?P<v>{_CAPITAL}(?:[ \u00a0]{_CAPITAL})?)[ \u00a0](?:office|plant|branch|warehouse|store|site|location|campus|facility|clinic|shop|yard|depot|terminal)\b")
 _SITE_FR = re.compile(rf"(?<!\w)(?:[Uu]sine|[Bb]ureau|[Ss]uccursale|[Ee]ntrepôt|[Mm]agasin|[Cc]hantier|[Ss]ite|[Cc]linique) (?:de |d['’]|du )(?P<v>{_CAPITAL}(?:[ \u00a0]{_CAPITAL})?)")
