@@ -194,7 +194,7 @@ No tool finds everything. A person has to look at each result before it is share
 ### Limits of workbooks
 
 - **Taken out:** pivot tables, slicers, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed.
-- **Refused with a message:** `.xls`, `.xlsb`, templates, OpenDocument and Numbers files. Save them as `.xlsx`, or as `.xlsm` when they have macros. Also workbooks with a sheet of Excel 4 macros or a dialog sheet.
+- **Refused with a message:** `.xls`, `.xlsb`, templates, OpenDocument and Numbers files. Save them as `.xlsx`, or as `.xlsm` when they have macros. Also workbooks with a sheet of Excel 4 macros or a dialog sheet. So are macros that are damaged or hold more than 4 MB of text.
 - **Amounts inside formulas,** like `=B2+5000` or `=IF(C2>100000,...)`, stay, because formulas are not changed. So do amounts in rules for colours and in lists to choose from. The report says where.
 - **A price that a gap hangs on:** twelve counted at one price, less ten in the books at the same price, only stays exact when the price stays real. Then the quantities move instead, and the report lists the price.
 - **Typed results of another kind,** like hours × price less a discount, are not recognized. They move on their own, no longer fit, and a careful reader could use them to work out real amounts. Read tables without formulas with that in mind.
