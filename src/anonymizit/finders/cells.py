@@ -44,9 +44,9 @@ _NO_SITE = set("the our main head new old home first second third north south ea
 def named(text: str) -> list[Span]:
     spans = [Span(m.start(), m.end(), "COMPANY", 58, m.group()) for m in _TRADE.finditer(text)]
     for m in _PROJECT.finditer(text):
-        # "Tour de Contrôle" is a thing, and "Domaine de Beauport" a name.
+        # "Tour de Contrôle" is a thing, and "Domaine de Beauport" a name. Without a dictionary, what is not known here is a name.
         *_, link, last = re.split(r"[ \u00a0]", m.group())
-        if link != "de" or not (last.casefold() in ORDINARY or ordinary(last)):
+        if link != "de" or not (last.casefold() in ORDINARY or ordinary(last, unsure=False)):
             spans.append(Span(m.start(), m.end(), "NAME", 56, m.group()))
     for m in _TRADE_EN.finditer(text):
         # "Total Dairy" and "Net Sales Dairy" are lines of a budget.
