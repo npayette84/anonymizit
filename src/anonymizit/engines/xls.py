@@ -251,7 +251,7 @@ class _Checked:
                 self.lost.append((number, *place))
             elif now == Error("#NAME?"):
                 self.unknown.append((number, *place))
-            elif value is not None and not (isinstance(now, Error) if isinstance(value, Error) else _alike(now, value, lines=False)):
+            elif value is not None and not _alike(now, value, lines=False):
                 self.other.append((number, *place))
             if value is not None:
                 _show(cells[place], value)
@@ -285,10 +285,18 @@ class _Checked:
         return written.text is not None
 
 
-def _moving_names(names: dict[tuple[int | None, str], str]) -> set[str]:
+Name = tuple[int | None, str]  # a name counts for one sheet or for all of them, and two sheets can have the same one
+
+
+def _names_in(text: str, number: int | None, names: dict[Name, str]) -> set[Name]:
+    used = {p.text.casefold() for p in pieces(text) if p.kind == "name"} - {"true", "false"}
+    return {(number, name) if (number, name) in names else (None, name) for name in used}
+
+
+def _moving_names(names: dict[Name, str]) -> set[Name]:
     """Names that stand for something like the day of today, also through another name."""
-    inside = {name.casefold(): {p.function or p.text.casefold() for p in pieces(text) if p.kind in {"function", "name"}} for (_, name), text in names.items()}
-    moving, before = {name for name, used in inside.items() if used & _MOVING}, None
+    inside = {name: _names_in(text, name[0], names) for name, text in names.items()}
+    moving, before = {name for name, text in names.items() if {p.function for p in pieces(text)} & _MOVING}, None
     while moving != before:
         before, moving = moving, moving | {name for name, used in inside.items() if used & moving}
     return moving
@@ -302,13 +310,13 @@ def _sure(path: Path, found: _Checked, old: OldBook) -> list[Cell]:
     workbook = Reader(package).read()
     book, values = workbook.book, Values(workbook.book, FUNCTIONS)
     formulas = {(number, *place): formula.text for number, one in enumerate(book.sheets) for place, formula in one.formulas.items()}
-    names, moving = {name for _, name in book.names}, _moving_names(book.names)
+    moving = _moving_names(book.names)
     gone = {(number, *place) for number, one in enumerate(old.sheets) for place in one.results} - set(formulas) - set(book._spilled) - workbook.literals
     unsure, anywhere = {*found.lost, *found.unknown, *gone}, set()
     for cell, text in formulas.items():
-        used = {p.text.casefold() for p in pieces(text) if p.kind == "name"} - {"true", "false"}
+        used = _names_in(text, cell[0], book.names)
         functions = {p.function for p in pieces(text)}
-        if functions & _MOVING or used & moving or used - names or reads_elsewhere(text):
+        if functions & _MOVING or used & moving or used - set(book.names) or reads_elsewhere(text):
             unsure.add(cell)
         elif functions & _ANYWHERE or text == DATA_TABLE:
             anywhere.add(cell)

@@ -265,6 +265,37 @@ def test_an_error_that_is_none_any_more_is_told(workbook):
     assert says(result, "1 formulas show something else in LibreOffice than they did in the old file. Compare them with the source: sheet 1, B2.")
 
 
+@needs_libreoffice
+def test_another_error_is_told(workbook):
+    source = old.change(workbook([["A", 5100], ["B", "=B1/0"]]), lambda rows: old.formula(rows, 1, 1, shown=b"\2\0\x24\0\0\0\xff\xff"))
+    assert says(run(source, hide_details=False), "1 formulas show something else in LibreOffice than they did in the old file. Compare them with the source: sheet 1, B2.")
+
+
+@needs_libreoffice
+def test_a_name_that_means_something_else_on_each_sheet(workbook):
+    """The day of today is different each time. The other one is not, so its difference is told."""
+    def more(book, sheet):
+        later = book.add_worksheet("Later")
+        later.write("B1", "=Day*2")
+        book.define_name("Sheet1!Day", "=TODAY()")
+        book.define_name("Later!Day", "=5")
+
+    source = workbook([["A", 5100], ["B", "=Day*2"]], more=more)
+    result = run(old.change(source, lambda rows: [old.formula(rows, 1, 1, shown=777), old.formula(rows, 0, 1, shown=777, sheet=1)]), hide_details=False)
+    assert says(result, "1 formulas show something else in LibreOffice than they did in the old file. Compare them with the source: sheet 2, B1.")
+
+
+@needs_libreoffice
+def test_a_locked_structure_without_a_password_is_cleaned(workbook):
+    """With a password, Excel encrypts the file, and that is refused."""
+    def lock(rows):
+        at = next(n for n, (kind, _) in enumerate(rows) if kind == 0x3D)
+        rows[at:at] = [(0x12, b"\1\0"), (0x13, bytes(2))]
+
+    result = run(old.change(workbook(), lock))
+    assert cells(result)["D2"].value == "=C2-B2" and b"assword" not in parts(result.output)["xl/workbook.xml"]
+
+
 # How a cell held it, and what it has to show now. A line ends with \\n in .xlsx.
 ODD = ["one\r\ntwo", "one\rtwo", "\r\n", "a\x07b", "a\x0bb", "\x07", "a\ufffeb", "_x0041_ b", "_x000D_", "a_x005F_b", "_x005F_x0041_", "_xD83D_", "FOO_x00e9_BAR", "\U0001f600 \t \u00e9"]
 
