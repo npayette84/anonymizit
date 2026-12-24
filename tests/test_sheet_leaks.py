@@ -758,8 +758,9 @@ def test_a_condition_with_one_very_long_word_ends(go, formula):
         '=IF(IFERROR(VALUE("50000"),0)*2<B2,1,0)',
     ],
 )
-def test_a_limit_in_quotes_that_is_also_an_account_number(go, formula):
-    out = go([["Account no", "Amount"], [50000, 1200], [61234, 3400], [None, None, (formula, 0)]])
+@pytest.mark.parametrize("as_text", [False, True])
+def test_a_limit_in_quotes_that_is_also_an_account_number(go, formula, as_text):
+    out = go([["Account no", "Amount"], [50000, 1200], [61234, 3400], *([["50000", 950]] if as_text else []), [None, None, (formula, 0)]])
     assert '"50000"' in out.parts[SHEET].decode()
 
 

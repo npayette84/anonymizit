@@ -336,7 +336,8 @@ class Texts:
                 if as_list:
                     new = ",".join(self._code(part) or self.word(part) for part in inside.split(","))
                 else:
-                    new = (at not in limits and self._code(inside)) or self.word(inside)
+                    code = self._code(inside)
+                    new = inside if code and at in limits else code or self.word(inside)
                 return '"' + new.replace('"', '""') + '"'
             if piece.kind == "sheet":
                 old = unquote_sheet(piece.text)
