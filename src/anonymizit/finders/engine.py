@@ -80,6 +80,8 @@ class Finder:
         self._gone = _Values(self._has_to_go)  # no result may hold these
         # Possible names left in, for the private review folder only.
         self.candidates: Counter = Counter()
+        self.pictures: dict[str, tuple[str, bool]] = {}  # covered ones by their code: why, and whether the review folder shows it
+        self.spots: list[tuple[str, str]] = []  # what looked a little like a face: the picture in the review folder, and the place
         # Words the document writes in small letters somewhere.
         self._everyday: set[str] = set()
         self._courses: set[tuple[str, str]] = set()  # numbers that were called a course, like DRT and 1234

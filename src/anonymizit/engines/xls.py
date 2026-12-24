@@ -60,11 +60,15 @@ _SETTINGS = (
 # --- LibreOffice -------------------------------------------------------------------------------------------
 
 
-def _program() -> str:
+def program() -> str | None:
     # Not from the folder that somebody happens to stand in: a file there can have any name.
     folders = os.pathsep.join(folder for folder in os.environ.get("PATH", os.defpath).split(os.pathsep) if os.path.isabs(folder))
     found = next((path for name in ("soffice", "libreoffice") if (path := shutil.which(name, path=folders)) and os.path.isabs(path)), None)
-    found = found or (_ON_A_MAC if os.access(_ON_A_MAC, os.X_OK) else None)
+    return found or (_ON_A_MAC if os.access(_ON_A_MAC, os.X_OK) else None)
+
+
+def _program() -> str:
+    found = program()
     if found is None:
         raise Unsupported(".xls files need LibreOffice, and it is not installed. Get it from libreoffice.org, or open the workbook in Excel and save it as .xlsx")
     return found

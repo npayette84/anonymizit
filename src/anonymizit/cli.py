@@ -1,26 +1,24 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
-import re
-import signal
+import os
 import sys
-import threading
-from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
+from .batch import UNREADABLE, Job, gather, is_ours, neutral, report_of, run_all, tidy_when_stopped
 from .errors import AnonymizitError
 from .finders import Finder
-from .labels import NAME_KINDS
-from .pipeline import VIDEOS, anonymize, result_suffix
+from .pipeline import anonymize
 from .settings import FACE_MODES, GAP_MODES, KEEP, MACRO_MODES, TEXT_MODES, VOICE_MODES, Settings
 
 
+OLD = "from an earlier run and not made again, so it can hold what you hide now"
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="anonymizit", description="Anonymize documents and videos on your own computer.")
-    parser.add_argument("files", nargs="+", type=Path, help="Word, PowerPoint, Excel, PDF, picture, text or video files")
+    parser = argparse.ArgumentParser(prog="anonymizit", description="Anonymize documents and videos on your own computer.", epilog="anonymizit ui opens a page in the browser instead, for files and folders by drag and drop.")
+    parser.add_argument("files", nargs="+", type=Path, help="Word, PowerPoint, Excel, PDF, picture, text or video files, or folders with them")
     parser.add_argument("-o", "--output", dest="output_text", metavar="PLACE", help="where to write the result: a file for one source, a folder for several")
     parser.add_argument("--known", type=Path, metavar="FILE", help="names that must always go, one per line, aliases split by |")
     parser.add_argument("--name", action="append", default=[], metavar="NAME", help="one such name, can be repeated")
@@ -57,96 +55,64 @@ def _finder(args: argparse.Namespace) -> Finder:
     )
 
 
-@dataclass
-class _Job:
-    source: Path
-    output: Path | None  # None: next to the source, under a neutral name
-    names_known: int = -1  # how many names were known when it was done
-
-    @property
-    def is_video(self) -> bool:
-        return self.source.suffix.lower() in VIDEOS
-
-
-def _report_of(output: Path) -> Path:
-    return output.with_name(output.stem + ".report.md")
-
-
-def _is_ours(output: Path) -> bool:
-    """The report beside a file says that this command made it, and from which type of file."""
-    try:
-        first = _report_of(output).read_text(encoding="utf-8").split("\n", 1)[0]
-    except (OSError, UnicodeDecodeError):
-        return False
-    made_from = re.fullmatch(r"# Anonymization report \((\w+)\)", first)
-    return made_from is not None and output.suffix.lower() in {result_suffix(Path(f"x.{made_from[1]}"), macros) for macros in MACRO_MODES}
-
-
-def _jobs(args: argparse.Namespace) -> list[_Job]:
-    """What to write where. No source is ever replaced, and no other file without a word."""
+def _jobs(args: argparse.Namespace) -> tuple[list[Job], bool]:
+    """What to write where, and whether a folder could not be read. No source is ever replaced, and no other file without a word."""
     jobs = []
-    sources = {source.resolve() for source in args.files}
-    many = len(args.files) > 1
+    files, skipped = gather(args.files, not_in=(args.output, args.review))
+    for path, why in skipped:
+        print(f"{path}: skipped, {why}", file=sys.stderr)
+    if not files:
+        raise AnonymizitError("there is no file to anonymize")
+    sources = {source.resolve() for source, _ in files}
+    folders = any(os.path.isdir(path) for path in args.files)
+    if folders and (args.output is None or args.output.is_file()):
+        raise AnonymizitError("choose a folder for the results with -o")
+    many = len(files) > 1 or folders
+    names = neutral([inside for _, inside in files], args.macros)
     into_folder = args.output is not None and (many or args.output.is_dir() or args.output_text.endswith(("/", "\\")))
-    for number, source in enumerate(args.files, 1):
-        kind = "video" if source.suffix.lower() in VIDEOS else "document"
-        name = f"{kind}-{number}-anonymized" if many else f"{kind}-anonymized"
-        output = args.output if args.output and not into_folder else (args.output or source.parent) / (name + result_suffix(source, args.macros))
-        beside = [output, _report_of(output), _report_of(output).with_suffix(".json")]
+    for (source, _), name in zip(files, names):
+        if not many:
+            name = name.with_name(name.name.replace("-1-", "-"))
+        output = args.output if args.output and not into_folder else (args.output or source.parent) / name
+        beside = [output, report_of(output), report_of(output).with_suffix(".json")]
         if sources & {path.resolve() for path in beside}:
             raise AnonymizitError(f"{output} or its report would replace one of the sources. Choose another place with -o")
-        if any(path.exists() for path in beside) and not args.overwrite and not _is_ours(output):
+        if any(path.exists() for path in beside) and not args.overwrite and not is_ours(output):
             raise AnonymizitError(f"{output} or its report is already there. Choose another place with -o, or add --overwrite")
-        jobs.append(_Job(source, output))
-    # Videos take long. They come last, when the names in the documents are known.
-    return sorted(jobs, key=lambda job: job.is_video)
+        jobs.append(Job(source, output))
+    if into_folder:
+        now = {job.output for job in jobs}
+        old = sorted(path for path in args.output.rglob("*-anonymized.*") if path not in now and is_ours(path))
+        if old:
+            print(f"{args.output}: {OLD}: {', '.join(str(path.relative_to(args.output)) for path in old[:5])}{f' and {len(old) - 5} more' if len(old) > 5 else ''}", file=sys.stderr)
+    return jobs, any(why == UNREADABLE for _, why in skipped)
 
 
-def _run(job: _Job, finder: Finder) -> bool:
+def _run(job: Job, finder: Finder) -> bool:
     try:
         result = anonymize(job.source, job.output, finder=finder)
     except (AnonymizitError, OSError) as error:
         print(f"{job.source}: not anonymized. {error}", file=sys.stderr)
+        if job.names_known < 0 and is_ours(job.output) and job.output.exists():  # the second time it is of this run, and goes
+            print(f"{job.output}: {OLD}", file=sys.stderr)
         return False
-    result.report.save(_report_of(result.output))
+    result.report.save(report_of(result.output))
     state = "the report lists points to look at" if result.needs_review else "nothing flagged, still read it once before you share it"
     print(f"{job.source} -> {result.output} ({sum(result.report.replaced.values())} replaced, {state})")
     return True
 
 
-def _names_known(finder: Finder) -> int:
-    return sum(known.kind in NAME_KINDS for known in finder.labels.originals.values())
-
-
-@contextlib.contextmanager
-def _tidy_when_stopped() -> Iterator[None]:
-    """A signal that ends the command also ends the programs it started and takes away their copies of the source.
-
-    By itself Python stops at once then, and only Ctrl+C lets everything put its things away.
-    """
-    signals = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)]
-    if threading.current_thread() is not threading.main_thread():  # only there Python can listen to them
-        signals = []
-    before = {number: signal.getsignal(number) for number in signals}
-    before = {number: old for number, old in before.items() if old not in {signal.SIG_IGN, None}}  # nohup wants the command to go on
-
-    def stop(number: int, _) -> None:
-        for one in before:
-            signal.signal(one, signal.SIG_IGN)  # a second one would stop the tidying
-        raise SystemExit(128 + number)
-
-    try:
-        for number in before:
-            signal.signal(number, stop)
-        yield
-    finally:
-        for number, old in before.items():
-            signal.signal(number, old)
-
-
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["ui"]:
+        from .ui import main as page
+
+        return page(argv[1:])
     args = _parser().parse_args(argv)
-    with _tidy_when_stopped():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")  # a file can have a name that nobody can print
+    with tidy_when_stopped():
         return _all(args)
 
 
@@ -154,26 +120,12 @@ def _all(args: argparse.Namespace) -> int:
     args.output = Path(args.output_text) if args.output_text else None  # a path forgets the slash behind a folder
     try:
         finder = _finder(args)
-        jobs = _jobs(args)
+        jobs, unread = _jobs(args)
     except (AnonymizitError, OSError, UnicodeDecodeError) as error:
         print(f"anonymizit: {error}", file=sys.stderr)
         return 2
-    done = []
-    for job in jobs:
-        if _run(job, finder):
-            job.names_known = _names_known(finder)
-            done.append(job)
-    failed = len(done) < len(jobs)
-    # The last file can name somebody the first one only calls by the surname.
-    again = [job for job in done if job.names_known < _names_known(finder)]
-    if again:
-        print(f"Names were found in a later file. Looking for them in {len(again)} earlier ones too.")
-        for job in again:
-            if not _run(job, finder):
-                # The first result still holds a name that is known by now.
-                job.output.unlink(missing_ok=True)
-                failed = True
-    return 1 if failed else 0
+    failed = run_all(jobs, finder, lambda job: _run(job, finder), lambda late: print(f"Names were found in a later file. Looking for them in {len(late)} earlier ones too."))
+    return 1 if failed or unread else 0
 
 
 if __name__ == "__main__":

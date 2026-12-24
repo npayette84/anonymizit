@@ -10,6 +10,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+FIRST_LINE = "# Anonymization report "
+
 
 @dataclass
 class Report:
@@ -56,7 +58,7 @@ class Report:
         }
 
     def as_text(self) -> str:
-        lines = [f"# Anonymization report ({self.file_type})", ""]
+        lines = [f"{FIRST_LINE}({self.file_type})", ""]
         lines.append("Some points below need a person." if self.needs_review else "Nothing was flagged. Still read the result once before you share it.")
         total = sum(self.replaced.values())
         lines += ["", f"## Replaced: {total}", ""]
