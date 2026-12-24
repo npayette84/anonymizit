@@ -35,6 +35,7 @@ _ERRORS = (NotKnown, NotReadable, Problem, Unknown, ValueError, KeyError, IndexE
 _LEAST = {"createdVersion": "6", "refreshedVersion": "6", "minRefreshableVersion": "3"}
 _MOST_ITEMS = 200_000  # that one line of a table can point to
 _MOST_TABLES = 200
+_GONE = "PivotTable0"  # what a macro asks for when its pivot table is gone
 _MOST_REMEMBERED = 5000  # old items that no cell shows, but a macro can ask for
 _SAY_NOTHING = {0, 1, 100}  # numbers in the formula of a calculated field that need no word in the report
 # What Excel itself calls groups. A longer number could be an amount, so it is looked at like any other text.
@@ -93,6 +94,7 @@ class _Old:
     cells: dict[tuple[int, int], Shown] = field(default_factory=dict)
     seen: set[str] = field(default_factory=set)  # every text in it that a reader sees
     new: Table | None = None
+    name: str = ""  # of the new one
     place: dict[int, dict[int, int]] = field(default_factory=dict)  # for each field and old item, the new one
 
 
@@ -256,7 +258,8 @@ class Pivots:
         if _each(root, "rowItems/i") and _each(root, "colItems/i"):
             table.rows = self._lines(_each(root, "rowItems/i"), rows, table)
             table.columns = self._lines(_each(root, "colItems/i"), columns, table)
-        else:
+        full = [[line for line in lines if line.kind != "blank"] for lines in (table.rows, table.columns)]
+        if not all(full) or any(len(set(lines)) < len(lines) for lines in full):  # LibreOffice 26 can write the same line for two kinds of sums
             shown = lambda r, c: self._shown(old.sheet, r, c)  # noqa: E731
             self.budget.spend("items", (bottom - top + 1) * column_start + (right - left + 1) * row_start)
             table.rows = lines_from_labels([[shown(r, c) for c in range(left, left + column_start)] for r in range(top + row_start, bottom + 1)], rows, table) if column_start else [Line("grand", ())] * (bottom - top + 1 - row_start)
@@ -610,11 +613,20 @@ class Pivots:
             _list_in_workbook(package, result.main, written, _link(package, result.main, part, "pivotCacheDefinition"))
             for old in olds:
                 tables += 1
-                name = _add(package, f"xl/pivotTables/pivotTable{tables}.xml", self._write_table(old, written, tables, package), "pivotTable")
+                old.name = f"PivotTable{tables}"
+                name = _add(package, f"xl/pivotTables/pivotTable{tables}.xml", self._write_table(old, written, package), "pivotTable")
                 _link(package, name, part, "pivotCacheDefinition")
                 _link(package, old.owner, name, "pivotTable")
         self._drop_dead_questions(result, values)
         self._tell(tables)
+
+    def names(self) -> dict[str, str]:
+        """What each pivot table is called now, for the macros. One that is gone, or a name that two of them had, leads nowhere."""
+        found: dict[str, str] = {}
+        for old in self.olds:
+            if name := (old.root.get("name") or "").casefold():
+                found[name] = _GONE if name in found else old.name or _GONE
+        return found
 
     def _give_up_late(self, old: _Old, why: str) -> None:
         """The numbers in its cells are right, so they stay."""
@@ -902,9 +914,9 @@ class Pivots:
         for caption in group.captions:
             etree.SubElement(listed, f"{MAIN}s", v=_encoded(caption))
 
-    def _write_table(self, old: _Old, cache: int, number: int, package: Package) -> etree._Element:
+    def _write_table(self, old: _Old, cache: int, package: Package) -> etree._Element:
         table, was = old.new, old.root
-        root = etree.Element(f"{MAIN}pivotTableDefinition", {"name": f"PivotTable{number}", "cacheId": str(cache), "dataCaption": self._caption(old, "dataCaption") or "Values", **_settings(was, _OF_TABLE)}, nsmap={None: S})
+        root = etree.Element(f"{MAIN}pivotTableDefinition", {"name": old.name, "cacheId": str(cache), "dataCaption": self._caption(old, "dataCaption") or "Values", **_settings(was, _OF_TABLE)}, nsmap={None: S})
         for key in ("grandTotalCaption", "errorCaption", "missingCaption", "rowHeaderCaption", "colHeaderCaption"):
             if (caption := self._caption(old, key)) is not None:
                 root.set(key, caption)

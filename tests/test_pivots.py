@@ -902,6 +902,16 @@ def test_pivot_tables_that_libreoffice_wrote(tmp_path):
     assert _shown(results[0]) != _shown(sources[0])
 
 
+def test_the_same_line_written_for_two_kinds_of_sums(go):
+    """LibreOffice 26 does this. The labels above the numbers still say which is which."""
+    def change(held):
+        name = next(name for name in held if name.startswith("xl/pivotTables/p"))
+        held[name], count = re.subn(rb"(<colItems[^>]*>).*?(</colItems>)", rb"\1<i/><i/>\2", held[name])
+        assert count == 1
+
+    assert go(TABLE, Pivot(["Client"], [SALES, COST]), change=change).pivots
+
+
 @pytest.mark.parametrize("layout", ["compact", "tabular"])
 @pytest.mark.parametrize("rows,columns", [(["Client"], ["Region"]), (["Region"], ["Client"]), (["Region", "Client"], [])])
 def test_a_client_that_only_an_old_pivot_table_still_shows(go, layout, rows, columns):

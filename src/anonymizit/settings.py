@@ -9,6 +9,7 @@ TEXT_MODES = ("label", "remove", "box")
 VOICE_MODES = ("mute", "mask", "full")
 FACE_MODES = ("blur", "box")
 GAP_MODES = ("compared", "all")
+MACRO_MODES = ("clean", "remove")
 
 
 @dataclass
@@ -25,6 +26,9 @@ class Settings:
     # Workbooks. "compared" keeps every gap between two numbers, like budget and actual, and lets profits and balances move.
     # "all" keeps every subtraction as it was, so real profits stay in the file.
     gaps: str = "compared"
+    # Workbooks with macros. "clean" keeps the macros and takes names, passwords, paths and amounts out of them.
+    # "remove" takes the macros out and writes an .xlsx file.
+    macros: str = "clean"
     # In the design as a low priority item.
     hide_industry: bool = False
     # Names that must always go. "Boreal Freight Inc | Boreal | BFI" lists aliases of one name.
@@ -58,6 +62,8 @@ class Settings:
             raise AnonymizitError(f"faces must be one of {', '.join(FACE_MODES)}")
         if self.gaps not in GAP_MODES:
             raise AnonymizitError(f"gaps must be one of {', '.join(GAP_MODES)}")
+        if self.macros not in MACRO_MODES:
+            raise AnonymizitError(f"macros must be one of {', '.join(MACRO_MODES)}")
         if self.voice == "full":
             raise NotBuiltYet("voice='full' is planned and has no code yet. Use mute or mask")
         if self.hide_industry:

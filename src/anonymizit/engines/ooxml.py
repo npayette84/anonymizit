@@ -58,6 +58,10 @@ ALLOWED_IN_WORKBOOKS = {
     f"{_OFFICE}drawing+xml",
     *(kind for kind in ALLOWED if "wordprocessingml" not in kind and "presentationml" not in kind and "vmlDrawing" not in kind),
 }
+# Workbooks with macros. The macros themselves are no XML: they are put aside, and sheet_macros.py cleans them.
+MACROS = "application/vnd.ms-office.vbaProject"
+MACRO_WORKBOOK = "application/vnd.ms-excel.sheet.macroEnabled.main+xml"
+WORKBOOK = f"{_OFFICE}spreadsheetml.sheet.main+xml"
 # Diagram recipes hold rules for shapes, no words of the author.
 RECIPES = {f"{_OFFICE}drawingml.{n}+xml" for n in ("diagramLayout", "diagramStyle", "diagramColors")}
 
@@ -68,6 +72,8 @@ _REFUSED_NAMES = (
     (re.compile(r"\.(?:mp4|m4v|mov|wmv|avi|mpe?g|webm|mkv|3gp|asf|m?ts|flv|mp3|m4a|wav|wma|aac|flac|ogg|oga|opus|aiff?|au|midi?)$", re.I), "a video or sound file"),
 )
 _REFUSED_TYPES = re.compile(r"^(?:video|audio)/", re.I)
+_MACRO_SHEETS = re.compile(r"macrosheet|dialogsheet", re.I)
+_LEFT_OUT_OF_MACROS = {"macros", "ActiveX controls"}  # a workbook with macros is read all the same, and these are cleaned or taken out
 _REFUSED_LINKS = {"video", "audio", "media"}
 
 # What the parts that go are called in the report. The first match counts.
@@ -84,6 +90,9 @@ _GONE = (
     (re.compile(r"^docMetadata/", re.I), "The label that says which organization the file belongs to"),
     (re.compile(r"font", re.I), "Fonts stored in the file"),
     (re.compile(r"/ink|inkml", re.I), "Handwriting"),
+    (re.compile(r"activeX", re.I), "ActiveX controls"),
+    (re.compile(r"customUI", re.I), "Buttons that the file adds to the ribbon"),
+    (re.compile(r"vbaProjectSignature|vbaData", re.I), "The signature of the macros, and the list of them"),
     (re.compile(r"embeddings/", re.I), "Files stored inside the document, chart data sheets included"),
 )
 
@@ -140,6 +149,7 @@ class Package:
     """raw holds every part as bytes. xml holds the parts that are XML, and wins when the file is written."""
 
     def __init__(self, source: Path) -> None:
+        self.name = source.name
         try:
             with zipfile.ZipFile(source) as archive:
                 infos = [i for i in archive.infolist() if not i.is_dir()]
@@ -155,6 +165,7 @@ class Package:
         if "[Content_Types].xml" not in self.raw:
             raise Unsupported("this is not a Word, PowerPoint or Excel file")
         self.xml: dict[str, etree._Element] = {}
+        self.aside: dict[str, bytes] = {}  # parts of a workbook with macros that are read on their own
         self._read("[Content_Types].xml")
 
     def _read(self, name: str) -> None:
@@ -305,25 +316,32 @@ def is_picture(package: Package, name: str) -> bool:
 
 # Parts that hold nothing a reader misses: Excel makes them again.
 _REMADE = re.compile(r"calcChain|printerSettings", re.I)
-_MAIN = {".docx": f"{{{W}}}document", ".pptx": f"{{{P}}}presentation", ".xlsx": f"{{{S}}}workbook"}
+_MAIN = {".docx": f"{{{W}}}document", ".pptx": f"{{{P}}}presentation", ".xlsx": f"{{{S}}}workbook", ".xlsm": f"{{{S}}}workbook"}
 
 
 def open_clean(source: Path, extension: str, report: Report) -> Package:
     """Open a file and keep only the parts that this program knows how to clean."""
     package = Package(source)
+    with_macros = extension == ".xlsm"
     for name in package.raw:
+        if _MACRO_SHEETS.search(package.type_of(name)):
+            raise Unsupported("this file holds a macro sheet, which cannot be cleaned yet")
         for pattern, what in _REFUSED_NAMES:
-            if pattern.search(name):
+            if pattern.search(name) and not (with_macros and what in _LEFT_OUT_OF_MACROS):
                 raise Unsupported(f"this file holds {what}, which cannot be cleaned yet")
         if _REFUSED_TYPES.match(package.type_of(name)):
             raise Unsupported("this file holds a video or sound file, which cannot be cleaned yet")
-    allowed = ALLOWED_IN_WORKBOOKS if extension == ".xlsx" else ALLOWED
+    allowed = ALLOWED_IN_WORKBOOKS | {MACRO_WORKBOOK} if with_macros else ALLOWED_IN_WORKBOOKS if extension == ".xlsx" else ALLOWED
     unknown = 0
     for name in list(package.raw):
         kind = package.type_of(name)
         if name not in package.raw or name == "[Content_Types].xml" or kind in allowed or (is_picture(package, name) and "thumbnail" not in name.lower()):
             continue
+        if with_macros:
+            package.aside[name] = package.raw[name]
         package.remove_part(name)
+        if kind == MACROS and name.casefold().endswith("vbaproject.bin"):
+            continue
         what = next((line for pattern, line in _GONE if pattern.search(name) or pattern.search(kind)), None)
         if what:
             report.add(report.hidden_parts, what)

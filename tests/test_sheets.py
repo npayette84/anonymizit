@@ -365,14 +365,15 @@ def test_strict_open_xml(workbook):
     assert "Quill" not in everything(result.output) and cells(result.output)["B2"].value not in {None, 5100}
 
 
-@pytest.mark.parametrize("name", ["book.xls", "book.xlsm", "book.xlsb", "book.ods"])
+@pytest.mark.parametrize("name", ["book.xls", "book.xltm", "book.xlsb", "book.ods"])
 def test_other_kinds_of_workbooks_are_refused_with_a_way_out(tmp_path, name):
     (tmp_path / name).write_bytes(b"x")
     with pytest.raises(Unsupported, match="Save the workbook as .xlsx"):
         anonymize(tmp_path / name, tmp_path / "out.xlsx", **OPTIONS)
 
 
-def test_macros_and_macro_sheets_are_refused(workbook):
+def test_an_xlsx_with_macros_or_macro_sheets_is_refused(workbook):
+    """Excel opens no such file. One with macros is an .xlsm, see test_macros.py."""
     for part in ("xl/vbaProject.bin", "xl/macrosheets/sheet1.xml"):
         with pytest.raises(Unsupported):
             run(rebuilt(workbook([["a"]]), lambda held, part=part: held.update({part: b"x"})))
