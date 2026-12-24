@@ -15,6 +15,7 @@ import zipfile
 from decimal import Decimal
 
 import openpyxl
+import pivot_files
 import projects
 import pytest
 
@@ -220,6 +221,28 @@ def test_named_cells_tables_and_columns(go):
     new = re.fullmatch(r'x = Range\("(\w+)"\)\.Value \+ Range\("(\w+)\[(.+?)\]"\) \+ \[(\w+)\] \+ ActiveSheet\.ListObjects\("(\w+)"\)\.ListColumns\("(.+?)"\)\.Index', line(out))
     assert new and new[1] == new[4] and new[2] == new[5] and new[3] == new[6] and "Quill" not in out.xml + out.code
     assert f'name="{new[1]}"' in out.xml and f'displayName="{new[2]}"' in out.xml and f'name="{new[3]}"' in out.xml
+
+
+def test_a_macro_still_finds_its_pivot_table(tmp_path):
+    """One that stays, by its new name. One that is gone leaves no name behind."""
+    code = SUB.format('Worksheets("Report").PivotTables("Boreal pivot").PivotCache.Refresh: Set x = Worksheets("Report").PivotTables("Quill old")')
+
+    def more(book, data, front):
+        (tmp_path / "macros.bin").write_bytes(projects.project({"ThisWorkbook": "", "Sheet1": "", "Sheet2": "", "Module1": code}))
+        book.add_vba_project(str(tmp_path / "macros.bin"))
+        book.set_vba_name("ThisWorkbook"), data.set_vba_name("Sheet1"), front.set_vba_name("Sheet2")
+
+    def change(held):
+        for number, name in ((1, "Boreal pivot"), (2, "Quill old")):
+            part = f"xl/pivotTables/pivotTable{number}.xml"
+            held[part] = re.sub(rb' name="[^"]*"', f' name="{name}"'.encode(), held[part], count=1)
+        held["xl/pivotCache/pivotCacheDefinition2.xml"] = held["xl/pivotCache/pivotCacheDefinition2.xml"].replace(b' sheet="Data"', b' sheet="Elsewhere"')
+
+    table = [["Client", "Sales"], *([("Boreal Freight", "Marlow Glass")[i % 2], 1000 + 137 * i] for i in range(8))]
+    source = pivot_files.make(tmp_path / "in.xlsm", table, *(pivot_files.Pivot(["Client"], [("Sales", "sum")], at=(3, 5 * i)) for i in range(2)), more=more, change=change)
+    out = Out(anonymize(source, tmp_path / "out.xlsm", known_names=KNOWN, find_names=False, ocr=False))
+    assert line(out) == 'Worksheets("Report").PivotTables("PivotTable1").PivotCache.Refresh: Set x = Worksheets("Report").PivotTables("PivotTable0")'
+    assert [name for name in out.parts if "pivotTables/pivot" in name] == ["xl/pivotTables/pivotTable1.xml"] and 'name="PivotTable1"' in out.xml
 
 
 def test_a_renamed_macro_has_its_new_name_everywhere(go):

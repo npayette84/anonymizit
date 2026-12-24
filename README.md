@@ -12,6 +12,7 @@ This is a part of a larger plan. Documents, workbooks and videos work today. Ful
 | Job titles, amounts, percentages, dates, contract and file numbers, headcounts, any other number that could be traced | Replaced, unless you pass `--keep-details` |
 | Macros in an Excel workbook | Kept, without comments. Names, passwords, paths and amounts in the code are replaced. Or taken out with `--macros remove` |
 | Numbers in an Excel workbook | Moved. The gaps between them that the workbook compares, like budget against actual, stay exact, and so do the formulas |
+| Pivot tables in a workbook | Built again from the cleaned cells. What the old one remembered goes |
 | Logos and other pictures | Always covered. A harmless picture can be kept after a person looks at it |
 | Author, comments, tracked changes, hidden text, attachments, links, GPS position and other hidden parts | Always removed |
 | QR codes and barcodes in pictures, scans, PDFs and videos | Always covered |
@@ -68,6 +69,10 @@ Names get labels, and each typed amount gets another amount in its place. The fo
 - **Results that somebody typed** instead of a formula, like totals, differences, shares, commissions and bank balances, are recognized and worked out anew, so they fit the new amounts.
 
 `--gaps all` also keeps the profits and balances. Then the real ones are in the file, and the report says so.
+
+**Pivot tables** still work in the result. A pivot table keeps its own copy of its source, also of rows and customers that were deleted long ago. That copy never goes into the result. A new pivot table is written from the cleaned cells, with the same rows, columns, filters and items that are taken out. The numbers it shows are worked out again, and formulas that read them follow, `GETPIVOTDATA` too. Excel refreshes it when it opens the file.
+
+Before that, anonymizit works out what the old pivot table shows. If that is not the same to the last number, for example because the source changed after the last refresh, the pivot table is taken out and its cells stay as ordinary cells. The report says which one and why. Refresh all pivot tables and save before you start, then most of them can stay.
 
 A gap is a real number. Somebody who knows one real amount in a table can add the gaps to it and work out the others. And when a gap is the same share of every amount, like a raise of 3% for everybody, the gap alone gives the amounts away. The report warns about that.
 
@@ -209,7 +214,7 @@ No tool finds everything. A person has to look at each result before it is share
 
 ### Limits of workbooks
 
-- **Taken out:** pivot tables, slicers, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed.
+- **Taken out:** slicers, timelines, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed.
 - **Refused with a message:** `.xls`, `.xlsb`, templates, OpenDocument and Numbers files. Save them as `.xlsx`, or as `.xlsm` when they have macros. Also workbooks with a sheet of Excel 4 macros or a dialog sheet. So are macros that are damaged or hold more than 4 MB of text.
 - **Amounts inside formulas,** like `=B2+5000` or `=IF(C2>100000,...)`, stay, because formulas are not changed. So do amounts in rules for colours and in lists to choose from. The report says where.
 - **A price that a gap hangs on:** twelve counted at one price, less ten in the books at the same price, only stays exact when the price stays real. Then the quantities move instead, and the report lists the price.
@@ -218,6 +223,11 @@ No tool finds everything. A person has to look at each result before it is share
 - **Results that cannot move:** when all the gaps around a result are exact, the result is the real one. The report lists these.
 - **Round numbers:** amounts in round thousands move by round thousands, so fewer shifts are possible. Do not share many cleaned versions of one workbook: together they say more than one.
 - **Labels in a sheet with one name to a cell** are found by the head of the column, like "Client" or "Fournisseur". Under a head nobody expects, a name of ordinary words can stay.
+- **Pivot tables that are taken out,** with their numbers left as cells: those with a source outside the workbook, in a data model or in several ranges, with calculated items, with numbers shown as a running total, a rank or a difference, with dates grouped by hours or by a number of days, and very large ones. The same happens when two items get the same label, when amounts were grouped into ranges and moved to another range, when a slicer hides something that the pivot table itself does not show, when only sorting could keep the lines in their places and the new names or numbers sort in another way, and with `--text remove` or `--text box`.
+- **Pivot tables that stay** lose a few things: special formats for single parts of them, rules for colours that belong to a field, and the link to a pivot chart, which becomes an ordinary chart on the same cells. A filter like "the best ten" or "more than 50,000" becomes a plain choice of the same items. Typed numbers in a calculated field stay, and the report says so for each one other than 0, 1 and 100. A formula with `GETPIVOTDATA` that names an item the table does not have becomes the value it showed.
+- **The order of a pivot table** stays, also when Excel refreshes it, because formulas and charts beside it read a place and not a name. A pivot table that sorts its items only goes on sorting when the new names and numbers give the same order. Otherwise it is left as it stands, and the report says so. Lines in the order of the old alphabet still show which name came first.
+- **Counts in a pivot table** are real, because the number of rows does not change.
+- **Pivot tables were tested with LibreOffice,** which refreshed them to the same numbers, and against the published rules of the file format. They were not opened in Excel itself.
 - **Functions:** about 100 are worked out here. Cells with other functions are left empty until Excel opens the file, and the report counts them.
 
 ### Limits of macros

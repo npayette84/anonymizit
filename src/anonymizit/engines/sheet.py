@@ -13,7 +13,7 @@ from pathlib import Path
 from lxml import etree
 
 from ..errors import AnonymizitError
-from ..finders import Finder
+from ..finders import Block, Finder
 from ..finders.patterns import contact_left
 from ..pipeline import stop_on_leaks
 from ..report import Report
@@ -27,11 +27,12 @@ from ..sheets.plan import RESULT, Plan, Planner, is_code, is_number
 from ..spelling import in_words
 from . import office, sheet_macros, vba_clean
 from . import office_hidden as hidden
+from . import sheet_pivots
 from .ooxml import Package, drop, local, open_clean
 from .sheet_charts import write_charts
 from .sheet_hidden import SETTING, WORDS, clean_structure
 from .sheet_read import MAIN, Reader, Workbook, is_sheet_part
-from .sheet_text import Texts, formula_places, looks_like_format, says_nothing, write_formulas, write_texts
+from .sheet_text import Texts, formula_places, looks_like_format, write_formulas, write_texts
 
 _SHOWN = 8  # places that the report names before it only counts
 _AMOUNT = 100  # a number in a formula that is as large as this can be an amount
@@ -360,7 +361,7 @@ def check(target: Path, finder: Finder, plan: Plan | None) -> None:
     again = open_clean(target, target.suffix.lower(), Report())
     if {*again.raw, *again.aside} != set(Package(target).raw):
         raise AnonymizitError("a part of the result cannot be read again. Nothing was written.")
-    for part, text in [*_readable(again), *office.everything_readable(again, _is_sheet(again))]:
+    for part, text in [*_readable(again), *sheet_pivots.readable(again), *office.everything_readable(again, _is_sheet(again))]:
         where = "a sheet" if is_sheet_part(again, part) else "a drawing, a chart or another part of the file"
         stop_on_leaks(finder.leaks(text), where)
         stop_on_leaks(contact_left(text.replace(hidden.DEAD_LINK, "")), where)
@@ -368,6 +369,7 @@ def check(target: Path, finder: Finder, plan: Plan | None) -> None:
         stop_on_leaks(finder.leaks(name), "the name of a part")
     for data in again.aside.values():  # nothing but the macros can be here
         vba_clean.check(data, finder)
+    sheet_pivots.check(again)
     if plan is not None:
         result = Reader(again).read()
         for (number, row, column), value in plan.new.items():
@@ -414,6 +416,7 @@ def _seed(package: Package) -> bytes:
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:
     package = open_clean(source, source.suffix.lower(), report)
     macros = sheet_macros.take(package, finder, settings, report)
+    pivots = sheet_pivots.Pivots(package, report)
     hidden.clean_properties(package, report)
     package.tidy()
     clean_structure(package, report)
@@ -423,17 +426,18 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     office.drop_embedded(package)
     package.tidy()
     workbook = Reader(package).read()
+    pivots.prove(workbook)
     if workbook.turned:
         report.add(report.to_review, f"{workbook.turned} formulas read another file, or are written in a way that is not known. What they showed is now a typed value.")
 
-    texts = Texts(workbook, finder, settings, report)
+    texts = Texts(workbook, finder, settings, report, pivots.captions())
     shown = office.Texts(package, _is_sheet(package))
     texts.learn_names()
-    finder.learn([*texts.blocks(), *shown.blocks(), *(macros.blocks() if macros else ())])
+    finder.learn([*texts.blocks(), *shown.blocks(), *(Block(word, cell=True) for word in pivots.words()), *(macros.blocks() if macros else ())])
     if macros:
-        macros.settle(texts)
+        macros.settle(texts, pivots.names())
         texts.reserved = macros.reserved()
-    texts.settle([block.text for block in shown.blocks()])
+    texts.settle([*(block.text for block in shown.blocks()), *pivots.words()])
     texts.rename()
     if macros:
         macros.rename(texts)
@@ -459,24 +463,26 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     write_formulas(workbook, texts)
     _clean_links_of_shapes(package, texts, macros)
     result = Reader(package).read()
+    pivots.install(result, texts)
     values, empty = _write_results(result, doubted)
     office.change_text(shown, finder, settings, report)
     write_charts(package, values, texts, settings, report)
+    pivots.write(package, result, values, doubted)
     office.sweep_codes(package, finder, _is_sheet(package))
     office.clean_pictures(package, finder, settings, report)
     _recalculate_on_opening(package, workbook.main)
 
-    _tell(workbook, planner, plan, values, texts, empty, codes, settings, report)
+    _tell(workbook, planner, plan, values, texts, empty, codes, pivots.usual(), settings, report)
     _tell_outside(texts, outside, settings, report)
     if macros:
-        macros.write(texts, workbook, plan)
+        macros.write(texts, workbook, plan, pivots.names())
     package.tidy()
     package.write(target)
     check(target, finder, plan)
     report.checked.append("The result was opened again, and what was found is in none of its parts")
 
 
-def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, texts: Texts, empty: int, codes: dict, settings: Settings, report: Report) -> None:
+def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, texts: Texts, empty: int, codes: dict, usual: set[str], settings: Settings, report: Report) -> None:
     places = _Places(workbook, texts)
     if plan.new:
         report.replaced.update({"NUMBER_MOVED": len(plan.new) - len(codes)} if len(plan.new) > len(codes) else {})
@@ -498,7 +504,7 @@ def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, text
     names, numbers = Counter(), Counter()
     for part, sheet in zip(workbook.parts, workbook.book.sheets):
         for value in dict.fromkeys(v for v in sheet.values.values() if isinstance(v, str) and v.strip()):
-            if value not in texts.named and not says_nothing(value):
+            if value not in texts.named and value not in usual and not texts.says_nothing(value):
                 found = texts.spans(value)
                 names[texts.sheet(part.name)] += len(texts.finder.maybe_names(value, found=found))
                 numbers[texts.sheet(part.name)] += texts.finder.numbers_left(value, found=found) if settings.hide_details else 0

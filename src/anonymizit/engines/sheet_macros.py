@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from decimal import Decimal
 
 from lxml import etree
@@ -77,8 +77,8 @@ class WorkbookMacros:
     def blocks(self) -> Iterator[Block]:
         return self._macros.blocks()
 
-    def settle(self, texts: Texts) -> None:
-        self._macros.outside = _Before(texts, self._shapes)
+    def settle(self, texts: Texts, pivots: Iterable[str] = ()) -> None:
+        self._macros.outside = _Before(texts, {*self._shapes, *pivots})
         self._macros.settle()
 
     def rename(self, texts: Texts) -> None:
@@ -90,8 +90,8 @@ class WorkbookMacros:
         self._buttons.append((element, element.get("macro")))
         self._macros.started[element.get("macro")] = None
 
-    def write(self, texts: Texts, workbook: Workbook, plan: Plan) -> None:
-        self._macros.outside = _Cells(texts, self._shapes, _typed_numbers(workbook, plan))
+    def write(self, texts: Texts, workbook: Workbook, plan: Plan, pivots: dict[str, str] | None = None) -> None:
+        self._macros.outside = _Cells(texts, self._shapes, pivots or {}, _typed_numbers(workbook, plan))
         self.package.raw[_PART] = self._macros.write()
         for name, tag, old in self._code_names:
             element = self.package.xml[name].find(tag) if name in self.package.xml else None
@@ -114,11 +114,11 @@ class WorkbookMacros:
 class _Before(vba_clean.Outside):
     """The workbook as it was. The names of its sheets and the texts of its cells are read there, not here."""
 
-    def __init__(self, texts: Texts, shapes: dict[str, str]) -> None:
+    def __init__(self, texts: Texts, others: set[str]) -> None:
         super().__init__(texts.finder)
         self._texts = texts
         columns = (column for _, table in texts.workbook.tables for column in table.columns)
-        self._names = {name.casefold() for name in (*(part.name for part in texts.workbook.parts), *texts.own_names(), *columns)} | set(shapes)
+        self._names = {name.casefold() for name in (*(part.name for part in texts.workbook.parts), *texts.own_names(), *columns)} | others
 
     def name(self, text: str, call: str) -> str | None:
         return text if text.casefold() in self._names else None
@@ -131,9 +131,9 @@ class _Before(vba_clean.Outside):
 
 
 class _Cells(vba_clean.Outside):
-    def __init__(self, texts: Texts, shapes: dict[str, str], numbers: dict[Decimal, Decimal]) -> None:
+    def __init__(self, texts: Texts, shapes: dict[str, str], pivots: dict[str, str], numbers: dict[Decimal, Decimal]) -> None:
         super().__init__(texts.finder)
-        self._texts, self._shapes, self._numbers = texts, shapes, numbers
+        self._texts, self._shapes, self._pivots, self._numbers = texts, shapes, pivots, numbers
         self._columns = {old: new for columns in texts.columns.values() for old, new in columns.items()}
         self._own = {name.casefold(): texts.names.get(name.casefold(), name) for name in texts.own_names()}
 
@@ -141,6 +141,8 @@ class _Cells(vba_clean.Outside):
         key = text.casefold()
         if call in {"shapes", "chartobjects", "buttons", "pictures", "drawingobjects", "textboxes", "rectangles", "ovals", "groupobjects"}:
             return self._shapes.get(key)
+        if call == "pivottables":
+            return self._pivots.get(key)
         if call == "listcolumns":
             return self._columns.get(key)
         if call in {"range", "names", "listobjects", "goto"} and key in self._own:
