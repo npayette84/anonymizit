@@ -9,18 +9,21 @@ from __future__ import annotations
 import random
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from decimal import Decimal, InvalidOperation
+from itertools import pairwise
 
 from ..errors import AnonymizitError, Unsupported
 from ..finders import Block, Finder, names, patterns
+from ..finders.base import merge
+from ..finders.engine import all_ordinary
 from ..labels import NAME_KINDS
 from ..report import Report
 from ..settings import Settings
 from ..sheets.formula import NotReadable, pieces, quote_sheet, rewrite, unquote_sheet
 from ..sheets.words import DAY
-from ..spelling import in_words, squashed
-from . import vba, vba_code, vba_forms
+from ..spelling import fold, in_words, squashed
+from . import vba, vba_code, vba_forms, vba_order, vba_secrets
 from . import vba_about as about
 from .sheet_text import HEADER_CODES, says_nothing
 from .vba_code import Around, Statement, Token
@@ -36,6 +39,9 @@ _KEEPS_ATTRIBUTE = {
     "vb_usermemid": re.compile(r"-?\d{1,5}"),
     **{key: re.compile("True|False", re.I) for key in ("vb_globalnamespace", "vb_creatable", "vb_predeclaredid", "vb_exposed", "vb_templatederived", "vb_customizable", "vb_mnemonic")},
 }
+_PIECES = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
+_BOOK = re.compile(r"^(?:(?:\[\d+\]|'(?:[^']|'')*'|[^'!\"]*|')!)+")
+_COMPARED = {"<", ">", "<=", ">=", "is", "to"}
 _ATTRIBUTE = re.compile(r"Attribute\s+(?:(?P<owner>[\w.]+)\.)?(?P<key>VB_\w+)\s*=\s*(?P<value>.*)", re.I)
 
 # --- the world outside the macros ---------------------------------------------------------------------------------------
@@ -93,19 +99,31 @@ class _Names:
 
     def __init__(self, finder: Finder) -> None:
         self._at: dict[str, list[str]] = defaultdict(list)
+        self._pieces: set[str] = set()  # 3M and TD are in too many words, so they only count between capitals and digits
         for known in finder.labels.originals.values():
             letters = squashed(known.value) if known.kind in NAME_KINDS else ""
             if len(letters) >= 4 and not letters.isdigit():
                 self._at[letters[:4]].append(letters)
+            elif 2 <= len(letters) < 4 and not letters.isdigit():
+                self._pieces.add(letters)
+            first = squashed(known.value.split()[0]) if letters and " " in known.value.strip() else ""
+            if len(first) >= 4 and not first.isdigit() and not all_ordinary(known.value.split()[0]) and not is_program_word(first):
+                self._pieces.add(first)  # LOrealTotal, when L'Oreal Demo is on the list
+        self._longest = max(map(len, self._pieces), default=0)
 
     def inside(self, word: str) -> bool:
         letters = squashed(word)
-        return any(letters.startswith(name, at) for at in range(len(letters) - 3) for name in self._at.get(letters[at : at + 4], ()))
+        return self._in_pieces(word) or any(letters.startswith(name, at) for at in range(len(letters) - 3) for name in self._at.get(letters[at : at + 4], ()))
 
     def at_an_end(self, word: str) -> bool:
         """In front of or behind another word, as in "borealtotal". Shorter names are in too many words: quill is in tranquille."""
         letters = squashed(word)
-        return any(len(name) >= 6 and (at == 0 or at + len(name) == len(letters)) and letters.startswith(name, at) for at in range(len(letters) - 5) for name in self._at.get(letters[at : at + 4], ()))
+        return self._in_pieces(word) or any(len(name) >= 6 and (at == 0 or at + len(name) == len(letters)) and letters.startswith(name, at) for at in range(len(letters) - 5) for name in self._at.get(letters[at : at + 4], ()))
+
+    def _in_pieces(self, word: str) -> bool:
+        """The 3M of Import3M: whole pieces, cut where capitals and digits begin."""
+        pieces = [piece.casefold() for piece in _PIECES.findall(fold(word))] if self._pieces else []
+        return any("".join(pieces[i:k]) in self._pieces for i in range(len(pieces)) for k in range(i + 1, min(i + self._longest, len(pieces)) + 1))
 
 
 class Macros:
@@ -127,10 +145,17 @@ class Macros:
         self.procedures = self._procedures()
         self._known_names: _Names | None = None
         self._secrets: dict[str, str] = {}
+        self._users: set[str] = set()
+        self.declared = self._declared()
+        self._counters: set[str] = set()  # of the module that is read
         self._moved: dict[Decimal, Decimal] | None = None  # None while they are only counted
         self._moving: set[Decimal] = set()
         self._fixed: dict[Decimal, Decimal] = {}  # those of a cell
+        self._anchors: set[Decimal] = set()  # numbers that stay, and that others are compared beside
+        self._turned: set[Decimal] = set()  # those of cells that do not come in the old order any more
         self._at: tuple[str, int] = ("", 0)
+        self._holds_place = False  # while the value behind the name of a macro is read, notes belong to the line around it
+        self.started: dict[str, str | None] = {}  # what buttons start, and how that reads now. None for a macro that is not here
         self._lines: dict[str, dict[str, set[int]]] = defaultdict(lambda: defaultdict(set))  # what the report says, by module and line
         self._counts: Counter = Counter()
         self._gone: dict[str, str] = {}  # forms and controls that the macros still name
@@ -152,12 +177,12 @@ class Macros:
     def _enter(self, module: vba.Module) -> None:
         self._asks = []
         self._module_name = self.new.get(module.name.casefold(), module.name)
+        self._counters = _counters(self.code.get(module.name, []))
 
     def _follow(self, statement: Statement) -> None:
         """Select Case Environ("username") says what the lines below it compare."""
         if statement.first == "select":
-            spoken = " ".join(token.text for token in statement.tokens if token.kind in {"word", "string"})
-            self._asks.append({kind for kind, words_of in (("user", about.USER), ("secret", about.SECRET)) if words_of.search(spoken)})
+            self._asks.append(vba_secrets.asked(statement))
         elif statement.first == "end" and "select" in statement.words and self._asks:
             self._asks.pop()
 
@@ -190,6 +215,14 @@ class Macros:
                         break
         return out
 
+    def _declared(self) -> set[str]:
+        """Functions of Windows and of other libraries. A number for one of them is a size, a time or a message."""
+        out = set()
+        for statement in (s for code in self.code.values() for s in code if "declare" in s.words):
+            spoken = [t.small for t in statement.tokens if t.kind == "word"]
+            out |= {name for kind, name in pairwise(spoken) if kind in {"sub", "function"}}
+        return out
+
     def taken(self) -> set[str]:
         """Names that nothing else in the file may get."""
         return set(self._words) | LANGUAGE
@@ -211,19 +244,32 @@ class Macros:
         """After the finder has read everything, and before any cell is written: each finding gets its label now."""
         for _, statement in self._statements():
             for text, around in self._texts(statement):
-                if text.strip() and about.is_secret(text, around, statement, self._asked):
-                    self._secrets.setdefault(text, self._label("PASSWORD", text))
+                self._learn_secret(text, around, statement)
                 for found in patterns.HOME_FOLDER.finditer(text):
                     if found["v"].casefold() not in FOLDERS:
                         self.finder.labels.label("ACCOUNT_NAME", found["v"])
         self._rehearse()
         self._moving.clear()
+        self._anchors.clear()
+
+    def _learn_secret(self, text: str, around: Around, statement: Statement) -> None:
+        """A password or a user counts in every line, also where nothing says what it is."""
+        kind = vba_secrets.suspicion(text, around, statement, self._asked)
+        if kind == "secret" and (vba_secrets.is_everywhere(text) or vba_secrets.is_secret(text, around, statement, self._asked)):
+            self._secrets.setdefault(text, self._label("PASSWORD", text))
+        if kind == "user":
+            self._users |= {name.casefold() for name in vba_secrets.users(text) if vba_secrets.is_everywhere(name)}
 
     def _rehearse(self) -> None:
         """Cleans everything once and keeps none of it. What it finds has its label then, and it is known which numbers move."""
         for _, statement in self._statements():
             self._cleaned(statement)
+        self._start_all()
         self._forget()
+
+    def _start_all(self) -> None:
+        self._at = ("", 0)
+        self.started = {text: self.target(text) for text in self.started}
 
     def _forget(self) -> None:
         for held in (self._counts, self._lines, self._maybe):
@@ -245,9 +291,11 @@ class Macros:
             except NotReadable:
                 parts = [part[1:-1] for part in re.findall('"[^"]*"', text)] if text.startswith("=") else parts
         elif about.is_sql(text):
-            parts = [part[1:-1] for part in re.findall("'[^']*'", text)]
+            parts = [part[1:-1].replace("''", "'") for part in re.findall("'(?:[^']|'')*'", text)]
         elif around.named in about.HEADERS:
             parts = HEADER_CODES.split(text)
+        else:
+            parts = [next(vba_secrets.readings(text), text)]  # the A9al of Bor%C3%A9al is no word
         return [self._spaced(part) for part in parts if self._is_read(part, around, statement)]
 
     def _is_read(self, text: str, around: Around, statement: Statement) -> bool:
@@ -327,10 +375,19 @@ class Macros:
         return self._label(kind, value)
 
     def _note(self, what: str) -> None:
-        self._lines[what][self._at[0]].add(self._at[1])
+        if self._at[1]:
+            self._lines[what][self._at[0]].add(self._at[1])
 
     def _leaks(self, text: str) -> bool:
-        return bool(self.finder.leaks(PROGRAMS_INSIDE.sub("\ufffc", text)))
+        held = PROGRAMS_INSIDE.sub("\ufffc", text)
+        return bool(self.finder.leaks(held)) or any(self.finder.leaks(way) or patterns.contact_left(way) for way in vba_secrets.readings(held))
+
+    def _is_escaped(self, text: str, around: Around) -> bool:
+        """Bor%C3%A9al is a name in an address. Nothing can take it out of its signs, so the whole text goes. SQL and formulas have rules of their own."""
+        if about.is_sql(text) or about.is_formula(text, around):
+            return False
+        plain = set(self.finder.leaks(text))
+        return any(set(self.finder.leaks(way)) - plain for way in vba_secrets.readings(text))
 
     def _stays(self, text: str, around: Around, statement: Statement) -> bool:
         """Words of a program, which it has to get as they are."""
@@ -342,15 +399,20 @@ class Macros:
 
     def _text(self, text: str, around: Around, statement: Statement) -> str:
         """What a text in the code reads now."""
-        if text.strip() and (text in self._secrets or about.is_secret(text, around, statement, self._asked)):
+        kind = vba_secrets.suspicion(text, around, statement, self._asked)
+        if text.strip() and (text in self._secrets or kind == "secret"):
             self._counts["PASSWORD"] += 1
             self._note("secret")
             return self._secrets.get(text) or self._label("PASSWORD", text)
         if not any(c.isalnum() for c in text):
             return text
-        new = self._changed(text, around, statement)
-        if new == text and about.is_user(around, statement, self._asked) and len(text) > 1:
-            return self._hide("ACCOUNT_NAME", text, "user")
+        if kind == "user" or text.casefold() in self._users:
+            return vba_secrets.each_user(text, lambda name: self._user(name, around, statement))
+        if self._is_escaped(text, around):
+            return self._hide("HIDDEN", text, "hidden")
+        if kind == "message":
+            self._note("beside")
+        new = vba_secrets.without_keyed(self._changed(text, around, statement), self._keyed)
         if self._leaks(new):
             new = self.finder.sweep(new)
             if self._leaks(new):
@@ -358,6 +420,20 @@ class Macros:
         if len(text) > 3 and self.finder.leaks(new[::-1]):
             return self._hide("HIDDEN", text, "hidden")  # StrReverse("laeroB")
         return re.sub(r"[^\W\d]\w*", self._inside_a_word, new).replace("█", "#")
+
+    def _user(self, name: str, around: Around, statement: Statement) -> str:
+        """Somebody the finder knows keeps the label from the cells."""
+        new = self._changed(name, around, statement) if len(name) > 1 else ""
+        return new if new and (self._is_label(new) or not any(c.isalnum() for c in new)) else self._hide("ACCOUNT_NAME", name, "user")
+
+    def _keyed(self, kind: str, value: str) -> str:
+        if self._is_label(value):
+            return value
+        return self._hide("ACCOUNT_NAME", value, "user") if kind == "user" else self._hide("PASSWORD", value, "secret")
+
+    def _is_label(self, text: str) -> bool:
+        kind, _, number = text.rpartition("_")
+        return number.isdecimal() and 0 < int(number) <= self.finder.labels.counts().get(kind, 0)
 
     def _inside_a_word(self, found: re.Match) -> str:
         """The Boreal of "BorealImport failed" and "tbl_boreal". Whole words are the work of the finder."""
@@ -373,6 +449,8 @@ class Macros:
     def _changed(self, text: str, around: Around, statement: Statement) -> str:
         if self._stays(text, around, statement):
             return text
+        if (around.named or around.call).endswith("pattern"):
+            return self._pattern(text)
         renamed = self._renamed(text, around)
         if renamed is not None:
             return renamed
@@ -385,6 +463,8 @@ class Macros:
             return self._format(text)
         if about.is_format(text, around) or (about.is_address(text, around) and not self.outside.holds(text) and not self.finder.known(text)):
             return text
+        if around.call in {"range", "rows", "columns", "cells"} and text.strip().isdigit():  # Range("A" & x & "5000")
+            return self._digits(text, around, statement)
         if about.is_formula(text, around):
             new = self._formula(text, statement)
             if new is not None:
@@ -405,6 +485,14 @@ class Macros:
         if about.is_path(text):
             return self._path(text)
         return self._words_of(text)
+
+    def _pattern(self, text: str) -> str:
+        """What a macro searches with, like "^\\d{3,120}$". Its numbers and signs are a language, and only its words can be names."""
+        for span in reversed(merge([*self.finder.known(text), *patterns.always(text)])):
+            text = text[: span.start] + self._label(span.kind, span.value) + text[span.end :]
+        if any(c.isdigit() for c in text):
+            self._note("kept")
+        return re.sub(r"\\.|[^\W\d_]{3,}(?:[ '-][^\W\d_]{3,})*", lambda m: m[0] if m[0].startswith("\\") else self._words_of(m[0]), text)
 
     def _renamed(self, text: str, around: Around) -> str | None:
         """The name of something: a sheet, a macro, a module, a table, a shape."""
@@ -438,7 +526,10 @@ class Macros:
 
     def target(self, text: str) -> str | None:
         """'Budget tools.xlsm'!Import, or 'Import "x"' with a value for the macro. The file in front goes: it is this one, or one that nobody has here."""
-        name = (text.strip() if '"' in text else text.strip().rpartition("!")[2]).strip("'")
+        name = text.strip()
+        if '"' in name:  # the value for the macro can hold a ! too, so only what stands in front goes: [0]! or 'Tools.xlsm'!
+            name = _BOOK.sub("", _BOOK.sub("", name).strip("'"))
+        name = name.rpartition("!")[2].strip("'") if '"' not in name else name
         head = re.match(r"[\w.]+", name)
         parts = head[0].split(".") if head else [""]
         if parts[-1].casefold() not in self.procedures:
@@ -447,7 +538,9 @@ class Macros:
         rest = name[head.end() :]
         if not rest.strip():
             return out
+        held, self._holds_place = self._holds_place, True
         inner = "".join(token.text for statement in vba_code.read("x" + rest) for token in self._cleaned(statement))
+        self._holds_place = held
         return f"'{out}{inner[1:]}'"
 
     def _format(self, text: str) -> str:
@@ -470,12 +563,19 @@ class Macros:
         if new is None:
             return None
         before = ""
+        calls: list[list] = [["", 0]]  # the function around each place, and the number of the argument
 
         def change(piece, _) -> str:
             nonlocal before
-            around = Around(before=before)
+            around = Around(calls[-1][0], calls[-1][1], before=before)
             if piece.kind != "space":
                 before = piece.text.casefold()
+            if piece.kind == "function" or piece.text == "(":
+                calls.append([piece.function.casefold(), 0])
+            elif piece.text == ")" and len(calls) > 1:
+                calls.pop()
+            elif piece.text in {",", ";"}:
+                calls[-1][1] += 1
             if piece.kind == "number":
                 return self._number(piece.text, around, statement) or piece.text
             if piece.kind == "string" and piece.text in unchanged:  # a path or an amount in quotes, which nobody has looked at yet
@@ -517,7 +617,7 @@ class Macros:
             bare = value.strip(" '\"")
             if not any(c.isalnum() for c in bare) or (about.HARMLESS_KEYS.fullmatch(key) and not self._leaks(piece)):
                 out.append(piece)
-            elif about.SECRET.search(key) or "password" in key:
+            elif vba_secrets.SECRET.search(key) or "password" in key:
                 out.append(head + sign + value.replace(bare, self._hide("PASSWORD", bare, "secret")))
             elif key in {"user id", "uid", "user", "username"}:
                 out.append(head + sign + value.replace(bare, self._hide("ACCOUNT_NAME", bare, "user")))
@@ -528,12 +628,13 @@ class Macros:
     def _around_quotes(self, text: str, sign: str, statement: Statement) -> str:
         """SELECT ... WHERE Client = 'Boreal' AND Total > 5000: what stands in quotes is a text, and the rest is a language with words of its own."""
         out, at = [], 0
-        for quoted in [*re.finditer(f"{sign}[^{sign}]*{sign}", text), None]:
+        for quoted in [*re.finditer(f"{sign}(?:[^{sign}]|{sign}{sign})*{sign}", text), None]:
             plain = text[at : quoted.start() if quoted else len(text)]
             plain = re.sub(r"[^\W\d]\w*", lambda m: self._label("NAME", m[0]) if self._known_names and self._known_names.inside(m[0]) else m[0], self.finder.sweep(plain))
             out.append(re.sub(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", lambda m: self._number(m[0], Around(), statement) or m[0], plain))
             if quoted:
-                out.append(sign + self._changed(quoted[0][1:-1], Around(), statement) + sign if len(quoted[0]) > 2 else quoted[0])
+                inside = self._changed(quoted[0][1:-1].replace(sign * 2, sign), Around(), statement).replace(sign, sign * 2)  # 'L''Oreal'
+                out.append(sign + inside + sign if len(quoted[0]) > 2 else quoted[0])
                 at = quoted.end()
         return "".join(out)
 
@@ -581,7 +682,7 @@ class Macros:
 
     # --- numbers ----------------------------------------------------------------------------------------------------------------
 
-    def _number(self, text: str, around: Around, statement: Statement) -> str | None:
+    def _number(self, text: str, around: Around, statement: Statement, typed: bool = False) -> str | None:
         """The new number, or None for one that stays. Whoever wrote an amount into a macro cannot see that it is still there."""
         ends = re.search(r"(?<!^)[%&!#@^]$", text) if not text.startswith("&") else re.search(r"[&%^]$", text[1:])
         suffix = ends[0] if ends else ""
@@ -596,7 +697,9 @@ class Macros:
         if fate is None or fate == value:
             return None
         self._note("moved")
-        return (f"&H{int(fate):X}" if bare.startswith("&") and fate == int(fate) else about.plain(fate)) + suffix
+        if bare.startswith("&") and fate == int(fate):
+            return f"&H{int(fate):X}{suffix}"
+        return about.plain(fate) + (_type_of(bare, value, fate, suffix) if typed else suffix)
 
     def _fate(self, value: Decimal, suffix: str, is_code: bool, around: Around, statement: Statement) -> Decimal | None:
         whole = value == value.to_integral_value()
@@ -604,28 +707,49 @@ class Macros:
         name = self._words.get(around.named, around.named)
         if whole and value < 100 and not (value > 1 and suffix == "@") and not (value >= 10 and about.is_money(name)):
             self._small += 1
+            self._keep_between(value, around, statement)
             return None
-        counts = about.is_count(value, around, statement, name)
+        counts = whole and (around.call in self.declared or self._is_loop(around, statement)) or about.is_count(value, around, statement, name)
         in_cells = None if counts else self.outside.number(value)
         if in_cells is not None:
             self._fixed[value] = in_cells
             if in_cells == value and self.settings.hide_details:
                 self._note("kept")
+            if value in self._turned:
+                self._note("turned")
             return in_cells
         if not person and (not self.settings.hide_details or is_code or counts or about.says_little(value, around, statement, name)):
             if self.settings.hide_details:
                 self._note("kept")
+            self._keep_between(value, around, statement)
             return None
         self._moving.add(value)
         self._counts["NUMBER_IN_CODE"] += 1
-        return (self._moved or {}).get(value, value + 1)
+        new = (self._moved or {}).get(value, value + 1)
+        if new == value:  # no room between the numbers of two cells
+            self._note("kept")
+        return new
+
+    def _is_loop(self, around: Around, statement: Statement) -> bool:
+        """Do While i < 4500, where i goes up by one each time."""
+        return statement.first in {"do", "while", "loop"} and around.named in self._counters and not around.indexed
+
+    def _keep_between(self, value: Decimal, around: Around, statement: Statement) -> None:
+        """Case Is < 50 stays, so what comes after it has to stay above 50."""
+        if statement.first in {"case", "if", "elseif"} and {around.before, around.after} & _COMPARED:
+            self._anchors.add(value)
+
+    def _line_up(self) -> None:
+        fixed = {**{value: value for value in self._anchors - self._moving}, **self._fixed}
+        self._turned = set(self._fixed) - {old for old, _ in vba_order.in_order(fixed)}
+        self._moved = vba_order.line_up(self._moving, fixed, self.chance)
 
     # --- writing ------------------------------------------------------------------------------------------------------------------
 
     def write(self) -> bytes:
         """The new project. Everything outside has its new name by now."""
         self._rehearse()
-        self._moved = about.line_up(self._moving, self._fixed, self.chance)
+        self._line_up()
 
         code = [(module, self.code[module.name]) for module in self.project.modules]
         owners = vba_forms.owners(code)
@@ -638,6 +762,7 @@ class Macros:
                 done.append(vba.Module(name, vba.CLASS, vba_forms.stand_in(name, [self.new.get(part, word) for part, word in sorted(parts.items())])))
             else:
                 done.append(vba.Module(name, module.kind, self._module(module, controls.get(module.name, []))))
+        self._start_all()
         libraries = [vba.neutral_library(address) for address in self.project.references]
         self._dropped = libraries.count(None) + len(self.project.others)
         project = vba.Project(self.project.page, self.project.system, "VBAProject", self._constants(), list(dict.fromkeys(a for a in libraries if a)), done)
@@ -680,7 +805,8 @@ class Macros:
         lines, at, formula = 0, 0, False
         while at < len(tokens):
             token = tokens[at]
-            self._at = (self._module_name, token.line)
+            if not self._holds_place:
+                self._at = (self._module_name, token.line)
             around = statement.around.get(at) or Around()
             new = token.text
             if at in chains:
@@ -702,7 +828,7 @@ class Macros:
                     out.pop()
                 new = "\n" * new.count("\n")
             elif token.kind == "number":
-                new = "63" if at in spelled else self._number(new, around, statement) or new
+                new = "63" if at in spelled else self._number(new, around, statement, typed=True) or new
             elif token.kind == "date":
                 new = self._date(new, statement)
             elif token.kind == "bracket":
@@ -761,6 +887,8 @@ class Macros:
         new = None if around.before in {"!", "."} else self._formula(inside, statement)
         if new is None:
             new = self._words_of(inside)
+        if self._leaks(new):
+            new = self._hide("HIDDEN", inside, "hidden")
         return "[" + re.sub(r"[\[\]\r\n]", " ", new) + "]"
 
     def _attribute(self, token: Token) -> list[Token]:
@@ -817,12 +945,36 @@ class Macros:
         report.checked.append("The macros were taken out of the result, unpacked and read again")
 
 
+def _counters(code: Iterable[Statement]) -> set[str]:
+    """Variables that count how often a loop ran: i = i + 1."""
+    out = set()
+    for statement in code:
+        small = [t.small for t in statement.tokens if t.kind not in {"space", "comment"} and t.text not in {"\n", ":"}]
+        if len(small) == 5 and small[0] == small[2] and small[1] == "=" and small[3] in {"+", "-"} and small[4] == "1" and not about.is_money(small[0]):
+            out.add(small[0])
+    return out
+
+
+def _type_of(old: str, value: Decimal, new: Decimal, suffix: str) -> str:
+    """The sign that keeps a number what it was. 40000 * 3 is worked out as a Long, and 31000 * 3 would stop as an Integer."""
+    whole = new == new.to_integral_value()
+    if suffix in {"%", "&", "^"} and not whole:
+        return ""
+    if suffix:
+        return "&" if suffix == "%" and new > vba_order.TYPES[0] else suffix
+    if whole and ("." in old or "E" in old.upper() or "D" in old.upper() or value > vba_order.TYPES[1] >= new):
+        return "#"
+    return "&" if whole and value > vba_order.TYPES[0] >= new else ""
+
+
 _SENTENCES = {
     "moved": "Numbers in macros that could be an amount or could point to somebody are other numbers now",
     "kept": "Numbers, dates and rates that stay in macros. They look like rows, sizes, colours, limits of Excel, rates or years, or a cell still shows them",
     "path": "Files, folders and servers in macros have a label now. Write yours in their place",
     "secret": "Passwords and keys in macros have a label now",
     "user": "Names of users in macros have a label now",
+    "beside": "Texts that stand beside a password or a user in macros, or speak of one, and stay because they read like a message. Look whether one of them says too much",
+    "turned": "Numbers that stand in a cell, and do not come in the same order as before, because each cell moves on its own. Look whether limits still fit",
     "birth": "Dates of birth in macros are other dates now",
     "hidden": "Texts in macros that nobody can read, or that spell a name in pieces, were replaced as a whole",
     "two": "Texts that are the name of a sheet or a table and also stand in a cell. The two read differently now, and the macro has the name of the sheet or the table",
@@ -847,12 +999,12 @@ def check(data: bytes, finder: Finder) -> None:
         for statement in vba_code.read(code):
             for chain in vba_code.chains(statement):
                 text = PROGRAMS_INSIDE.sub("\ufffc", chain.text)
-                texts += [text, *(in_words(word) for word in re.findall(r"[^\W\d]\w*", text) if not is_program_word(word))]
+                texts += [text, *vba_secrets.readings(text), *(in_words(word) for word in re.findall(r"[^\W\d]\w*", text) if not is_program_word(word))]
             for token in statement.tokens:
                 if token.kind == "word" and not is_program_word(token.text):
                     texts += [token.text, in_words(token.text)]
                 elif token.kind in {"bracket", "comment", "attribute"}:  # each number and each date was looked at on its own, and the report lists those that stay
-                    texts.append(token.text)
+                    texts += [token.text, *vba_secrets.readings(token.text)]
         text = "\n\ufffc\n".join(dict.fromkeys(texts))
         stop_on_leaks(finder.leaks(text), "a macro")
         stop_on_leaks(patterns.contact_left(text), "a macro")

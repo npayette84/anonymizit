@@ -274,7 +274,17 @@ def read(data: bytes) -> Project:
         project.modules.append(Module(module["name"], kind, lines))
     if len({module.name.casefold() for module in project.modules}) < len(project.modules) or not all(re.fullmatch(r"[^\W\d]\w{0,254}", module.name) for module in project.modules):
         raise _damaged()
+    if any(not _can_write(module.name, codec) for module in project.modules):
+        raise Unsupported("a module of the macros has a name in letters that the rest of the macros cannot be written in")
     return project
+
+
+def _can_write(text: str, codec: str) -> bool:
+    try:
+        text.encode(codec)
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _kinds(listed: object, text) -> dict[str, str]:

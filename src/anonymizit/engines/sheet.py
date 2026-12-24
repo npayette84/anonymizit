@@ -389,7 +389,9 @@ def _clean_links_of_shapes(package: Package, texts: Texts, macros: sheet_macros.
             if local(element) == "graphicData" and re.search(r"slicer|timeslicer", element.get("uri", "")):
                 slicers.append(element)
             if element.get("macro"):
-                element.set("macro", macros.button(element.get("macro")) if macros else "")
+                if macros:
+                    macros.keep_button(element)  # it gets its macro back when the macros have their new names and numbers
+                element.set("macro", "")
             if element.get("textlink"):
                 try:
                     element.set("textlink", texts.formula(element.get("textlink")))

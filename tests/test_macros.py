@@ -3,6 +3,7 @@
 Results are read with olefile and with the code in projects.py, not with the code that wrote them.
 """
 
+import html
 import io
 import random
 import re
@@ -11,6 +12,7 @@ import struct
 import subprocess
 import time
 import zipfile
+from decimal import Decimal
 
 import openpyxl
 import projects
@@ -18,7 +20,7 @@ import pytest
 
 from anonymizit import Settings, Unsupported, anonymize
 from anonymizit.cli import main
-from anonymizit.engines import cfb, vba, vba_clean, vba_code
+from anonymizit.engines import cfb, vba, vba_clean, vba_code, vba_order
 from anonymizit.errors import LeakFound
 from anonymizit.finders import Finder, names
 from anonymizit.report import Report
@@ -264,6 +266,44 @@ def test_shapes_get_their_new_names(go):
     assert new != "Quill logo" and f'name="{new}"' in out.xml
 
 
+def test_one_shape_name_on_two_sheets(go):
+    """Worksheets(i).Shapes("Total") has to find both."""
+    def more(book, sheet):
+        sheet.insert_textbox("D2", "a")
+        sheet.insert_textbox("D9", "b")
+        book.add_worksheet("Two").insert_textbox("D2", "c")
+
+    def change(held):
+        for name, pairs in {"1": ((b"TextBox 1", b"Box A"), (b"TextBox 2", b"Total")), "2": ((b"TextBox 1", b"Total"),)}.items():
+            for old, new in pairs:
+                held[f"xl/drawings/drawing{name}.xml"] = held[f"xl/drawings/drawing{name}.xml"].replace(b'name="' + old + b'"', b'name="' + new + b'"')
+
+    out = go('Worksheets(i).Shapes("Total").Delete: ActiveSheet.Shapes("Box A").Delete', modules={"Sheet2": ""}, more=more, change=change)
+    total, box = re.findall(r'Shapes\("(.+?)"\)', line(out))
+    names = [re.findall(r'cNvPr id="\d+" name="([^"]*)"', out.parts[f"xl/drawings/drawing{n}.xml"].decode()) for n in (1, 2)]
+    assert names == [[box, total], [total]] and total != box
+
+
+def test_buttons_keep_their_macro_or_are_counted(go):
+    def more(book, sheet):
+        for row, macro in enumerate(["Update", "Sheet1.Go", "'Update \"Boreal\", 5123'", "'C:\\Quill\\other.xlsm'!Foo", "'Update \"Hi!\"'", "'Tools.xlsm'!'Update \"Boreal\", 5123'"]):
+            sheet.insert_button(row * 4, 6, {"macro": macro, "caption": "Go Boreal"})
+
+    out = go("Sub Update(Optional a, Optional b)\nx = 5123\nEnd Sub\n", modules={"Sheet1": "Sub Go()\nEnd Sub\n"}, more=more)
+    amount = re.search(r"x = (\d+)", out.code)[1]
+    started = [html.unescape(text) for text in re.findall(r'macro="([^"]*)"', out.xml)]
+    assert started == ["[0]!Update", "[0]!Sheet1.Go", f"[0]!'Update \"COMPANY_2\", {amount}'", "", "[0]!'Update \"Hi!\"'", f"[0]!'Update \"COMPANY_2\", {amount}'"] and amount != "5123"
+    assert out.xml.count("Go COMPANY_2") == 6 and "1 buttons or shapes do nothing any more" in out.report
+
+
+def test_a_module_name_that_cannot_be_written_is_refused():
+    tree = cfb.read(projects.project({"Module1": "x = 1\n"}))
+    old, new = (projects.record(0x47, name.encode("utf-16-le")) for name in ("Module1", "Модуль1"))
+    tree["VBA"]["dir"] = vba.compress(projects.unpacked(tree["VBA"]["dir"]).replace(old, new))
+    with pytest.raises(Unsupported, match="letters"):
+        vba.read(cfb.write(tree))
+
+
 # --- secrets, paths and other ways to somebody -----------------------------------------------------------------------------------
 
 
@@ -289,6 +329,72 @@ def test_a_way_to_somebody(go, text, gone):
 ])
 def test_the_rest_of_the_code_stays_as_it_is(go, text):
     assert line(go(text)) == text
+
+
+# --- names in other writing, and in short names --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", [
+    'x = "SELECT * FROM t WHERE Client=\'L\'\'Oreal Demo\' AND Note=\'\'"', 'x = "Client=\'L\'\'Oreal Demo\'"', 'x = "Pay A&&P Demo"', 'x = "<client>A&amp;P Demo</client>"', 'x = "<b>A&#38;P Demo</b>"', 'x = "Bor&eacute;al"', 'x = "Bor%C3%A9al"', 'x = "Bor%E9al"',
+    'x = "Bor%25C3%25A9al"', 'x = "?c=L%27Oreal+Demo"', 'x = "Bor\\u00e9al"', "x = rs![L''Oreal Demo]", 'x = "Bor%C3" & "%A9al"',
+])
+def test_a_listed_name_in_other_writing(go, text):
+    out = go(text, known=["L'Oreal Demo", "A&P Demo", "Boréal"])
+    assert not re.search(r"oreal|p demo|bor|A9al", line(out), re.I)
+
+
+def test_quotes_of_a_database_stay_doubled(go):
+    out = go('x = "SELECT * FROM t WHERE Client=\'L\'\'Oreal Demo\' AND Note=\'it\'\'s\' AND City=\'\'"', known=["L'Oreal Demo"])
+    assert line(out) == 'x = "SELECT * FROM t WHERE Client=\'COMPANY_1\' AND Note=\'it\'\'s\' AND City=\'\'"'
+
+
+@pytest.mark.parametrize("text", ["L''Oreal Demo", "Pay A&&P Demo", "A&amp;P Demo", "Bor&eacute;al", "Bor%C3%A9al"])
+def test_the_last_check_reads_other_writing(text):
+    settings = Settings(known_names=["L'Oreal Demo", "A&P Demo", "Boréal"], find_names=False)
+    data = vba.write(vba.Project(1252, 1, "VBAProject", "", [], [vba.Module("Module1", vba.MODULE, f'x = "{text}"\n')]))
+    with pytest.raises(LeakFound):
+        vba_clean.check(data, Finder(settings))
+
+
+@pytest.mark.parametrize("word,goes", [
+    ("Import3M", True), ("Import_3M_Total", True), ("import3m", True), ("LOrealTotal", True), ("tblLOreal", True), ("TDReport", True), ("Import30M", False), ("StdRate", False), ("GlobalTotal", False), ("import3mtotal", False),
+])
+def test_short_names_and_first_words(go, word, goes):
+    known = ["3M", "L'Oreal Demo", "TD", "Global Freight Demo"]
+    assert (word not in go(f"x = {word}", known=known).code) == goes
+    assert not goes or word not in go(f'x = "{word} is done"', known=known).code
+
+
+# --- passwords and users ----------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", [
+    'If "maple!7" = pwd Then x = 1', 'If StrComp(pwd, "maple!7") = 0 Then x = 1', 'Call Unlock("maple!7")', 'Unlock "maple!7"', 'pwd = IIf(a, "maple!7", "maple!7b")', 'd.Add "password", "maple!7"', 'x = "x?user=jd&pwd=maple!7"', 'x = "{""password"": ""maple!7""}"',
+    'x = "<password>maple!7</password>"', 'x = "Password: maple!7"', 'arrPwd = Array("maple!7", "b")', 'Passwords("jdoe") = "maple!7"', 'pwd = "password"', 'pwd = Chr(106) & Chr(100) & Chr(111) & Chr(101)', 'x.setRequestHeader "Authorization", "Bearer maple"',
+    'If UCase(Environ("username")) Like "JDOE*" Then x = 1', 'If InStr("jdoe;mpell", Environ("username")) Then x = 1', 'strUser = LCase("jdoe")', 'AllowedUsers = Array("jdoe", "mpell")', 'If Application.UserName <> "jdoe" Then x = 1', 'isAdmin = (LCase(user) = "jdoe")', 'x = "a?uid=jdoe"',
+    'Select Case LCase(pwd)\n    Case "maple!7"\n    End Select', 'Select Case UCase(strUser)\n    Case "jdoe", "mpell"\n    End Select', 'Select Case True\n    Case strUser = "jdoe"\n    End Select', 'strUser = "jdoe": x = "jdoe"', 'strUser = "jdoe (Boreal)"',
+])
+def test_a_password_or_a_user(go, text):
+    out = go(text)
+    assert not re.search(r'maple|jdoe|mpell|"password"$|106', out.code, re.I)
+    assert re.search("Passwords and keys in macros|Names of users in macros", out.report)
+
+
+def test_several_users_in_one_text_keep_their_signs(go):
+    assert line(go('x = InStr("jdoe;mpell", user): x = user Like "JDOE*"')) == 'x = InStr("ACCOUNT_NAME_1;ACCOUNT_NAME_2", user): x = user Like "ACCOUNT_NAME_1*"'
+
+
+@pytest.mark.parametrize("text", [
+    'x = Environ("username")', 'x = InputBox("Enter your password")', 'Sheets("Data").Unprotect pwd', 'pwd = Sheets("Config").Range("B2").Value', 'Sheets("Log").Range("B" & r) = Environ("username")', 'x = "C:\\Users\\" & Environ("username") & "\\Desktop\\"',
+    'MsgBox "Wrong password"', 'Range("A1:C1") = Array("User", "Client", "Amount")', 'Application.OnTime Now, "LoginCheck"', 'x = "user=" & strUser & "&pwd=" & pwd', 'If pwd = "" Then x = 1', 'x = Format(Now, "yyyy") & strUser',
+])
+def test_what_stands_beside_a_password_and_is_none(go, text):
+    assert line(go(text)) == text
+
+
+def test_messages_beside_a_password_are_in_the_report(go):
+    for text in ('MsgBox "The password is maple!x"', 'MsgBox "Welcome " & strUser'):
+        assert re.search(r"Texts that stand beside.*Module1 line 3\.", go(text).report)
 
 
 # --- numbers ---------------------------------------------------------------------------------------------------------------------
@@ -322,6 +428,82 @@ def test_a_number_that_only_makes_the_macro_work(go, text):
 def test_numbers_that_stay_are_in_the_report(go):
     out = go("Option Explicit\nSub A()\n    Rows(1200).Delete\n    x = 5\n    Const MAX_ROWS = 5000\n    rate = 0.0725\nEnd Sub\n")
     assert re.search(r"stay in macros.*Module1 lines 3, 5, 6\.", out.report) and "1 numbers below 100 stay" in out.report
+
+
+def test_an_amount_that_goes_into_a_cell(go):
+    for text in ("Cells(2, 5) = 125000", "If Cells(2, 5) > 125000 Then x = 1", "ActiveCell.Offset(0, 1) = 125000", 'Range("A1").Resize(1, 1) = 125000', 'dict.Item("a") = 1500', "item(3) = 1500", 'rs.Fields("a") = 1500', "Rows(3) = 1500", "Columns(3) = 125000"):
+        new = line(go(text))
+        assert not re.search(r"125000|1500", new) and re.sub(r"(= |> )\d+&?", r"\1", new) == re.sub(r"(= |> )\d+", r"\1", text)
+
+
+@pytest.mark.parametrize("limits", [(1000, 1100, 1200, 1300), (10000, 10500, 11000, 11500), (50000, 52500, 55000, 57500), (50, 120, 1024, 1100), (32765, 32766, 32767, 32768), (1000.5, 1000.6, 1001, 1002)])
+def test_close_limits_stay_apart(go, limits):
+    for turn in range(3):
+        out = go(f"Sub A()\nz = {turn}\nSelect Case x\n" + "".join(f"Case Is < {n}: y = 1\n" for n in limits) + "End Select\nEnd Sub\n")
+        new = [float(n) for n in re.findall(r"Is < ([\d.]+)", out.code)]
+        assert len(new) == len(limits) and sorted(set(new)) == new
+
+
+def test_new_numbers_are_strictly_in_the_old_order():
+    chance = random.Random(3)
+    for _ in range(3000):
+        base, step = chance.choice((100, 1000, 20_000, 32_760, 10**6, 2 * 10**9)), chance.choice((1, 2, 100, 500, Decimal("0.01")))
+        old = {Decimal(base + step * chance.randint(0, 30)) for _ in range(chance.randint(1, 14))}
+        some = chance.sample(sorted(old), min(len(old), chance.randint(0, 3)))
+        fixed = {n: Decimal(max(1, int(n * chance.randint(60, 150) / 100))) for n in some}
+        kept = dict(vba_order.in_order(fixed))
+        moved = vba_order.line_up(old, fixed, chance)
+        new = [value for _, value in sorted({**moved, **kept}.items())]
+        assert sorted(set(new)) == new and new[0] > 0 and set(moved) == old - set(fixed)
+        if not fixed:
+            assert not any(a == b or a <= 32767 < b or (a % 1 == 0 and b % 1 and step >= 1) for a, b in moved.items())
+
+
+def test_cells_that_change_places_are_in_the_report():
+    """Each cell has its own new number, and nobody else can choose it. The most of them that are in order hold the others."""
+    settings = Settings(find_names=False)
+    report = Report()
+    macros = vba_clean.Macros(projects.project({"Module1": "x = 1000: x = 1100: x = 1200: x = 1300\n"}), Finder(settings), settings, report)
+    macros.settle()
+    macros.outside.number = {Decimal(1000): Decimal(900), Decimal(1200): Decimal(700), Decimal(1300): Decimal(1500)}.get
+    macros.rename(macros.taken(), {})
+    new = [int(n) for n in re.findall(r"= (\d+)", vba.read(macros.write()).modules[0].code)]
+    assert (new[0], new[2], new[3]) in {(900, 700, 1500)} and new[1] < 1500
+    assert any("do not come in the same order" in text and "Module1 line 1" in text for text in report.to_review)
+
+
+@pytest.mark.parametrize("text,wanted", [("x = 40000 * 3", r"x = (\d+)(&?) \* 3"), ("x = 5.123E3", r"x = ([\d.]+)(#?)"), ("x = 5123.5", r"x = ([\d.]+)(#?)"), ("x = 3000000000", r"x = (\d+)(#?)"), ("x = 2000%", r"x = (\d+)%()")])
+def test_a_number_keeps_its_type(go, text, wanted):
+    """40000 is a Long, and 31000 an Integer that stops the macro as soon as something is multiplied with it."""
+    for turn in range(8):
+        new = re.fullmatch(wanted, line(go(text, [["a"], [turn]])))
+        value = float(new[1])
+        if "E" in text or "." in text:
+            assert new[2] == "#" or "." in new[1]
+        elif "%" not in text:
+            assert bool(new[2]) == (value <= (32767 if "40000" in text else 2**31 - 1))
+
+
+@pytest.mark.parametrize("text", [
+    "Dim a(1 To 5000) As Double: For i = 1 To 5000: a(i) = i: Next", "ReDim Preserve a(1 To 5000, 3)", "x = Application.VLookup(a, r, 105, False)", 'Range("C1").Formula = "=VLOOKUP(A2,B:ZZ,105,0)"', 'Range("A" & 5000).Select', 'Range("A" & x & "5000").Select', 'Range("A1:B" & 5000).Clear',
+    "i = i + 1: Do While i < 4500: Loop", 'x.Pattern = "\\d{3,120}"', 'strPattern = "^[A-Z]{2,300}-\\d{4,150}$"',
+])
+def test_a_number_that_must_not_move(go, text):
+    out = go(text)
+    assert line(out) == text and re.search(r"stay in macros.*Module1 line 3\.", out.report)
+
+
+def test_numbers_for_functions_of_windows_stay(go):
+    code = 'Private Declare PtrSafe Sub Nap Lib "kernel32" Alias "Sleep" (ByVal ms As Long)\nSub A()\nNap 5000: Call Nap(5000): x = 5000\nEnd Sub\n'
+    assert re.search(r"Nap 5000: Call Nap\(5000\): x = (?!5000)\d+", go(code).code)
+
+
+def test_names_in_a_pattern_go(go):
+    assert line(go('x.Pattern = "^(Boreal|Quill Demo)-\\d{3,120}$"')) == 'x.Pattern = "^(COMPANY_2|COMPANY_1)-\\d{3,120}$"'
+
+
+def test_a_loop_that_counts_money_is_no_counter(go):
+    assert "125000" not in go("i = i + 1: Do While total < 125000: Loop").code
 
 
 def test_limits_keep_their_order(go):

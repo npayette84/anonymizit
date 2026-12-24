@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..errors import Unsupported
 
@@ -45,6 +45,7 @@ class Around:
     named: str = ""  # Password in Password:="x" and in Password = "x"
     before: str = ""  # the sign or word in front of it
     after: str = ""
+    indexed: bool = False  # named has brackets behind it: Cells(2, 5) = 125000 fills a cell, and .Width = 120 is a size
 
 
 @dataclass(slots=True)
@@ -122,6 +123,7 @@ def _statement(tokens: list[Token]) -> Statement:
     calls: list[list] = [["", 0]]  # the function around each pair of brackets, and the number of the argument
     last: dict[int, str] = {}  # the last word at each depth
     owner = named = ""  # who gets a value
+    indexed = False
     for n, i in enumerate(shown):
         token = tokens[i]
         before = tokens[shown[n - 1]] if n else None
@@ -130,7 +132,7 @@ def _statement(tokens: list[Token]) -> Statement:
         if token.kind != "sign" and depth == 0 and not calls[0][0] and before is not None and before.kind == "word" and before.small not in _STARTS:
             calls[0][0] = before.small  # ws.Unprotect "x"
         if token.kind in {"string", "number", "date", "bracket"}:
-            out.around[i] = Around(calls[-1][0], calls[-1][1], named, before.small if before else "", after)
+            out.around[i] = Around(calls[-1][0], calls[-1][1], named, before.small if before else "", after, indexed)
         if token.kind == "word":
             out.words.add(token.small)
             if token.small == "as":
@@ -146,12 +148,12 @@ def _statement(tokens: list[Token]) -> Statement:
             last.pop(depth, None)
             calls.pop()
         elif token.text in {"=", ":="}:
-            named, owner = owner or last.get(depth, ""), ""
+            named, owner, indexed = owner or last.get(depth, ""), "", before is not None and before.text == ")"
         elif token.text == ",":
             calls[-1][1] += 1
             named = owner = ""
         elif token.text in {"<>", "<", ">", "<=", ">="}:
-            named = last.get(depth, "")
+            named, indexed = last.get(depth, ""), before is not None and before.text == ")"
     return out
 
 
@@ -250,7 +252,11 @@ def chains(statement: Statement) -> list[Chain]:
             text.append(more[0])
             n = more[1]
         inside = range(shown[first], shown[n - 1] + 1)
-        around = next((statement.around[i] for i in inside if tokens[i].kind == "string"), Around())
+        around = next((statement.around[i] for i in inside if tokens[i].kind == "string"), None)
+        if around is None:  # spelled with Chr() alone. The numbers in it know who gets the text
+            around = replace(next((statement.around[i] for i in inside if i in statement.around), Around()), call="", place=0)
+        before, after = (tokens[shown[k]].small if 0 <= k < len(shown) else "" for k in (first - 1, n))
+        around = replace(around, before=before, after=after)  # what stands around all the pieces together
         out.append(Chain(inside[0], inside[-1], "".join(text), around))
     return out
 

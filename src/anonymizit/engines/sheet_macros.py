@@ -67,7 +67,9 @@ class WorkbookMacros:
         self._macros = vba_clean.Macros(package.aside[part], finder, settings, report)
         self._code_names = [(name, element.tag, element.get("codeName")) for name, root in package.xml.items() for element in root.iterfind("*") if local(element) in {"workbookPr", "sheetPr"} and element.get("codeName")]
         _keep_buttons(package, report)
-        self._shapes = _shape_names(package)
+        self._shapes, self._drawn = _shape_names(package)
+        self._report = report
+        self._buttons: list[tuple] = []
 
     def reserved(self) -> set[str]:
         return self._macros.taken()
@@ -83,10 +85,10 @@ class WorkbookMacros:
         """A function that somebody made has one name, in the macros and in the formulas of the cells."""
         self._macros.rename(texts.taken, texts.names)
 
-    def button(self, text: str) -> str:
-        """What a shape starts when somebody clicks on it. Macros of another file are left out."""
-        new = self._macros.target(text)
-        return f"[0]!{new}" if new else ""
+    def keep_button(self, element) -> None:
+        """What a shape starts when somebody clicks on it."""
+        self._buttons.append((element, element.get("macro")))
+        self._macros.started[element.get("macro")] = None
 
     def write(self, texts: Texts, workbook: Workbook, plan: Plan) -> None:
         self._macros.outside = _Cells(texts, self._shapes, _typed_numbers(workbook, plan))
@@ -95,6 +97,14 @@ class WorkbookMacros:
             element = self.package.xml[name].find(tag) if name in self.package.xml else None
             if element is not None:
                 element.set("codeName", self._macros.new.get(old.casefold(), old))
+        for element, name in self._drawn:  # Excel only finds a shape by the name that its macros say
+            element.set("name", name)
+        for element, old in self._buttons:
+            new = self._macros.started[old]
+            element.set("macro", f"[0]!{new}" if new else "")
+        lost = sum(not self._macros.started[old] for _, old in self._buttons)
+        if lost:
+            self._report.add(self._report.to_review, f"{lost} buttons or shapes do nothing any more, because their macro is not in this file.")
         main = self.package.main_part()
         _set_type(self.package, main, MACRO_WORKBOOK)
         _set_type(self.package, _PART, MACROS)
@@ -219,7 +229,7 @@ def _keep_buttons(package: Package, report: Report) -> None:
                 drawing.append(_as_shape(button, number))
             kept += len(buttons)
     if kept:
-        report.add(report.to_review, f"{kept} buttons are plain shapes now, with the same text and the same macro.")
+        report.add(report.to_review, f"{kept} buttons are plain shapes now, with the same text.")
     if lost:
         report.add(report.to_review, f"{lost} lists, tick boxes and other form controls were taken out of the sheets.")
 
@@ -289,11 +299,12 @@ def _as_shape(button: dict, number: int):
     return shape
 
 
-def _shape_names(package: Package) -> dict[str, str]:
-    """Shapes, charts and buttons lose their names in every file. Macros call them by these."""
+def _shape_names(package: Package) -> tuple[dict[str, str], list[tuple]]:
+    """Shapes, charts and buttons lose their names in every file. Macros call them by these, so one old name gets one new name on all sheets."""
     out: dict[str, str] = {}
+    drawn = []
     for root in package.xml.values():
         for element in root.iter():
             if local(element) == "cNvPr" and element.get("name"):
-                out.setdefault(element.get("name").casefold(), f"Object {element.get('id', '')}".strip())
-    return out
+                drawn.append((element, out.setdefault(element.get("name").casefold(), f"Object {len(out) + 1}")))
+    return out, drawn

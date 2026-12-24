@@ -1,13 +1,11 @@
-"""What a text, a number or a date in a macro is there for: a password, a path, a place in a sheet, a colour, an amount.
+"""What a text, a number or a date in a macro is there for: a path, a place in a sheet, a colour, an amount.
 
 Nothing here knows the names that have to go. vba_clean.py asks, and decides.
 """
 
 from __future__ import annotations
 
-import random
 import re
-from collections.abc import Iterable
 from decimal import Decimal
 
 from ..sheets import words
@@ -19,12 +17,7 @@ from .vba_words import ENVIRONMENT, LIBRARIES, PROGRAMS, TECHNICAL, is_program_w
 
 # --- what the words around a text say about it ---------------------------------------------------------------
 
-SECRET = re.compile(r"pass(?:word|wd|phrase|code)|pwd|mot_?de_?passe|mdp|secret|token|api_?key|cle_?api|credential|(?<![a-z])(?:str|s|c|k)?_?pw(?![a-z])|(?<![a-z])pin(?![a-z])", re.I)
-USER = re.compile(r"user_?(?:name|id)|utilisateur|usager|login|logon|logged|(?<![a-z])(?:str|s|c|g)?(?:user|uid)(?![a-z])", re.I)
-_QUESTIONS = {"if", "elseif", "#", "while", "do", "loop", "case", "debug"}
 HEADERS = {"leftheader", "centerheader", "rightheader", "leftfooter", "centerfooter", "rightfooter"}
-_PROTECTS = {"protect", "unprotect", "protectsharing", "unprotectsharing"}
-_OPENS = {"open", "opentext", "saveas", "opendatabase", "opencurrentdatabase", "mapnetworkdrive"}  # behind the file stand a user and a password
 RUNS = {"run", "ontime", "onkey", "onaction", "onrepeat", "onundo", "callbyname", "macro", "macrooptions", "onsheetactivate", "onsheetdeactivate", "onentry", "oncalculate", "ondoubleclick", "onwindow", "ondata"}
 RANGES = {"range", "names", "goto", "evaluate", "union", "intersect", "columns", "rows", "cells", "xvalues", "values", "refersto", "referstolocal", "referstor1c1", "source", "sourcedata", "rowsource", "controlsource", "linkedcell",
     "listfillrange", "printarea", "printtitlerows", "printtitlecolumns", "subaddress", "reference", "setsourcedata", "destination", "criteriarange", "copytorange", "consolidate", "inputrange"}
@@ -105,29 +98,6 @@ def is_path(text: str) -> bool:
     return bool(FILE.fullmatch(text) or _UNIX_PATH.fullmatch(text))
 
 
-def is_secret(text: str, around: Around, statement: Statement, asked: set[str]) -> bool:
-    """A password. asked says what the Select Case around a statement compares."""
-    if around.call in _PROTECTS or (around.call in _OPENS and around.place >= 1 and not around.named) or (around.named and SECRET.search(around.named)):
-        return True
-    if statement.first == "case":
-        return "secret" in asked
-    if around.before not in {"=", "<>"}:
-        return False
-    spoken = any(map(SECRET.search, statement.words)) or any(t.kind == "string" and SECRET.search(t.text) and value_of(t.text) != text for t in statement.tokens)
-    return spoken and not SECRET.search(text)
-
-
-def is_user(around: Around, statement: Statement, asked: set[str]) -> bool:
-    """The name of whoever may start a macro."""
-    if statement.first == "case":
-        return "user" in asked
-    if around.before not in {"=", "<>"} and around.after not in {"=", "<>"}:
-        return False
-    if statement.first not in _QUESTIONS:  # gUser = "x", and not Label = "Hello " & gUser
-        return USER.search(around.named) is not None or around.named == "environ"
-    return any(map(USER.search, statement.words)) or any(t.kind == "string" and USER.search(t.text) for t in statement.tokens)
-
-
 def is_of_a_program(text: str, around: Around, statement: Statement) -> bool:
     """Words of a program, which it has to get as they are."""
     small = text.casefold()
@@ -159,15 +129,20 @@ def is_birth(statement: Statement) -> bool:
 # --- numbers ---------------------------------------------------------------------------------------------------------
 
 # What these take is a row, a place, a colour or a size.
-_ROWS = set("cells offset resize rows columns areas splitrow splitcolumn scrollrow scrollcolumn rowheight columnwidth sleep wait startrow firstrow".split())
+_ROWS_IN = set("cells offset resize rows columns areas range sleep wait".split())  # only in their brackets: Cells(2, 5) = 125000 fills a cell
+_ROWS = set("splitrow splitcolumn scrollrow scrollcolumn rowheight columnwidth startrow firstrow rowindex columnindex rowoffset columnoffset rowsize columnsize".split())
+_COUNTS_IN = set(
+    """item sheets worksheets workbooks chr chrw chrb rgb mid space string instr instrrev ubound lbound dateserial timeserial fields controls hex oct listcolumns listrows chartobjects shapes seriescollection points axes
+    tab spc qbcolor loadpicture getsystemmetrics addpicture addshape addtextbox addchart addchart2 addline addlabel addformcontrol""".split()
+)
 _COUNTS = set(
-    """item sheets worksheets workbooks chr chrw chrb rgb left right mid space string instr instrrev ubound lbound dateserial timeserial weekday fields controls hex oct listcolumns listrows chartobjects shapes seriescollection points axes
-    tab spc qbcolor loadpicture getsystemmetrics colorindex column row width height top bottom size color backcolor forecolor bordercolor patterncolor themecolor tintandshade zoom weight interval commandtimeout connectiontimeout calculation
+    """left right weekday colorindex column row width height top bottom size color backcolor forecolor bordercolor patterncolor themecolor tintandshade zoom weight interval commandtimeout connectiontimeout calculation
     cursortype locktype cursorlocation windowstate leftmargin rightmargin topmargin bottommargin headermargin footermargin indentlevel orientation horizontalalignment verticalalignment schemacolor transparency rowcount columncount listindex
-    sheetsinnewworkbook maxiterations firstpagenumber fittopageswide fittopagestall increment smallchange largechange charset fieldinfo origin fileformat pagesize cachesize datatype linestyle style type placement papersize status readystate addpicture addshape addtextbox addchart addchart2 addline addlabel addformcontrol""".casefold().split()
+    sheetsinnewworkbook maxiterations firstpagenumber fittopageswide fittopagestall increment smallchange largechange charset fieldinfo origin fileformat pagesize cachesize datatype linestyle style type placement papersize status readystate""".casefold().split()
 )
 _SIZES = set("columnwidth rowheight width height left top size zoom leftmargin rightmargin topmargin bottommargin headermargin footermargin transparency tintandshade weight indentlevel".split())
-_COUNTS_AT = {"round": {1}, "roundup": {1}, "rounddown": {1}, "msgbox": {1, 3, 4}, "inputbox": {3, 4, 5, 6, 7}, "choose": {0}, "autofilter": {0}, "dateadd": {1}, "strconv": {1, 2}, "split": {2, 3}, "seek": {0, 1}, "shellexecute": {5}}
+_COUNTS_AT = {"round": {1}, "roundup": {1}, "rounddown": {1}, "msgbox": {1, 3, 4}, "inputbox": {3, 4, 5, 6, 7}, "choose": {0}, "autofilter": {0}, "dateadd": {1}, "strconv": {1, 2}, "split": {2, 3}, "seek": {0, 1}, "shellexecute": {5}, "vlookup": {2}, "hlookup": {2}, "index": {1, 2}}
+_DECLARES = {"dim", "redim", "public", "private", "static", "global"}
 # A name made of these words alone counts something in the macro: MAX_ROWS, FontSize. EmployeeCount and TOTAL do not.
 _MEASURES = set(
     """rows row cols col columns column ligne lignes colonne colonnes idx index width height largeur hauteur size timeout delay wait pause zoom font margin retries retry loop loops page pages step steps port version color colour couleur
@@ -181,51 +156,6 @@ _UNITS = {100, 12, 24, 60, 360, 365, 366, 1000, 1024, 1440, 3600, 86_400, 1_000_
 _LIMITS = {255, 1023, 16_383, 16_384, 32_767, 32_768, 65_535, 65_536, 1_048_575, 1_048_576, 16_777_215, 2_147_483_647, *(1 << n for n in range(7, 17))}
 _FACTORS = {Decimal(n) for n in ("3.14", "3.1416", "3.14159", "3.14159265", "3.14159265358979", "2.54", "25.4", "2.718", "2.71828", "365.25", "2.2046", "28.35", "30.48", "30.4375")}
 _LONGEST_ROW = 1_048_576
-_TYPES = (32_767, 2_147_483_647)  # Integer and Long: a number that grows past these stops the macro
-
-
-def line_up(numbers: Iterable[Decimal], fixed: dict[Decimal, Decimal], chance: random.Random) -> dict[Decimal, Decimal]:
-    """Other numbers in the same order, so that Case Is < 50000 still comes before Case Is < 90000.
-
-    fixed holds the numbers that also stand in a cell, and what that cell says now. The others find their place between them.
-    """
-    old = sorted(set(numbers) - set(fixed))
-    held: list[tuple[Decimal, Decimal]] = []
-    for number in sorted(fixed):
-        if not held or fixed[number] > held[-1][1]:
-            held.append((number, fixed[number]))
-    grow = chance.uniform(1.15, 1.6) if chance.random() < 0.5 else chance.uniform(0.6, 0.87)
-    for scale in (grow, chance.uniform(0.6, 0.87)):
-        out = _between(old, held, scale, chance)
-        if all(b > 0 and all(a > limit or b <= limit for limit in _TYPES) for a, b in out.items()):
-            break
-    return out
-
-
-def _between(old: list[Decimal], held: list[tuple[Decimal, Decimal]], scale: float, chance: random.Random) -> dict[Decimal, Decimal]:
-    out: dict[Decimal, Decimal] = {}
-    ends = [(0.0, 0.0), *((float(a), float(b)) for a, b in held)]
-    at = 0
-    for number in old:
-        while at + 1 < len(ends) and ends[at + 1][0] < number:
-            at += 1
-        low, new_low = ends[at]
-        if at + 1 < len(ends):
-            high, new_high = ends[at + 1]
-            share = (float(number) - low) / (high - low)
-            share = share ** chance.uniform(0.8, 1.2) if low else min(share * chance.choice((chance.uniform(0.75, 0.92), chance.uniform(1.08, 1.3))), (1 + share) / 2)
-            new = new_low + (new_high - new_low) * share
-        else:
-            new = new_low + (float(number) - low) * scale
-        ends.insert(at + 1, (float(number), new))
-        whole = number.normalize()
-        grain = Decimal(1).scaleb(max(min(whole.as_tuple().exponent, whole.adjusted() - 1), -4))
-        rounded = (Decimal(repr(new)) / grain).to_integral_value() * grain
-        if rounded == number or rounded <= 0:
-            rounded = number + grain if new > number else max(number - grain, grain)
-        out[number] = rounded
-        scale *= chance.uniform(0.97, 1.03)
-    return out
 
 
 def plain(value: Decimal) -> str:
@@ -235,8 +165,11 @@ def plain(value: Decimal) -> str:
 
 def is_count(value: Decimal, around: Around, statement: Statement, name: str) -> bool:
     """Rows, columns, colours, sizes, steps of a loop: how the macro works, and not what it works with. name is the variable that gets the number."""
+    if value == int(value) and _is_an_array(around, statement):
+        return True
+    named = "" if around.indexed else around.named  # prices(3) = 1500 fills a place in a list, whatever the list is called
     if value != int(value) or value > 0xFFFFFF:
-        return around.named in _SIZES and value < 2_000
+        return named in _SIZES and value < 2_000
     if around.named.endswith("color"):
         return True
     if value > _LONGEST_ROW:
@@ -248,12 +181,21 @@ def is_count(value: Decimal, around: Around, statement: Statement, name: str) ->
         return True  # Dim x As String * 200
     if "const" in statement.words and re.match(r"(?:xl|vb|mso|ol|wd|pp|cdo)[A-Z]", name):
         return True
-    if around.before == "#" or {around.call, around.named} & _ROWS or around.place in _COUNTS_AT.get(around.call, ()):
+    if around.before == "#" or around.call in _ROWS_IN or {around.call, named} & _ROWS or around.place in _COUNTS_AT.get(around.call, ()):
         return True
-    if value < 2_000 and {around.call, around.named} & _COUNTS:
+    if value < 2_000 and (around.call in _COUNTS_IN or {around.call, named} & _COUNTS):
         return True
+    if around.indexed:
+        return False
     pieces = {piece.casefold() for piece in (in_words(name) or name).replace("_", " ").split()}
     return bool(pieces & _MEASURES) and pieces <= _MEASURES | _BESIDE
+
+
+def _is_an_array(around: Around, statement: Statement) -> bool:
+    """Dim a(1 To 5000), or a(5000) As Double inside a Type. The code below counts up to the same number."""
+    if not around.call or statement.words & {"sub", "function", "property", "const", "declare"}:
+        return False
+    return statement.first in _DECLARES or (statement.first == around.call and "as" in statement.words)
 
 
 def is_money(name: str) -> bool:
