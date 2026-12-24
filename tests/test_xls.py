@@ -284,7 +284,7 @@ def test_an_odd_text_does_not_stop_the_file_and_shows_the_same(workbook, text):
     held = {e.get("r"): e for e in sheet_xml(result).iter(f"{{{S}}}c")}
     strings = ["".join(e.itertext()) for e in etree.fromstring(parts(result.output)["xl/sharedStrings.xml"]).iter(f"{{{S}}}si")]
     value = held["A2"].findtext(f"{{{S}}}v")
-    expected = text.replace("\r\n", "\n").replace("\r", "\n")
+    expected = re.sub("[\x07\ufffe]", "", text.replace("\r\n", "\n").replace("\r", "\n"))  # signs that nobody sees can cut a name in two, so they go
     assert unescape(strings[int(value)] if held["A2"].get("t") == "s" else value) == expected
     shown = held["B2"].findtext(f"{{{S}}}v")
     assert held["B2"].findtext(f"{{{S}}}f") == "A2" and (shown is None or unescape(shown) == expected)  # None: Excel works it out
