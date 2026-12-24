@@ -302,6 +302,18 @@ class StyleClassifier:
 class HeaderClassifier:
     """Classifies column headers and PivotCache field names into semantic roles."""
 
+    @staticmethod
+    def _compile_keywords(keywords: Iterable[str]) -> tuple[re.Pattern[str], ...]:
+        patterns: list[re.Pattern[str]] = []
+        for raw in keywords:
+            kw = raw.lower()
+            if not kw:
+                continue
+            prefix = r"\b" if kw[0].isalnum() else ""
+            suffix = r"\b" if kw[-1].isalnum() else ""
+            patterns.append(re.compile(prefix + re.escape(kw) + suffix))
+        return tuple(patterns)
+
     def __init__(
         self,
         extra_financial: Iterable[str] = (),
@@ -309,10 +321,10 @@ class HeaderClassifier:
         extra_id: Iterable[str] = (),
         extra_pii: Iterable[str] = (),
     ) -> None:
-        self._financial = tuple(k.lower() for k in extra_financial) + _DEFAULT_FINANCIAL_KEYWORDS
-        self._non_financial = tuple(k.lower() for k in extra_non_financial) + _DEFAULT_NON_FINANCIAL_KEYWORDS
-        self._pseudonym_id = tuple(k.lower() for k in extra_id) + _DEFAULT_PSEUDONYM_ID_KEYWORDS
-        self._pii = tuple(k.lower() for k in extra_pii) + _DEFAULT_PII_KEYWORDS
+        self._financial = self._compile_keywords((*extra_financial, *_DEFAULT_FINANCIAL_KEYWORDS))
+        self._non_financial = self._compile_keywords((*extra_non_financial, *_DEFAULT_NON_FINANCIAL_KEYWORDS))
+        self._pseudonym_id = self._compile_keywords((*extra_id, *_DEFAULT_PSEUDONYM_ID_KEYWORDS))
+        self._pii = self._compile_keywords((*extra_pii, *_DEFAULT_PII_KEYWORDS))
 
     def classify_header(self, header_text: str) -> ColumnRole:
         """Determine the semantic role of a column header or PivotCache field name."""
@@ -322,8 +334,8 @@ class HeaderClassifier:
         if not norm:
             return ColumnRole.UNKNOWN
 
-        for kw in self._pii:
-            if kw in norm:
+        for pat in self._pii:
+            if pat.search(norm):
                 return ColumnRole.PII_TEXT
 
         if "amount" in norm or "sum of" in norm or "balance" in norm:
@@ -331,19 +343,19 @@ class HeaderClassifier:
 
         if norm in _EXACT_PSEUDONYM_ID_HEADERS:
             return ColumnRole.PSEUDONYM_ID
-        for kw in self._pseudonym_id:
-            if kw in norm:
+        for pat in self._pseudonym_id:
+            if pat.search(norm):
                 return ColumnRole.PSEUDONYM_ID
 
-        for kw in self._non_financial:
-            if kw in norm:
+        for pat in self._non_financial:
+            if pat.search(norm):
                 return ColumnRole.NON_FINANCIAL
 
         if norm in ("currency", "transaction currency", "global currency", "local currency", "curr"):
             return ColumnRole.NON_FINANCIAL
 
-        for kw in self._financial:
-            if kw in norm:
+        for pat in self._financial:
+            if pat.search(norm):
                 return ColumnRole.FINANCIAL
 
         return ColumnRole.UNKNOWN

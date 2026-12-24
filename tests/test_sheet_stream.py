@@ -129,8 +129,8 @@ def _build_accounting_xlsx(path: Path, *, with_macros: bool = False, with_model:
     pivot_def = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" r:id="rId1" refreshOnLoad="1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <cacheFields count="2">
-    <cacheField name="Full Name"><sharedItems><s v="Claire Tremblay"/><s v="Marc Gagnon"/></sharedItems></cacheField>
-    <cacheField name="Amount in USD"><sharedItems containsNumber="1" minValue="-1500.5" maxValue="1500.5"><n v="1500.5"/><n v="-1500.5"/></sharedItems></cacheField>
+    <cacheField name="Full Name"><sharedItems><s v="Claire Tremblay" u="1"/><s v="Marc Gagnon"/></sharedItems></cacheField>
+    <cacheField name="Amount in USD"><sharedItems containsNumber="1" minValue="-1500.5" maxValue="1500.5"><n v="1500.5" f="0"/><n v="-1500.5"/></sharedItems></cacheField>
   </cacheFields>
 </pivotCacheDefinition>"""
 
@@ -141,7 +141,7 @@ def _build_accounting_xlsx(path: Path, *, with_macros: bool = False, with_model:
 
     pivot_rec = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <pivotCacheRecords xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="2">
-  <r><x v="0"/><n v="1500.5"/></r>
+  <r><s v="Claire Tremblay / North"/><n v="1500.5"/></r>
   <r><x v="1"/><n v="-1500.5"/></r>
 </pivotCacheRecords>"""
 
@@ -262,7 +262,7 @@ def test_scale_mode_preserves_balance_formulas_and_security(tmp_path: Path) -> N
         numbers="scale", seed=42, known_names=["Boreal Freight Inc. | Boreal"],
         find_names=False, ocr=False,
     )
-    res2 = anonymize(
+    anonymize(
         src, dst2,
         numbers="scale", seed=42, known_names=["Boreal Freight Inc. | Boreal"],
         find_names=False, ocr=False,
@@ -271,7 +271,7 @@ def test_scale_mode_preserves_balance_formulas_and_security(tmp_path: Path) -> N
     assert dst1.read_bytes() == dst2.read_bytes()
     assert res1.report.replaced["NUMBER_MOVED"] == 2
     assert res1.report.replaced["REFERENCE"] == 2
-    assert any("Entries!E7" in line for line in res1.report.to_review)
+    assert any("Sheet1!E7" in line for line in res1.report.to_review)
     assert any("Comments" in line for line in res1.report.hidden_parts)
     assert any("Links to other files" in line for line in res1.report.hidden_parts)
     assert res1.report.pictures_covered
@@ -435,3 +435,16 @@ def test_cli_numbers_and_seed_flags(tmp_path: Path) -> None:
         e2 = float(cells["E2"].find(f"{{{NS_MAIN}}}v").text)
         e3 = float(cells["E3"].find(f"{{{NS_MAIN}}}v").text)
         assert e2 + e3 == pytest.approx(0.0, abs=1e-5)
+
+
+def test_header_classifier_word_boundaries() -> None:
+    """Short tokens like 'sin' and 'pin' must not misclassify Closing Balance or Shipping Cost."""
+    from anonymizit.engines.sheet_classify import ColumnRole, HeaderClassifier
+
+    hc = HeaderClassifier()
+    assert hc.classify_header("Closing Balance") == ColumnRole.FINANCIAL
+    assert hc.classify_header("Leasing Amount") == ColumnRole.FINANCIAL
+    assert hc.classify_header("Shipping Cost") == ColumnRole.FINANCIAL
+    assert hc.classify_header("SIN") == ColumnRole.PII_TEXT
+    assert hc.classify_header("Employee PIN") == ColumnRole.PSEUDONYM_ID
+

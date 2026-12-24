@@ -9,6 +9,7 @@ the written file for leaks).
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import html
 import io
@@ -30,7 +31,7 @@ from ..pictures import ReviewSheet, picture_id
 from ..pipeline import stop_on_leaks
 from ..report import Report
 from ..settings import Settings
-from .ooxml import MACRO_WORKBOOK, MAX_XML, WORKBOOK
+from .ooxml import MACRO_WORKBOOK, MAX_UNPACKED, MAX_XML, WORKBOOK
 from .sheet_classify import (
     NS_MAIN,
     PROTECTED_TOKENS,
@@ -61,7 +62,9 @@ _FORMULA_TAG_RE = re.compile(r"(<f\b[^>]*>)(.*?)(</f>)|<f\b[^/>]*/>", re.DOTALL)
 _VALUE_TAG_RE = re.compile(r"<v>([^<]*)</v>")
 _INLINE_T_RE = re.compile(r"(<t\b[^>]*>)(.*?)(</t>)", re.DOTALL)
 _SI_RE = re.compile(r"<si\b[^>]*>(.*?)</si>", re.DOTALL)
-_PIVOT_RECORD_CHILD_RE = re.compile(r"<([a-zA-Z]+)\b([^/>]*)(?:/>|>(.*?)</\1>)", re.DOTALL)
+_PIVOT_RECORD_CHILD_RE = re.compile(r'<([a-zA-Z]+)\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)(?:/>|>(.*?)</\1>)', re.DOTALL)
+_PIVOT_N_TAG_RE = re.compile(r'<n\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)(/>|>)', re.DOTALL)
+_PIVOT_S_TAG_RE = re.compile(r'<s\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)(/>|>)', re.DOTALL)
 _ATTR_V_RE = re.compile(r'\bv="([^"]*)"')
 _ATTR_MIN_RE = re.compile(r'\bminValue="([^"]*)"')
 _ATTR_MAX_RE = re.compile(r'\bmaxValue="([^"]*)"')
@@ -273,7 +276,7 @@ def _scan_sheet_headers_and_pii_indices(
     *,
     pseudonymize_ids: bool,
     max_header_rows: int = 15,
-) -> tuple[dict[str, ColumnRole], dict[str, str], dict[int, str]]:
+) -> tuple[dict[str, ColumnRole], dict[str, str], dict[str, int], dict[int, str]]:
     """Detect column roles from top rows and map PII shared-string indices to label kinds."""
     col_roles: dict[str, ColumnRole] = {}
     col_headers: dict[str, str] = {}
@@ -281,13 +284,15 @@ def _scan_sheet_headers_and_pii_indices(
     pii_ss_kinds: dict[int, str] = {}
 
     with zf.open(member) as f:
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         buf = ""
         rows_seen = 0
         while rows_seen < max_header_rows:
             chunk = f.read(65536)
             if not chunk:
+                buf += decoder.decode(b"", final=True)
                 break
-            buf += chunk.decode("utf-8", errors="replace")
+            buf += decoder.decode(chunk)
             while "</row>" in buf and rows_seen < max_header_rows:
                 row_xml, buf = buf.split("</row>", 1)
                 rows_seen += 1
@@ -362,12 +367,14 @@ def _scan_sheet_headers_and_pii_indices(
                             pass
 
         with zf.open(member) as f:
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
             buf = ""
             while True:
                 chunk = f.read(_STREAM_CHUNK_SIZE)
                 if not chunk:
+                    buf += decoder.decode(b"", final=True)
                     break
-                buf += chunk.decode("utf-8", errors="replace")
+                buf += decoder.decode(chunk)
                 last_end = buf.rfind("</row>")
                 if last_end == -1:
                     continue
@@ -376,7 +383,7 @@ def _scan_sheet_headers_and_pii_indices(
             if buf:
                 _collect(buf)
 
-    return col_roles, col_headers, pii_ss_kinds
+    return col_roles, col_headers, header_row_by_col, pii_ss_kinds
 
 
 def _patch_shared_strings(
@@ -419,9 +426,10 @@ def _patch_worksheet_stream(
     zf_in: zipfile.ZipFile,
     zf_out: zipfile.ZipFile,
     zip_info: zipfile.ZipInfo,
-    sheet_name: str,
+    safe_sheet_name: str,
     col_roles: dict[str, ColumnRole],
     col_headers: dict[str, str],
+    header_row_by_col: dict[str, int],
     style_classifier: StyleClassifier,
     header_classifier: HeaderClassifier,
     adapter: _FinderTextAdapter,
@@ -451,7 +459,7 @@ def _patch_worksheet_stream(
                     if consts and len(hardcoded_places) < 200:
                         rm = _ATTR_R_RE.search(attrs)
                         cref = f"{rm.group(1)}{rm.group(2)}" if rm else "?"
-                        hardcoded_places.append(f"{sheet_name}!{cref}")
+                        hardcoded_places.append(f"{safe_sheet_name}!{cref}")
                 if changed_text_map:
                     updated, repl_cnt = sync_formula_string_literals(raw_formula, changed_text_map)
                     if repl_cnt > 0:
@@ -474,8 +482,10 @@ def _patch_worksheet_stream(
         if cell_type == "inlineStr":
             rm = _ATTR_R_RE.search(attrs)
             col = rm.group(1) if rm else ""
+            row_num = int(rm.group(2)) if rm else 0
             crole = col_roles.get(col)
-            is_pii = crole == ColumnRole.PII_TEXT or (hide_details and crole == ColumnRole.PSEUDONYM_ID)
+            is_data_row = row_num > header_row_by_col.get(col, 1)
+            is_pii = is_data_row and (crole == ColumnRole.PII_TEXT or (hide_details and crole == ColumnRole.PSEUDONYM_ID))
             kind = "REFERENCE" if crole == ColumnRole.PSEUDONYM_ID else header_classifier.pii_kind(col_headers.get(col, ""))
             full_text = "".join(_xml_unescape(im.group(2)) for im in _INLINE_T_RE.finditer(body))
             if full_text:
@@ -526,12 +536,14 @@ def _patch_worksheet_stream(
     out_info = zipfile.ZipInfo(zip_info.filename, date_time=_ZIP_EPOCH)
     out_info.compress_type = zipfile.ZIP_DEFLATED
     with zf_in.open(zip_info, "r") as fin, zf_out.open(out_info, "w") as fout:
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         buf = ""
         while True:
             chunk = fin.read(_STREAM_CHUNK_SIZE)
             if not chunk:
+                buf += decoder.decode(b"", final=True)
                 break
-            buf += chunk.decode("utf-8", errors="replace")
+            buf += decoder.decode(chunk)
             last_end = buf.rfind("</row>")
             if last_end == -1:
                 continue
@@ -590,13 +602,17 @@ def _patch_pivot_cache_definition(
             inner = _ATTR_MAX_RE.sub(lambda am: f'maxValue="{s}"' if (s := _scale_num_str(am.group(1))) else am.group(0), inner)
 
             def _scale_n(nm_match: re.Match[str]) -> str:
-                scaled = _scale_num_str(nm_match.group(1))
+                attrs, close = nm_match.group(1), nm_match.group(2)
+                vm = _ATTR_V_RE.search(attrs)
+                if not vm:
+                    return nm_match.group(0)
+                scaled = _scale_num_str(vm.group(1))
                 if scaled is not None:
                     counters["pivot_numbers"] += 1
-                    return f'<n v="{scaled}"/>'
+                    return f"<n{attrs[: vm.start(1)]}{scaled}{attrs[vm.end(1) :]}{close}"
                 return nm_match.group(0)
 
-            inner = re.sub(r'<n\s+v="([^"]*)"\s*/>', _scale_n, inner)
+            inner = _PIVOT_N_TAG_RE.sub(_scale_n, inner)
 
         elif hide_details and role == ColumnRole.PSEUDONYM_ID:
             def _pseudo_id(raw: str) -> str | None:
@@ -609,23 +625,32 @@ def _patch_pivot_cache_definition(
                 return str(id_pseudonymizer.pseudonymize_int(int(v)))
 
             def _pseudo_n(nm_match: re.Match[str]) -> str:
-                pid = _pseudo_id(nm_match.group(1))
+                attrs, close = nm_match.group(1), nm_match.group(2)
+                vm = _ATTR_V_RE.search(attrs)
+                if not vm:
+                    return nm_match.group(0)
+                pid = _pseudo_id(vm.group(1))
                 if pid is not None:
                     counters["REFERENCE"] += 1
-                    return f'<n v="{pid}"/>'
+                    return f"<n{attrs[: vm.start(1)]}{pid}{attrs[vm.end(1) :]}{close}"
                 return nm_match.group(0)
 
-            inner = re.sub(r'<n\s+v="([^"]*)"\s*/>', _pseudo_n, inner)
+            inner = _PIVOT_N_TAG_RE.sub(_pseudo_n, inner)
             inner = _ATTR_MIN_RE.sub(lambda am: f'minValue="{p}"' if (p := _pseudo_id(am.group(1))) else am.group(0), inner)
             inner = _ATTR_MAX_RE.sub(lambda am: f'maxValue="{p}"' if (p := _pseudo_id(am.group(1))) else am.group(0), inner)
 
         # Always run string sharedItems through Finder (forced for PII/ID columns, pattern/known-name for others).
         force = role == ColumnRole.PII_TEXT or (hide_details and role == ColumnRole.PSEUDONYM_ID)
-        inner = re.sub(
-            r'<s\s+v="([^"]*)"\s*/>',
-            lambda sm: f'<s v="{_xml_escape(adapter.anonymize(_xml_unescape(sm.group(1)), force_pii=force, kind=kind))}"/>',
-            inner,
-        )
+
+        def _patch_s(sm: re.Match[str]) -> str:
+            attrs, close = sm.group(1), sm.group(2)
+            vm = _ATTR_V_RE.search(attrs)
+            if not vm:
+                return sm.group(0)
+            anon = _xml_escape(adapter.anonymize(_xml_unescape(vm.group(1)), force_pii=force, kind=kind))
+            return f"<s{attrs[: vm.start(1)]}{anon}{attrs[vm.end(1) :]}{close}"
+
+        inner = _PIVOT_S_TAG_RE.sub(_patch_s, inner)
         return open_tag + inner + close_tag
 
     return cf_re.sub(_patch_field, text).encode("utf-8"), field_meta
@@ -655,7 +680,8 @@ def _patch_pivot_cache_records_stream(
         def _patch_child(cm: re.Match[str]) -> str:
             nonlocal idx
             idx += 1
-            tag, attrs = cm.group(1), cm.group(2)
+            tag, attrs, child_body = cm.group(1), cm.group(2), cm.group(3)
+            tail = "/>" if child_body is None else f">{child_body}</{tag}>"
             role, kind = field_meta[idx] if idx < num_fields else (ColumnRole.UNKNOWN, "NAME")
 
             if tag == "n" and hide_details:
@@ -669,12 +695,12 @@ def _patch_pivot_cache_records_stream(
                 if role == ColumnRole.PSEUDONYM_ID and math.isfinite(val) and val == math.trunc(val) and val != 0.0:
                     pid = str(id_pseudonymizer.pseudonymize_int(int(val)))
                     counters["REFERENCE"] += 1
-                    return f"<n{attrs[: vm.start(1)]}{pid}{attrs[vm.end(1) :]}" + "/>"
+                    return f"<n{attrs[: vm.start(1)]}{pid}{attrs[vm.end(1) :]}{tail}"
                 if should_scale_number(val, NumberFormatKind.GENERAL, role):
                     factor = uniform_factor if (mode == "scale" and uniform_factor is not None) else rng.uniform(_SCALE_MIN, _SCALE_MAX)
                     scaled = _format_scaled_number(val * factor)
                     counters["pivot_numbers"] += 1
-                    return f"<n{attrs[: vm.start(1)]}{scaled}{attrs[vm.end(1) :]}" + "/>"
+                    return f"<n{attrs[: vm.start(1)]}{scaled}{attrs[vm.end(1) :]}{tail}"
                 return cm.group(0)
 
             if tag == "s":
@@ -684,7 +710,7 @@ def _patch_pivot_cache_records_stream(
                     force = role == ColumnRole.PII_TEXT or (hide_details and role == ColumnRole.PSEUDONYM_ID)
                     anon = adapter.anonymize(orig, force_pii=force, kind=kind)
                     if anon != orig:
-                        return f"<s{attrs[: vm.start(1)]}{_xml_escape(anon)}{attrs[vm.end(1) :]}" + "/>"
+                        return f"<s{attrs[: vm.start(1)]}{_xml_escape(anon)}{attrs[vm.end(1) :]}{tail}"
 
             return cm.group(0)
 
@@ -693,12 +719,14 @@ def _patch_pivot_cache_records_stream(
     out_info = zipfile.ZipInfo(zip_info.filename, date_time=_ZIP_EPOCH)
     out_info.compress_type = zipfile.ZIP_DEFLATED
     with zf_in.open(zip_info, "r") as fin, zf_out.open(out_info, "w") as fout:
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         buf = ""
         while True:
             chunk = fin.read(_STREAM_CHUNK_SIZE)
             if not chunk:
+                buf += decoder.decode(b"", final=True)
                 break
-            buf += chunk.decode("utf-8", errors="replace")
+            buf += decoder.decode(chunk)
             last_end = buf.rfind("</r>")
             if last_end == -1:
                 continue
@@ -751,9 +779,15 @@ def _patch_workbook_xml(raw_xml: bytes) -> bytes:
 
 def _clean_content_types(raw_xml: bytes, dropped_parts: set[str], strip_macros: bool) -> bytes:
     text = raw_xml.decode("utf-8", errors="replace")
-    for part in dropped_parts:
-        escaped = re.escape("/" + part.lstrip("/"))
-        text = re.sub(rf'<Override\b[^>]*PartName="{escaped}"[^>]*/>', "", text)
+    dropped_lower = {"/" + p.lstrip("/").lower() for p in dropped_parts}
+
+    def _keep_override(m: re.Match[str]) -> str:
+        pm = re.search(r'\bPartName="([^"]*)"', m.group(0))
+        if pm and pm.group(1).lower() in dropped_lower:
+            return ""
+        return m.group(0)
+
+    text = re.sub(r"<Override\b[^>]*(?:/>|>\s*</Override>)", _keep_override, text)
     if strip_macros:
         text = text.replace(MACRO_WORKBOOK, WORKBOOK)
     return text.encode("utf-8")
@@ -762,6 +796,7 @@ def _clean_content_types(raw_xml: bytes, dropped_parts: set[str], strip_macros: 
 def _clean_rels(rels_path: str, raw_xml: bytes, dropped_parts: set[str]) -> bytes:
     """Remove Relationship entries pointing to any part in `dropped_parts`."""
     base_dir = posixpath.dirname(posixpath.dirname(rels_path)) if "/_rels/" in rels_path else ""
+    dropped_lower = {posixpath.normpath(p.lstrip("/")).lower() for p in dropped_parts}
     text = raw_xml.decode("utf-8", errors="replace")
 
     def _keep_or_drop(m: re.Match[str]) -> str:
@@ -770,10 +805,10 @@ def _clean_rels(rels_path: str, raw_xml: bytes, dropped_parts: set[str]) -> byte
         if not tm or 'TargetMode="External"' in tag:
             return tag
         target = tm.group(1)
-        resolved = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(base_dir, target))
-        return "" if resolved in dropped_parts else tag
+        resolved = posixpath.normpath(target.lstrip("/")) if target.startswith("/") else posixpath.normpath(posixpath.join(base_dir, target))
+        return "" if resolved.lower() in dropped_lower else tag
 
-    return re.sub(r"<Relationship\b[^>]*/?>", _keep_or_drop, text).encode("utf-8")
+    return re.sub(r"<Relationship\b[^>]*(?:/>|>\s*</Relationship>)", _keep_or_drop, text).encode("utf-8")
 
 
 def _clean_media(name: str, data: bytes, settings: Settings, review: ReviewSheet, report: Report) -> bytes:
@@ -797,36 +832,32 @@ def _clean_media(name: str, data: bytes, settings: Settings, review: ReviewSheet
 
 
 def _check_stream(target: Path, finder: Finder) -> None:
-    """Re-open the written workbook and verify no replaced value leaked into core text parts."""
+    """Re-open the written workbook and stream-check all XML and .rels parts for leaks."""
     with zipfile.ZipFile(target, "r") as zf:
         for name in zf.namelist():
             stop_on_leaks(finder.leaks(name), "the name of a part")
-            if name in ("docProps/core.xml", "docProps/app.xml", "xl/workbook.xml") or (
-                name.startswith("xl/pivotCache/pivotCacheDefinition") and name.endswith(".xml")
-            ):
-                txt = zf.read(name).decode("utf-8", errors="replace")
-                stop_on_leaks(finder.leaks(txt), name)
-                stop_on_leaks(contact_left(txt), name)
-            elif name == "xl/sharedStrings.xml":
-                with zf.open(name) as f:
-                    buf = ""
-                    while True:
-                        chunk = f.read(_STREAM_CHUNK_SIZE)
-                        if not chunk:
-                            break
-                        buf += chunk.decode("utf-8", errors="replace")
-                        last_end = buf.rfind("</si>")
-                        if last_end == -1:
-                            continue
-                        seg = buf[: last_end + 5]
-                        buf = buf[last_end + 5 :]
-                        plain = "\n".join(_xml_unescape(tm.group(2)) for tm in _INLINE_T_RE.finditer(seg))
-                        stop_on_leaks(finder.leaks(plain), "sharedStrings.xml")
-                        stop_on_leaks(contact_left(plain), "sharedStrings.xml")
-                    if buf:
-                        plain = "\n".join(_xml_unescape(tm.group(2)) for tm in _INLINE_T_RE.finditer(buf))
-                        stop_on_leaks(finder.leaks(plain), "sharedStrings.xml")
-                        stop_on_leaks(contact_left(plain), "sharedStrings.xml")
+            lower = name.lower()
+            if not lower.endswith((".xml", ".rels")) or lower.startswith("xl/theme/"):
+                continue
+            with zf.open(name) as f:
+                decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                buf = ""
+                while True:
+                    chunk = f.read(_STREAM_CHUNK_SIZE)
+                    if not chunk:
+                        buf += decoder.decode(b"", final=True)
+                        break
+                    buf += decoder.decode(chunk)
+                    split_at = buf.rfind(">")
+                    if split_at == -1:
+                        continue
+                    seg = buf[: split_at + 1]
+                    buf = buf[split_at + 1 :]
+                    stop_on_leaks(finder.leaks(seg), name)
+                    stop_on_leaks(contact_left(seg), name)
+                if buf:
+                    stop_on_leaks(finder.leaks(buf), name)
+                    stop_on_leaks(contact_left(buf), name)
 
 
 def _write_entry(zf_out: zipfile.ZipFile, name: str, data: bytes) -> None:
@@ -857,6 +888,8 @@ def run(
         )
 
     with zipfile.ZipFile(source, "r") as zf_in:
+        if sum(info.file_size for info in zf_in.infolist()) > MAX_UNPACKED:
+            raise Unsupported("this workbook is too large once unpacked (over 1 GB)")
         names = set(zf_in.namelist())
 
         # 1. Refuse parts that cannot be safely cleaned in streaming mode.
@@ -867,6 +900,7 @@ def run(
 
         has_macros = any(_MACRO_PARTS_RE.search(n) for n in names)
         strip_macros = has_macros and settings.macros == "remove"
+        rewrite_macro_ct = settings.macros == "remove"
         if has_macros and not strip_macros:
             raise Unsupported(
                 "macros cannot be cleaned in streaming mode. Run again with --macros remove to strip them, "
@@ -921,23 +955,24 @@ def run(
         # 4. Pre-scan headers & PII shared-string indices across all sheets (including hidden).
         shared_strings = _load_shared_strings(zf_in)
         sheets = _parse_workbook_sheets(zf_in)
-        sheet_meta: dict[str, tuple[str, bool, dict[str, ColumnRole], dict[str, str]]] = {}
+        sheet_meta: dict[str, tuple[str, bool, dict[str, ColumnRole], dict[str, str], dict[str, int]]] = {}
         all_pii_ss_kinds: dict[int, str] = {}
         hidden_sheets = 0
 
-        for sheet_name, member, is_hidden in sheets:
+        for sheet_idx, (sheet_name, member, is_hidden) in enumerate(sheets, 1):
             if member not in names:
                 continue
             if is_hidden:
                 hidden_sheets += 1
-            col_roles, col_headers, pii_kinds = _scan_sheet_headers_and_pii_indices(
+            col_roles, col_headers, header_row_by_col, pii_kinds = _scan_sheet_headers_and_pii_indices(
                 zf_in,
                 member,
                 shared_strings,
                 header_classifier,
                 pseudonymize_ids=settings.hide_details,
             )
-            sheet_meta[member] = (sheet_name, is_hidden, col_roles, col_headers)
+            safe_name = f"Sheet{sheet_idx}"
+            sheet_meta[member] = (safe_name, is_hidden, col_roles, col_headers, header_row_by_col)
             for idx, kind in pii_kinds.items():
                 all_pii_ss_kinds.setdefault(idx, kind)
 
@@ -951,24 +986,25 @@ def run(
                 finder,
             )
 
-        # 6. Pre-process PivotCache definitions so field roles are ready for streaming pivotCacheRecords.
+        # 6. Pre-process ALL PivotCache definitions so field roles are ready for streaming pivotCacheRecords.
         pivot_def_to_rec = _map_pivot_def_to_records(zf_in)
         patched_pivot_defs: dict[str, bytes] = {}
         pivot_rec_meta: dict[str, list[tuple[ColumnRole, str]]] = {}
-        for def_path, rec_path in pivot_def_to_rec.items():
-            if def_path in names:
-                patched_def, meta = _patch_pivot_cache_definition(
-                    zf_in.read(def_path),
-                    header_classifier,
-                    adapter,
-                    id_pseudonymizer,
-                    settings,
-                    mode,
-                    rng,
-                    uniform_factor,
-                    counters,
-                )
-                patched_pivot_defs[def_path] = patched_def
+        for def_path in sorted(n for n in names if n.startswith("xl/pivotCache/pivotCacheDefinition") and n.endswith(".xml")):
+            patched_def, meta = _patch_pivot_cache_definition(
+                zf_in.read(def_path),
+                header_classifier,
+                adapter,
+                id_pseudonymizer,
+                settings,
+                mode,
+                rng,
+                uniform_factor,
+                counters,
+            )
+            patched_pivot_defs[def_path] = patched_def
+            rec_path = pivot_def_to_rec.get(def_path)
+            if rec_path:
                 pivot_rec_meta[rec_path] = meta
 
         # 7. Stream-write sanitized ZIP archive.
@@ -978,7 +1014,7 @@ def run(
                 if fname in dropped_parts:
                     continue
                 if fname == "[Content_Types].xml":
-                    _write_entry(zf_out, fname, _clean_content_types(zf_in.read(fname), dropped_parts, strip_macros))
+                    _write_entry(zf_out, fname, _clean_content_types(zf_in.read(fname), dropped_parts, rewrite_macro_ct))
                     continue
                 if fname.endswith(".rels"):
                     _write_entry(zf_out, fname, _clean_rels(fname, zf_in.read(fname), dropped_parts))
@@ -998,9 +1034,9 @@ def run(
                     report.add(report.hidden_parts, "Document properties")
                     continue
                 if fname in sheet_meta:
-                    sname, _, col_roles, col_headers = sheet_meta[fname]
+                    sname, _, col_roles, col_headers, header_row_by_col = sheet_meta[fname]
                     _patch_worksheet_stream(
-                        zf_in, zf_out, info, sname, col_roles, col_headers,
+                        zf_in, zf_out, info, sname, col_roles, col_headers, header_row_by_col,
                         style_classifier, header_classifier, adapter, id_pseudonymizer,
                         settings, mode, rng, uniform_factor, counters, hardcoded_places,
                     )

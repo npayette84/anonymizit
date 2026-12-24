@@ -41,7 +41,7 @@ CODE = re.compile(
     rf"|(?:{_NUMBERED}) (?:id|ids|code|codes|no|nos|num|number|numbers|nbr|n|acct|account|ref|reference)|(?:id|no|n|num|numero|code|ref|reference|number) (?:(?:de|du|d|of|the|la|l) )*(?:{_NUMBERED})s?"
 )
 # Explicit ERP/accounting ID headings where 4-digit codes (like Company Code 2355) are also sensitive IDs.
-SHORT_CODE = re.compile(r"(?:co code|company code|persno|pin|g l acct|g l s4 acct|g l ecc acct|g l account|gl acct|gl account|s4 acct|ecc acct)")
+SHORT_CODE = _words(r"co code|company code|persno|pin|g l acct|g l s4 acct|g l ecc acct|g l account|gl acct|gl account|s4 acct|ecc acct")
 # "3/15/2024", "15 mars 2024" and "12%" inside a formula. The dates and rates in the cells stay, so these have to stay too.
 DAY = re.compile(rf"\d{{1,4}}[-/.]\d{{1,2}}[-/.]\d{{1,4}}(?:[ T]\d\d?:\d\d(?::\d\d)?)?|\d{{1,2}}[ -](?:{MONTHS})\.?[ -,]*(?:\d{{2,4}})?|(?:{MONTHS})\.? \d{{1,2}}(?:,? \d{{4}})?|(?:{MONTHS})\.?[ -]\d{{2,4}}|\d+(?:[.,]\d+)? ?%", re.I)
 BIRTH = _words(r"birth(?!s\b)\w*|dob|d o b|born", r"naissance|naiss|nee? (?:e )?le|ddn|anniversaire")
