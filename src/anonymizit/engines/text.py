@@ -7,7 +7,6 @@ from pathlib import Path
 
 from ..errors import Unsupported
 from ..finders import Block, Finder
-from ..finders.patterns import contact_left
 from ..pipeline import stop_on_leaks
 from ..report import Report
 from ..settings import Settings
@@ -71,6 +70,6 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     if names:
         report.add(report.to_review, f"{names} capitalized words could be names nobody recognized. The review folder lists them.")
     stop_on_leaks(finder.leaks(result), "the text")
-    stop_on_leaks(contact_left(result), "the text")
+    stop_on_leaks(finder.contact_left(result), "the text")
     report.checked.append("The result was searched again for everything that was found")
     target.write_text(result, encoding="utf-8", newline="")

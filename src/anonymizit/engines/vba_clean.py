@@ -15,6 +15,7 @@ from itertools import pairwise
 
 from ..errors import AnonymizitError, Unsupported
 from ..finders import Block, Finder, courses, names, patterns
+from ..finders.keep import identifies
 from ..finders.base import merge
 from ..finders.engine import all_ordinary
 from ..labels import NAME_KINDS
@@ -385,7 +386,7 @@ class Macros:
 
     def _leaks(self, text: str) -> bool:
         held = PROGRAMS_INSIDE.sub("\ufffc", text)
-        return bool(self.finder.leaks(held)) or any(self.finder.leaks(way) or patterns.contact_left(way) for way in vba_secrets.readings(held))
+        return bool(self.finder.leaks(held)) or any(self.finder.leaks(way) or self.finder.contact_left(way) for way in vba_secrets.readings(held))
 
     def _is_escaped(self, text: str, around: Around) -> bool:
         """Bor%C3%A9al is a name in an address. Nothing can take it out of its signs, so the whole text goes. SQL and formulas have rules of their own."""
@@ -611,7 +612,7 @@ class Macros:
         return text if new is None else text.replace(digits, new.zfill(len(digits)) if digits.startswith("0") and digits.isdigit() else new)
 
     def _day(self, text: str, statement: Statement) -> str:
-        if about.is_birth(statement) and self.settings.hide_details:
+        if about.is_birth(statement) and self.settings.hides("dates"):
             return self._hide("DATE", text, "birth")
         self._note("kept")
         return text
@@ -688,7 +689,7 @@ class Macros:
             return text
         if not any(c.isalpha() for c in text):  # "520,000.50" and "4500 1234 5678 9010"
             new = Outside.word(self.outside, text)
-            many = new == text and sum(c.isdigit() for c in text) >= 3 and self.settings.hide_details
+            many = new == text and sum(c.isdigit() for c in text) >= 3 and (self.settings.hides("amounts", "numbers") or (self.settings.hide_details and sum(c.isdigit() for c in text) > 6))
             return self._hide("NUMBER", text, "moved") if many else new
         new = about.FILE_INSIDE.sub(lambda m: m[0] if m[0].casefold() in KNOWN_FILES else self._folder(m[0]), text)
         spans = self.finder.spans(new, cell=True)
@@ -724,6 +725,7 @@ class Macros:
         whole = value == value.to_integral_value()
         person = whole and value >= 100_000_000 and any(s.kind in {"PHONE", "CARD", "ID_NUMBER"} for s in patterns.always(about.plain(value)))
         name = self._words.get(around.named, around.named)
+        person = person or bool(self.settings.keep and self.settings.hide_details and whole and value >= 1000 and (identifies(name) or identifies(around.named)))
         if whole and value < 100 and not (value > 1 and suffix == "@") and not (value >= 10 and about.is_money(name)):
             self._small += 1
             self._keep_between(value, around, statement)
@@ -732,13 +734,13 @@ class Macros:
         in_cells = None if counts else self.outside.number(value)
         if in_cells is not None:
             self._fixed[value] = in_cells
-            if in_cells == value and self.settings.hide_details:
+            if in_cells == value and self.settings.hides("cell-numbers"):
                 self._note("kept")
             if value in self._turned:
                 self._note("turned")
             return in_cells
-        if not person and (not self.settings.hide_details or is_code or counts or about.says_little(value, around, statement, name)):
-            if self.settings.hide_details:
+        if not person and (not self.settings.hides("cell-numbers") or is_code or counts or about.says_little(value, around, statement, name)):
+            if self.settings.hides("cell-numbers"):
                 self._note("kept")
             self._keep_between(value, around, statement)
             return None
@@ -920,7 +922,7 @@ class Macros:
         return found
 
     def _date(self, text: str, statement: Statement) -> str:
-        if not self.settings.hide_details:
+        if not self.settings.hides("dates"):
             return text
         if about.is_birth(statement):
             day = re.search(r"(\d{1,2})([-/])(\d{1,2})[-/](\d{4})", text)
@@ -985,7 +987,7 @@ class Macros:
         for what, line in _SENTENCES.items():
             if self._lines[what]:
                 report.add(report.to_review, f"{line}: {self._places(what)}.")
-        if self._small and self.settings.hide_details:
+        if self._small and self.settings.hides("cell-numbers"):
             report.add(report.limits, f"{self._small} numbers below 100 stay in the macros.")
         if self.forms:
             report.add(report.to_review, f"{len(self.forms)} forms with their fields, texts and pictures were taken out. An empty stand-in has their name, so that the other macros still start. It holds nothing, and what a form did is gone.")
@@ -1058,7 +1060,7 @@ def check(data: bytes, finder: Finder) -> None:
                     texts += [token.text, *vba_secrets.readings(token.text)]
         text = "\n\ufffc\n".join(dict.fromkeys(texts))
         stop_on_leaks(finder.leaks(text), "a macro")
-        stop_on_leaks(patterns.contact_left(text), "a macro")
+        stop_on_leaks(finder.contact_left(text), "a macro")
     stop_on_leaks(_in_bytes(data.lower(), finder, project.codec), "the bytes of the macros")
 
 

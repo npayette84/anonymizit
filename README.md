@@ -28,6 +28,7 @@ Call PERSON_1 at PHONE_1 or EMAIL_1 with questions.
 
 - **Many file types:** Word, PowerPoint, Excel, PDF, scans, images, text (`.txt` and `.md`) and video.
 - **Consistent labels:** the same person or company gets the same label throughout a file, and across all the files in one run.
+- **You choose what stays:** keep amounts, dates or other kinds of detail readable, or one exact value at a time.
 - **Finds names you didn't list,** using local language models (spaCy, Presidio and GLiNER).
 - **Spreadsheets that still work:** amounts are changed, but formulas, pivot tables and macros are kept.
 - **Real removal in PDFs:** the text is deleted from the file, not just covered with a black box.
@@ -97,15 +98,23 @@ In Word, PowerPoint, Excel and text files, each value is replaced with a label. 
 
 | | By default | To change it |
 |---|---|---|
-| Names of people, companies, places and products | Replaced | |
-| Emails, phone numbers, addresses, ID and card numbers | Replaced | |
-| Job titles, amounts, percentages, dates, headcounts, reference numbers in documents | Replaced | `--keep-details` leaves them in |
-| Amounts in spreadsheet cells | Changed to other amounts | `--keep-details` leaves them in |
+| Names of people, companies, places and products | Replaced | `--keep-value` keeps one exact value |
+| Emails, phone numbers, addresses, ID and card numbers | Replaced | `--keep-value` keeps one exact value |
+| Job titles, amounts, percentages, dates, headcounts, reference numbers in documents | Replaced | `--keep` keeps one kind, `--keep-details` keeps them all |
+| Amounts in spreadsheet cells | Changed to other amounts | `--keep cell-numbers` |
 | Dates, percentages and rates in spreadsheet cells | **Not changed**, see [Spreadsheets](docs/spreadsheets.md) | |
 | Images inside documents, such as logos | Covered | `--keep-picture CODE` |
 | QR codes and barcodes | Covered | |
 | Metadata, comments, tracked changes and hidden text | Removed | |
 | Hidden slides, sheets, rows and columns | Anonymized, but still in the file | |
+
+For example, this keeps amounts and years readable and replaces everything else:
+
+```bash
+anonymizit contract.docx -o out/contract.docx --keep amounts --keep periods
+```
+
+[Choosing what stays](docs/choosing-what-stays.md) lists all the choices and what to watch out for.
 
 ### Options
 
@@ -113,7 +122,9 @@ In Word, PowerPoint, Excel and text files, each value is replaced with a label. 
 |---|---|
 | `-o`, `--output` | Output file, or a folder if there are several files |
 | `--name NAME`, `--known FILE` | Names that must always be replaced |
-| `--keep-details` | Keep job titles, amounts, dates and reference numbers |
+| `--keep KIND` | Keep one kind of detail, such as `amounts` or `dates` |
+| `--keep-value VALUE` | Keep one exact value |
+| `--keep-details` | Keep all details: job titles, amounts, dates, reference numbers and more |
 | `--text label\|remove\|box` | What to put in place of the text. The default is a label |
 | `--review FOLDER` | Save possible names and covered images for you to check |
 | `--keep-picture CODE` | Keep an image you've checked |
@@ -154,6 +165,7 @@ Real documents are messier than invented ones, so try it on a few of your own be
 
 ## Documentation
 
+- [Choosing what stays](docs/choosing-what-stays.md): keeping some details readable
 - [Spreadsheets](docs/spreadsheets.md): how amounts are changed, pivot tables, macros and old `.xls` files
 - [Videos](docs/videos.md): faces, logos, text on screen and voices
 - [Accuracy](docs/accuracy.md): what was tested and what was missed

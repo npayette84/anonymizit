@@ -83,6 +83,8 @@ def corrected(text: str, spans: list[Span], courses: set[tuple[str, str]], can_b
         wrong += [m for m in codes if not m["gap"] and m.span() in whole and m not in wrong and not _DEFINED.match(text, m.end())]
     if not wrong:
         return spans
+    if not details:
+        spans = [s for s in spans if not (s.detail and any(m.start() <= s.start and s.end <= m.end() for m in wrong))]
     out = []
     for span in spans:
         inside = [m for m in wrong if m.start() < span.end and span.start < m.end()]
@@ -91,5 +93,5 @@ def corrected(text: str, spans: list[Span], courses: set[tuple[str, str]], can_b
     if details:
         # A name that still holds the number keeps its own label.
         left = [s for s in out if s.kind in NAME_KINDS]
-        out += [Span(m.start(), m.end(), "REFERENCE", 71, m.group()) for m in wrong if not any(s.start < m.end() and m.start() < s.end for s in left)]
+        out += [Span(m.start(), m.end(), "REFERENCE", 71, m.group(), detail="courses") for m in wrong if not any(s.start < m.end() and m.start() < s.end for s in left)]
     return out

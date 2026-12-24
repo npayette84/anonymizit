@@ -15,7 +15,7 @@ from .errors import AnonymizitError
 from .finders import Finder
 from .labels import NAME_KINDS
 from .pipeline import VIDEOS, anonymize, result_suffix
-from .settings import FACE_MODES, GAP_MODES, MACRO_MODES, TEXT_MODES, VOICE_MODES, Settings
+from .settings import FACE_MODES, GAP_MODES, KEEP, MACRO_MODES, TEXT_MODES, VOICE_MODES, Settings
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -25,7 +25,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--known", type=Path, metavar="FILE", help="names that must always go, one per line, aliases split by |")
     parser.add_argument("--name", action="append", default=[], metavar="NAME", help="one such name, can be repeated")
     parser.add_argument("--text", choices=TEXT_MODES, default="label", help="what takes the place of a finding (default: label)")
-    parser.add_argument("--keep-details", action="store_true", help="leave job titles, amounts, dates and reference numbers in")
+    parser.add_argument("--keep-details", action="store_true", help="leave job titles, amounts, dates and reference numbers in, all of --keep at once")
+    parser.add_argument("--keep", action="append", default=[], choices=KEEP, metavar="KIND", help="leave one kind of detail in, can be repeated: " + ", ".join(KEEP))
+    parser.add_argument("--keep-value", action="append", default=[], metavar="VALUE", help='leave this exact value in, also a name, can be repeated: "Phase 2"')
     parser.add_argument("--keep-picture", action="append", default=[], metavar="CODE", help="keep a picture you reviewed, can be repeated")
     parser.add_argument("--review", type=Path, metavar="FOLDER", help="write thumbnails of covered pictures here. They are originals: keep them private")
     parser.add_argument("--gaps", choices=GAP_MODES, default="compared", help="workbooks: compared keeps gaps like budget against actual and lets profits move, all keeps the real profits too (default: compared)")
@@ -48,7 +50,7 @@ def _finder(args: argparse.Namespace) -> Finder:
         known += args.known.read_text(encoding="utf-8-sig").splitlines()
     return Finder(
         Settings(
-            text=args.text, hide_details=not args.keep_details, known_names=known, keep_pictures=set(args.keep_picture),
+            text=args.text, hide_details=not args.keep_details, keep=set(args.keep), keep_values=args.keep_value, known_names=known, keep_pictures=set(args.keep_picture),
             review_folder=args.review, find_names=False if args.no_models else "auto",
             gaps=args.gaps, macros=args.macros, voice=args.voice, faces=args.faces, logos=args.logo, cover=args.cover, silence=args.silence,
         )

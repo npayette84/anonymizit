@@ -15,7 +15,8 @@ from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
 from pdfminer.pdfpage import PDFPage
 from pdfminer.pdftypes import list_value, num_value, resolve1
 
-from ..finders.patterns import MONEY_CONTEXT
+from ..finders.keep import is_birth, is_personal
+from ..finders.patterns import DATE, MONEY_CONTEXT
 
 
 @dataclass
@@ -276,16 +277,19 @@ def _blocks(layout, matrix) -> list[TextBlock]:
 
     def about(row) -> str:
         """The nearest words above a column of numbers and at the start of its row."""
-        above = [o for o in lines if o.y0 >= row.y1 - 1 and o.x0 < row.x1 and o.x1 > row.x0 and MONEY_CONTEXT.search(o.get_text())]
+        above = [o for o in lines if o.y0 >= row.y1 - 1 and o.x0 < row.x1 and o.x1 > row.x0]
         beside = [o for o in lines if o is not row and o.x1 <= row.x0 and abs((o.y0 + o.y1) - (row.y0 + row.y1)) < row.height]
-        near = [min(above, key=lambda o: o.y0 - row.y1).get_text()] if above else []
+        # "Price" stands over "per unit", and both count.
+        said = [[o for o in above if says(o.get_text())] for says in (MONEY_CONTEXT.search, is_personal, is_birth)]
+        near = list(dict.fromkeys(min(some, key=lambda o: o.y0 - row.y1).get_text() for some in said if some))
         return " | ".join(t.strip() for t in near + [o.get_text() for o in sorted(beside, key=lambda o: o.x0)[:1]])[:200]
 
     out = []
     for text, chars, rows in groups:
         numeric = bool(re.fullmatch(r"[\s\d.,'’$€£%()\-\u00a0\u202f]+", text)) and any(c.isdigit() for c in text)
         level = [[c for c in row if isinstance(c, LTChar) and not _angle(c)] for row in rows]
-        out.append(TextBlock(text, about(rows[0]) if numeric else "", chars, matrix, level))
+        near = about(rows[0]) if numeric or DATE.match(text.strip()) else ""
+        out.append(TextBlock(text, near if numeric or is_birth(near) else "", chars, matrix, level))
     return out
 
 

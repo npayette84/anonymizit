@@ -13,6 +13,7 @@ from lxml import etree
 from ..finders import Block, Finder, Span
 from ..finders.base import merge
 from ..finders.engine import all_ordinary
+from ..finders.keep import is_birth, is_personal
 from ..labels import NAME_KINDS, plain
 from ..report import Report
 from ..settings import Settings
@@ -177,6 +178,7 @@ class Texts:
         self.named = Names(workbook, remembered, usual).kinds
         self.captions = captions - self.named.keys()  # what Excel calls the groups of a pivot table
         self._contexts: dict[str, set[str]] = defaultdict(set)
+        self._personal_from: dict[tuple[int, int], tuple[int, str] | None] = {}  # where a column begins to be about somebody's numbers
         self._known: dict[str, list[Span]] = {}
         self._shapes: dict[str, str] = {}  # "North*", and what it reads now
         self._same: dict[str, str] = {}  # in small letters: how the text reads now
@@ -199,7 +201,16 @@ class Texts:
         self.heads: dict[tuple[int, int, int], str] = {}  # a head of a table has to read like the column of the table
 
     def _context(self, sheet: int, row: int, column: int) -> str:
-        return " | ".join(text for text in (self.labels.above((sheet, row, column)), self.labels.left((sheet, row, column))) if text)[:200]
+        cell = (sheet, row, column)
+        near = " | ".join(text for text in (self.labels.above(cell), self.labels.left(cell)) if text)[:200]
+        if not self.settings.keep or not self.settings.hide_details:
+            return near
+        # "SIN" at the top of a column counts for every row, also when the texts between are numbers.
+        if (sheet, column) not in self._personal_from:
+            rows = self.labels.texts_below(sheet, column)
+            self._personal_from[sheet, column] = next(((at, text) for at, text in rows if len(text) <= 40 and (is_personal(text) or is_birth(text))), None)
+        head = self._personal_from[sheet, column]
+        return f"{head[1]} | {near}" if head and head[0] < row else near
 
     def says_nothing(self, text: str) -> bool:
         """For the text of a cell. "21-30" is a group where a pivot table says so, and a reference everywhere else."""
@@ -224,7 +235,7 @@ class Texts:
     def learn_names(self) -> None:
         """Before the finder reads: a name in a list of customers is a name everywhere."""
         for text, kind in self.named.items():
-            if kind == "JOB_TITLE" and not self.settings.hide_details:
+            if (kind == "JOB_TITLE" and not self.settings.hides("job-titles")) or self.finder.keeps(text):
                 continue
             value = text.strip()
             if kind in NAME_KINDS and (not all_ordinary(value) or _is_a_title(value)):
@@ -240,9 +251,12 @@ class Texts:
             return []
         if text not in self._known:
             contexts = sorted(self._contexts.get(text, {""}))
-            found = max((self.finder.spans(text, context, cell=True) for context in contexts), key=lambda spans: sum(s.end - s.start for s in spans))
+            # "5,100" typed as a text: a formula can count with it like with any other number of a cell. Not when it stands under "SIN".
+            a_number = not self.settings.hides("cell-numbers") and _AMOUNT_AS_TEXT.fullmatch(text) and (not self.settings.hide_details or not any(map(is_personal, contexts)))
+            but = frozenset({"AMOUNT", "NUMBER"} if a_number else ())
+            found = max((self.finder.spans(text, context, cell=True, but=but) for context in contexts), key=lambda spans: sum(s.end - s.start for s in spans))
             kind = self.named.get(text)
-            if kind and (kind != "JOB_TITLE" or self.settings.hide_details):
+            if kind and (kind != "JOB_TITLE" or self.settings.hides("job-titles")) and not self.finder.keeps(text):
                 start = len(text) - len(text.lstrip())
                 end = start + len(text.strip())
                 if not any(s.start <= start and s.end >= end for s in found):
@@ -307,7 +321,7 @@ class Texts:
             shape = _AMOUNT_AS_TEXT.fullmatch(text)
             if shape and not self._code(text) and any(s.kind in {"AMOUNT", "NUMBER"} for s in self.spans(text)):
                 digits = shape["n"].replace(",", "")
-                value = Decimal(digits) * Decimal(repr(round(chance.uniform(0.55, 1.6), 3)))
+                value = Decimal(digits) * Decimal(repr(round(chance.choice((chance.uniform(0.55, 0.95), chance.uniform(1.05, 1.6))), 3)))
                 places = len(digits.partition(".")[2])
                 self._same[text.casefold()] = shape["a"] + (f"{value:,.{places}f}" if "," in shape["n"] else f"{value:.{places}f}") + shape["z"]
                 self._moved.add(text)

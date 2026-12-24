@@ -104,6 +104,10 @@ class Labels:
     def left(self, cell: Cell) -> str:
         return self._before(self._left[cell[0]].get(cell[1], []), cell[2])
 
+    def texts_below(self, sheet: int, column: int) -> list[tuple[int, str]]:
+        """All texts of a column with their rows, from the top."""
+        return self._above[sheet].get(column, [])
+
     def heading(self, cell: Cell) -> str:
         """The nearest text above that stands in a row of heads. A title or the name of a section stands alone in its row."""
         items, left = self._above[cell[0]].get(cell[2], []), self._left[cell[0]]
