@@ -385,31 +385,42 @@ def test_numbers_in_texts_leave_a_number_typed_as_a_text_alone(tmp_path):
     assert rows[1][1].isdigit() and rows[3][1] == "15200" and result.report.kept["amounts of money in texts"] == 0
 
 
-def test_a_second_table_below_has_its_own_headings(tmp_path):
+def test_every_code_under_a_heading_over_contracts_stays(tmp_path):
     book = openpyxl.Workbook()
-    for row in [["Name", "Employee ID"], ["Anna", "48213"], [None, None], ["Deal", "Contract no."], ["North", "C-2024-311"], ["South", "C-2024-312"], [None, None], ["Name", "Badge"], ["Eva", "EB-2024-31"]]:
+    for row in [["Name", "Contract no."], ["North", "C-2024-311"], ["South", "C-2024-312"], ["West", "C-2024-313"]]:
         book.active.append(row)
     book.save(tmp_path / "in.xlsx")
-    rows = cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references", "numbers", "cell-numbers"}).output)
-    assert [row[1] for row in rows[4:6]] == ["C-2024-311", "C-2024-312"] and rows[1][1] != "48213" and rows[8][1] != "EB-2024-31"
+    rows = cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references"}).output)
+    assert [row[1] for row in rows[1:]] == ["C-2024-311", "C-2024-312", "C-2024-313"]
 
 
 @pytest.mark.parametrize("column", [
     ["Medical record", "File no.", "A-2024-311", "A-2024-312"],
+    ["Medical record", "(confidential)", "File no.", "48213", "48214"],
     ["Student", "File #", "48213", "48214"],
     ["Contract no.", "C1", None, "Candidate no.", "EB-2024-31", "EB-2024-32"],
+    ["Contract no.", "C1", None, "EB-2024-31", "EB-2024-32"],
     ["Contract no.", "C1", "Nurse", "48213", "48214"],
+    ["Contract no.", "C1", "Nurses 2024", "EB-2024-31", "EB-2024-32"],
+    ["Contract no.", "C1", 2024, "EB-2024-31", "EB-2024-32"],
+    ["Contract no.", "C1", "Employee identification number (as of January 1, 2024)", "EB-2024-31", "EB-2024-32"],
     ["Files", "Volunteer", "AB-2024-13", "48214"],
     ["Employee ID", "48213", "Contract no.", "C1", "Date of birth", "4 March 1980", "Employee ID", "48216", "48217"],
     ["Employee ID", "48213", "Contract no.", "C1", "Nurse", "48216", "48217"],
 ])
-def test_a_heading_over_contracts_ends_where_another_text_begins(tmp_path, column):
+def test_a_heading_over_contracts_ends_with_its_codes(tmp_path, column):
     book = openpyxl.Workbook()
     for value in column:
         book.active.append(["x", value])
     book.save(tmp_path / "in.xlsx")
     rows = cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references"}).output)
-    assert not [value for value in column if value and value != "C1" and re.search(r"\d", value) and value in str(rows)]
+    assert not [value for value in column if re.fullmatch(r"(?:E?[AB]-2024-|48)\d+", str(value)) and value in [row[1] for row in rows]]
+
+
+def test_a_kept_name_does_not_reach_over_an_empty_line(tmp_path):
+    (tmp_path / "in.txt").write_text("Present:\nAnna\n\nRoy\nPaul\n")
+    out = anonymize(tmp_path / "in.txt", tmp_path / "out.txt", find_names=False, known_names=["person: Anna Tremblay", "person: Roy Martin"], keep_values=["Anna Roy"]).output.read_text()
+    assert "Anna" not in out and "Roy" not in out
 
 
 @pytest.mark.parametrize("line", ["On 4 March 2024 we met Quill Demo\nInc. Badge number:", "The people who came to the meeting yesterday work at Quill Demo\nInc. Employee number:"])

@@ -34,6 +34,7 @@ _LOOK = re.compile(r"(?:[#0?.,%$€£ ()/:;_*+ymdhsYMDHS-]|AM/PM)+")
 _SIGN = re.compile(r"<=|>=|<>|[=<>]")
 _NUMBER = re.compile(r"[\s\d.,-]*")
 _AMOUNT_AS_TEXT = re.compile(r"(?P<a>\s*[$€£]?\s?-?)(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?|\d+\.\d+)(?P<z>\s*[$€£]?\s*)", re.ASCII)
+_A_CODE = re.compile(r"\s*[A-Za-z]{0,5}[-/.]?\d[\w/.-]*\s*")  # C-2024-311
 _LONGEST_LIST = 257  # with its quotes
 _LONGEST = {"promptTitle": 32, "errorTitle": 32, "error": 225}
 _COUNTS = {"<", ">", "<=", ">=", "+", "-", "*", "/", "^", "%"}
@@ -214,26 +215,28 @@ class Texts:
         return f"{head} | {near}" if head else near
 
     def _read_heads(self, sheet: int, column: int) -> list[tuple[int, str]]:
-        """From which row on what counts. A heading about people counts to the end, but for the tables of contracts or invoices below it."""
+        """From which row on what counts.
+
+        A heading about people counts to the end, also in another table further down. One over contracts or invoices
+        only counts where no such heading is above it, and as far as code follows on code.
+        """
         heads: list[tuple[int, str]] = []
-        people = before = ""
-        deals = False
+        people, last = "", None  # last: the row of the last code below a heading over contracts
         for n, (at, text) in enumerate(self.labels.texts_below(sheet, column)):
             short = len(text) <= 40
-            if short and (is_personal(text) or is_birth(text)):
-                if (is_personal(text) and not is_personal(people)) or (is_birth(text) and not is_birth(people)):
-                    people = f"{people} | {text}" if people else text
+            if short and ((is_personal(text) and not is_personal(people)) or (is_birth(text) and not is_birth(people))):
+                people = f"{people} | {text}" if people else text
                 heads.append((at, people))
-                deals = False
-            # "File no." right under "Medical record" is the second line of one heading. And a lone "Contract" can be one of the
-            # values, so further down only "Contract no." begins another table.
-            elif short and is_over_deals(text, numbered=n > 0) and not (is_personal(before) or is_birth(before)):
+            elif people:
+                continue
+            elif short and is_over_deals(text, numbered=n > 0):  # a lone "Contract" further down can be one of the values
                 heads.append((at, text))
-                deals = True
-            elif deals and not re.search(r"\d", text):
-                heads.append((at, people))
-                deals = False
-            before = text
+                last = at
+            elif last is not None and at == last + 1 and _A_CODE.fullmatch(text):
+                last = at
+            elif last is not None:
+                heads.append((last, ""))
+                last = None
         return heads
 
     def says_nothing(self, text: str) -> bool:

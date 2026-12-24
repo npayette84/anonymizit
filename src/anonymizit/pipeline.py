@@ -103,7 +103,7 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
     elif not finder.uses_gliner:
         missing = "job titles and company names" if settings.hides("job-titles") else "company names"
         report.add(report.limits, f"The GLiNER model was not used, so unusual {missing} can remain. See README.")
-    finder.stayed = set()
+    finder.start_file()
     output.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(suffix=suffix, dir=output.parent)
     os.close(handle)

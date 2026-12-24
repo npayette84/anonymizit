@@ -29,6 +29,8 @@ _PERIOD = re.compile(
     re.I,
 )
 
+_NO_CURRENCY = str.maketrans("$€£", "   ")
+
 
 def all_ordinary(value: str) -> bool:
     """Without a dictionary a word counts as a name: replacing one too many is better than leaving one."""
@@ -91,9 +93,14 @@ class Finder:
         self._stays = re.compile(rf"(?<!\w)(?<!\w[-./\\,@:])(?<![^\WldcjmnstuLDCJMNSTU]['’])(?:{values})(?!\w|[-./\\,@:]\w)") if values else None
         self._kept: dict[Block, list[Span]] = {}
         self.stayed: set[tuple[str, str]] = set()  # which setting, and what it left. The report only says how many
+        self._shown: tuple[int, str, str] = (0, "", "")  # the same as one text, for shown_anyway
         self._personal: set[str] = set()  # numbers that belong to somebody, wherever they stand
         self._explained: set[str] = set()  # codes that were called a contract, an invoice or the like
         self._add_known()
+
+    def start_file(self) -> None:
+        """What stayed is counted for each file."""
+        self.stayed, self._shown = set(), (0, "", "")
 
     def _want_models(self) -> bool:
         want = self.settings.find_names
@@ -397,6 +404,10 @@ class Finder:
 
         "March 2024" was replaced in one place, and "4 March 2024" stays in another. A PDF can also cut a kept name in two.
         """
-        bare = str.maketrans("$€£", "   ")
-        value = f" {' '.join(plain(value).translate(bare).split())} "
-        return any((which == "values" or kind in CHANCE_KINDS) and value in f" {' '.join(whole.translate(bare).split())} " for which, whole in self.stayed)
+        def spaced(text: str) -> str:
+            return f" {' '.join(text.translate(_NO_CURRENCY).split())} "
+
+        if self._shown[0] != len(self.stayed):  # it only grows while a file is read
+            chosen, others = ("\n".join(spaced(whole) for which, whole in self.stayed if (which == "values") is wanted) for wanted in (True, False))
+            self._shown = len(self.stayed), chosen, others
+        return spaced(plain(value)) in self._shown[1] or (kind in CHANCE_KINDS and spaced(plain(value)) in self._shown[2])
