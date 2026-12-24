@@ -34,7 +34,7 @@ _LOOK = re.compile(r"(?:[#0?.,%$€£ ()/:;_*+ymdhsYMDHS-]|AM/PM)+")
 _SIGN = re.compile(r"<=|>=|<>|[=<>]")
 _NUMBER = re.compile(r"[\s\d.,-]*")
 _AMOUNT_AS_TEXT = re.compile(r"(?P<a>\s*[$€£]?\s?-?)(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?|\d+\.\d+)(?P<z>\s*[$€£]?\s*)", re.ASCII)
-_A_CODE = re.compile(r"\s*[A-Za-z]{0,5}[-/.]?\d[\w/.-]*\s*")  # C-2024-311
+_A_CODE = re.compile(r"\s*(?P<letters>[A-Za-z]{0,5})[-/.]?\d[\w/.-]*\s*")  # C-2024-311
 _LONGEST_LIST = 257  # with its quotes
 _LONGEST = {"promptTitle": 32, "errorTitle": 32, "error": 225}
 _COUNTS = {"<", ">", "<=", ">=", "+", "-", "*", "/", "^", "%"}
@@ -217,26 +217,32 @@ class Texts:
     def _read_heads(self, sheet: int, column: int) -> list[tuple[int, str]]:
         """From which row on what counts.
 
-        A heading about people counts to the end, also in another table further down. One over contracts or invoices
-        only counts where no such heading is above it, and as far as code follows on code.
+        A heading about people counts to the end, also in another table further down. One over contracts or invoices only
+        counts where nothing about people is above it, and as far as code follows on code of the same kind.
         """
         heads: list[tuple[int, str]] = []
-        people, last = "", None  # last: the row of the last code below a heading over contracts
+        people = ""
+        letters: str | None = None  # those of the first code
+        last = None  # the row of the last code below a heading over contracts
+        somebody = False
         for n, (at, text) in enumerate(self.labels.texts_below(sheet, column)):
-            short = len(text) <= 40
-            if short and ((is_personal(text) and not is_personal(people)) or (is_birth(text) and not is_birth(people))):
-                people = f"{people} | {text}" if people else text
-                heads.append((at, people))
-            elif people:
-                continue
-            elif short and is_over_deals(text, numbered=n > 0):  # a lone "Contract" further down can be one of the values
-                heads.append((at, text))
-                last = at
-            elif last is not None and at == last + 1 and _A_CODE.fullmatch(text):
-                last = at
-            elif last is not None:
+            code = _A_CODE.fullmatch(text)
+            if last is not None:
+                if at == last + 1 and code and letters in {None, code["letters"]}:
+                    last, letters = at, code["letters"]
+                    continue
                 heads.append((last, ""))
                 last = None
+            about_people, birth = is_personal(text), is_birth(text)
+            if len(text) > 40:
+                somebody = somebody or about_people or birth  # too long for a heading, and still a reason to look twice
+            elif (about_people and not is_personal(people)) or (birth and not is_birth(people)):
+                people = f"{people} | {text}" if people else text
+                heads.append((at, people))
+            # A lone "Contract" further down can be one of the values. And "File no." beside "Patient" is about somebody.
+            elif not people and not somebody and is_over_deals(f"{self.labels.left((sheet, at, column))} | {text}", text, numbered=n > 0):
+                heads.append((at, text))
+                last, letters = at, None
         return heads
 
     def says_nothing(self, text: str) -> bool:

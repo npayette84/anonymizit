@@ -405,6 +405,10 @@ def test_every_code_under_a_heading_over_contracts_stays(tmp_path):
     ["Contract no.", "C1", 2024, "EB-2024-31", "EB-2024-32"],
     ["Contract no.", "C1", "Employee identification number (as of January 1, 2024)", "EB-2024-31", "EB-2024-32"],
     ["Files", "Volunteer", "AB-2024-13", "48214"],
+    ["Contract no.", "C1", None, "EB-2024-31 (permit)", "48213 (badge)", "48214 - employee"],
+    ["Contract no.", "C1", "EB-2024-31, born 1980"],
+    ["Contract no.", "C1", "Nurse-2024", "EB-2024-31", "EB-2024-32"],
+    ["Contract no.", "1", "Ward3", "EB-2024-31", "EB-2024-32"],
     ["Employee ID", "48213", "Contract no.", "C1", "Date of birth", "4 March 1980", "Employee ID", "48216", "48217"],
     ["Employee ID", "48213", "Contract no.", "C1", "Nurse", "48216", "48217"],
 ])
@@ -414,7 +418,18 @@ def test_a_heading_over_contracts_ends_with_its_codes(tmp_path, column):
         book.active.append(["x", value])
     book.save(tmp_path / "in.xlsx")
     rows = cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references"}).output)
-    assert not [value for value in column if re.fullmatch(r"(?:E?[AB]-2024-|48)\d+", str(value)) and value in [row[1] for row in rows]]
+    assert not [value for value in column if (code := re.match(r"(?:E?[AB]-2024-|48)\d+", str(value))) and code[0] in str(rows)]
+
+
+@pytest.mark.parametrize("beside, heads", [("Patient", ["File no."]), ("Patients", ["Case number"]), ("x", ["Employee identification number (as of January 1, 2024)", "File no."])])
+def test_a_file_of_somebody_is_no_contract(tmp_path, beside, heads):
+    """The first code below was always read as the one of the file. The others are not."""
+    book = openpyxl.Workbook()
+    for row in [*([beside, head] for head in heads), ["Eva", "A-2024-311"], ["Al", "A-2024-312"], ["Bo", "A-2024-313"]]:
+        book.active.append(row)
+    book.save(tmp_path / "in.xlsx")
+    rows = cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references"}).output)
+    assert "A-2024-312" not in str(rows) and "A-2024-313" not in str(rows)
 
 
 def test_a_kept_name_does_not_reach_over_an_empty_line(tmp_path):
