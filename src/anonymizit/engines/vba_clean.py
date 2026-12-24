@@ -146,8 +146,7 @@ class Macros:
         self.new: dict[str, str] = {}  # in small letters: the names that somebody gave, and what they are called now
         self._own, self._words = self._given_names()
         self.procedures = self._procedures()
-        shown = [statement.tokens for code in self.code.values() for statement in code]
-        self._project_is_a_variable = any(t.small == self._old_project and "".join(x.text for x in tokens[i + 1 : i + 2]) != "." for tokens in shown for i, t in enumerate(tokens) if t.kind == "word")
+        self._shadowed = self._where_the_project_is_a_variable()
         self._known_names: _Names | None = None
         self._secrets: dict[str, str] = {}
         self._users: set[str] = set()
@@ -864,9 +863,32 @@ class Macros:
             out.append(Token("sign", "\n" * lines, out[-1].line))  # the lines below keep their numbers
         return out
 
+    def _where_the_project_is_a_variable(self) -> set[int]:
+        """The statements that see a variable with the name of the project. Only a variable stands somewhere without a dot behind it."""
+        parts: dict[tuple[str, int], list[Statement]] = defaultdict(list)  # part 0 of a module is what stands above its macros
+        for name, code in self.code.items():
+            number, inside = 0, False
+            for statement in code:
+                start = [t.small for t in statement.tokens if t.kind == "word"][:4]
+                while start and start[0] in {"public", "private", "static", "friend"}:
+                    start.pop(0)
+                opens = bool(start) and start[0] in {"sub", "function", "property"}
+                number, inside = number + opens, inside or opens
+                parts[name, number if inside else 0].append(statement)
+                if start[:1] == ["end"] and set(start[1:2]) & {"sub", "function", "property"}:
+                    inside = False
+        found: set[int] = set()
+        for (name, number), statements in parts.items():
+            alone = [one for one in statements if any(t.kind == "word" and t.small == self._old_project and "".join(x.text for x in one.tokens[i + 1 : i + 2]) != "." for i, t in enumerate(one.tokens))]
+            public = not number and any(one.first in {"public", "global"} for one in alone)
+            for (other, n), held in parts.items() if alone else ():
+                if public or (other == name and number in {0, n}):
+                    found |= {id(one.tokens) for one in held}
+        return found
+
     def _is_project(self, tokens: list[Token], at: int) -> bool:
-        """MyProject in MyProject.Module1.Update. A variable can have the same name, and only that one stands somewhere without a dot behind it."""
-        if tokens[at].small != self._old_project or self._project_is_a_variable or len(tokens) < at + 3 or tokens[at + 1].text != "." or (at and tokens[at - 1].text in {".", "!"}):
+        """MyProject in MyProject.Module1.Update. A variable can have the same name."""
+        if tokens[at].small != self._old_project or id(tokens) in self._shadowed or len(tokens) < at + 3 or tokens[at + 1].text != "." or (at and tokens[at - 1].text in {".", "!"}):
             return False
         return tokens[at + 2].small in self.code_names or tokens[at + 2].small in self.procedures
 
