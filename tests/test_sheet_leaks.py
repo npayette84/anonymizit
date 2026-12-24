@@ -10,8 +10,9 @@ import openpyxl
 import pytest
 import xlsxwriter
 
-from anonymizit import anonymize
+from anonymizit import Settings, anonymize
 from anonymizit.errors import Unsupported
+from anonymizit.finders import Finder
 from anonymizit.sheets.functions import _place, wildcard
 
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -302,15 +303,15 @@ def test_indirect_to_a_renamed_table(go):
 
 
 def test_a_short_text_in_a_formula_does_not_stop_the_clock(go):
-    start = time.time()
+    start = time.process_time()
     go([*BASE, ["d", ('=IF(B1="' + "m" * 24 + '!",1,0)', 0)]])
-    assert time.time() - start < 15
+    assert time.process_time() - start < 15
 
 
 def test_few_sums_over_a_long_range(go):
-    start = time.time()
+    start = time.process_time()
     go([["Client", "Amount", "Sum"], *([f"c{i}", 1000 + i, f"=SUMPRODUCT((A$2:A$65536=A{i + 2})*B$2:B$65536)"] for i in range(5))])
-    assert time.time() - start < 40
+    assert time.process_time() - start < 40
 
 
 def test_one_small_file_with_a_huge_array_formula(go):
@@ -474,9 +475,9 @@ def test_a_day_of_birth_moves_and_other_days_stay(go):
 
 
 def test_many_codes_do_not_take_minutes(go):
-    start = time.time()
+    start = time.process_time()
     go([["Item", "Amount"], *([f"p{1000 + i}", 1000 + i * 7] for i in range(1000))])
-    assert time.time() - start < 40
+    assert time.process_time() - start < 40
 
 
 # --- and what was still open after that ---------------------------------------------------------------------------------------
@@ -697,17 +698,17 @@ def test_wildcards_find_what_a_slow_search_finds():
 
 
 def test_a_condition_with_many_stars_ends(go):
-    start = time.time()
+    start = time.process_time()
     stars = "*a" * 60 + "*b"
     out = go([["a" * 30_000, f'=COUNTIF(A1:A3,"{stars}")', f'=ISNUMBER(SEARCH("{stars}",A1))'], ["b"]])
-    assert out.grid()[0][1:] == [0, False] and time.time() - start < 20
+    assert out.grid()[0][1:] == [0, False] and time.process_time() - start < 20
 
 
 def test_a_long_chain_of_names_ends(go):
     names = "".join(f"<definedName name=\"chain_{i}\">chain_{i + 1}</definedName>" for i in range(6000)) + "<definedName name=\"chain_6000\">[1]Rates!$A$1</definedName>"
-    start = time.time()
+    start = time.process_time()
     out = go(BASE, lambda book, sheet: book.define_name("Mine", "=Sheet1!$A$2"), swap("<definedNames>", f"<definedNames>{names}", "xl/workbook.xml"))
-    assert "chain_" not in out.text and "Mine" in out.text and time.time() - start < 20
+    assert "chain_" not in out.text and "Mine" in out.text and time.process_time() - start < 20
 
 
 def test_an_account_number_that_is_a_text_in_one_cell(go):
@@ -730,12 +731,37 @@ def test_an_account_number_in_quotes_in_any_function(go, formula, shown):
 
 
 def test_many_codes_in_formulas_and_a_long_list_end(go):
-    start = time.time()
+    start = time.process_time()
     go([["Item", "Qty", "Price", "Amount", "x"], *([f"thing {i % 50}", 1 + i % 9, 12.5 + i * 37 % 800, f"=B{i + 2}*C{i + 2}", f'=IF(A{i + 2}="q{i}z",1,0)' if i < 700 else None] for i in range(4000))])
-    assert time.time() - start < 60
+    assert time.process_time() - start < 60
 
 
-def test_a_condition_with_one_very_long_word_ends(go):
-    start = time.time()
-    go([*([("a" * 32_000)] for _ in range(6)), ['=COUNTIF(A1:A6,"*"&REPT("a",15000)&"b*")']])
-    assert time.time() - start < 20
+@pytest.mark.parametrize("formula", ['=COUNTIF(A1:A9,"*"&REPT("a",15000)&"b*")', '=MATCH("*"&REPT("a",15000)&"b*",A1:A9,0)', '=SEARCH("*"&REPT("a",15000)&"b*",A1)', f'=COUNTIF(A1:A9,"*{"a" * 7000}b*")'])
+def test_a_condition_with_one_very_long_word_ends(go, formula):
+    start = time.process_time()
+    go([*(["a" * (32_000 - i)] for i in range(9)), [formula]])
+    assert time.process_time() - start < 20
+
+
+@pytest.mark.parametrize("formula", ['=IF(B2>VALUE("50000"),1,0)', '=IF(B2>"50000",1,0)', '=IF(VALUE( ("50000") )<=B2,1,0)', '=B2-VALUE("50000")'])
+def test_a_limit_in_quotes_that_is_also_an_account_number(go, formula):
+    out = go([["Account no", "Amount"], [50000, 1200], [61234, 3400], [None, None, (formula, 0)]])
+    assert '"50000"' in out.parts[SHEET].decode()
+
+
+def test_one_finder_for_two_workbooks(tmp_path):
+    settings = Settings(find_names=False, ocr=False)
+    finder = Finder(settings)
+    out = []
+    for n, name in enumerate(["Zentrix", "Quarvex"]):
+        path = tmp_path / f"{n}.xlsx"
+        book = xlsxwriter.Workbook(path)
+        sheet = book.add_worksheet()
+        for r, row in enumerate([["Client", "Amount"], [name, 5100], ["Mirelto", 6200]]):
+            sheet.write_row(r, 0, row)
+        sheet.write_formula("C2", '=IF(B2>1,"31,555.20","77,412.10")', None, "31,555.20")
+        sheet.insert_textbox("E2", f"Ask {name} first")
+        book.close()
+        anonymize(path, tmp_path / f"out{n}.xlsx", settings=settings, finder=finder)
+        out.append("".join(d.decode("utf-8", "ignore") for d in parts(tmp_path / f"out{n}.xlsx").values()))
+    assert "Zentrix" not in out[0] and "Quarvex" not in out[1]

@@ -39,11 +39,17 @@ class _Values:
     """Some of the values that got a label, to look for in a text. A new one is added to them, because there can be thousands."""
 
     def __init__(self, wanted: Callable[[Known], bool]) -> None:
-        self._wanted, self._read = wanted, 0
+        self._wanted = wanted
+        self._start({})
+
+    def _start(self, originals: dict[str, Known]) -> None:
+        self._originals, self._read = originals, 0
         self._search = Search()
         self._known: dict[str, Known] = {}
 
     def find(self, text: str, labels: Labels) -> Iterator[tuple[int, int, Known]]:
+        if labels.originals is not self._originals:
+            self._start(labels.originals)  # another list, also when it is an earlier one that was put back
         if self._read < len(labels.originals):
             # The longest value comes first, so that a full name wins over the surname in it.
             new = sorted(filter(self._wanted, islice(labels.originals.values(), self._read, None)), key=lambda known: -len(known.value))

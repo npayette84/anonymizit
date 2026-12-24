@@ -175,6 +175,9 @@ def _sum_product(v: Values, at: At, args: tuple) -> float:
 # --- sums with conditions ----------------------------------------------------------------------------------
 
 
+LONGEST_CONDITION = 255  # Excel takes no longer one
+
+
 def _between_stars(pattern: str) -> list[str]:
     """The pieces of "North*Bay?" as regular expressions. ~* is a star and not a wildcard."""
     out, at = [""], 0
@@ -194,6 +197,8 @@ def _between_stars(pattern: str) -> list[str]:
 @lru_cache(maxsize=10_000)
 def wildcard(pattern: str) -> re.Pattern:
     """Each piece takes the first place where it fits, and never tries another. So "*a*a*a*b" takes no longer than any other text."""
+    if len(pattern) > LONGEST_CONDITION:
+        raise Unknown
     first, *rest = _between_stars(pattern)
     if rest:
         first += "".join(f"(?>.*?{piece})" for piece in rest[:-1] if piece) + ".*" + rest[-1]
@@ -209,9 +214,6 @@ def _place(pattern: str, text: str, start: int) -> int | None:
             return None
         first, at = m.start() if first is None else first, m.end()
     return first
-
-
-_LONGEST_CONDITION = 255  # Excel takes no longer one
 
 
 def condition(wanted: object) -> Callable[[object], bool]:
@@ -232,8 +234,6 @@ def condition(wanted: object) -> Callable[[object], bool]:
         if sign in {"=", "<>"}:
             if not wanted:
                 return lambda value: (value is None) == (sign == "=")
-            if len(wanted) > _LONGEST_CONDITION:
-                raise Unknown
             shape = wildcard(wanted)
             return lambda value: (isinstance(value, str) and bool(shape.fullmatch(value))) == (sign == "=")
         return lambda value: isinstance(value, str) and compare(sign, value, wanted)
@@ -804,7 +804,7 @@ def _find_text(needle: object, hay: object, start: object = 1) -> float:
 
 
 def _search_text(needle: object, hay: object, start: object = 1) -> float:
-    if len(text(needle)) > _LONGEST_CONDITION:
+    if len(text(needle)) > LONGEST_CONDITION:
         raise Problem(BAD_VALUE)
     at = _place(text(needle), text(hay), int(number(start)) - 1)
     if at is None:

@@ -18,7 +18,7 @@ from ..report import Report
 from ..settings import Settings
 from ..sheets.book import Cell, Table, plain_column, table_column
 from ..sheets.formula import NotReadable, Piece, pieces, quote_sheet, rewrite, unquote_sheet
-from ..sheets.functions import FUNCTIONS, wildcard
+from ..sheets.functions import FUNCTIONS, LONGEST_CONDITION, wildcard
 from ..sheets.words import DAY, NO_NAME, Labels, name_head
 from ..spelling import in_words
 from .office import Paragraph
@@ -72,6 +72,21 @@ def _looked_for(text: str) -> set[int]:
         elif piece.kind == "number" and before not in _COUNTS and after not in _COUNTS and ({before, after} & {"=", "<>"} or around[-1] in _LOOKS):
             found.add(i)
     return found
+
+
+def _limits(text: str) -> set[int]:
+    """Which quoted numbers of a formula are an amount to compare or to count with: C2>"50000" and C2>VALUE("50000")."""
+    whole = pieces(text)
+    shown = [i for i, piece in enumerate(whole) if piece.kind != "space"]
+    out = set()
+    for n, i in enumerate(shown):
+        if whole[i].kind == "string":
+            first, last = n, n
+            while first and last + 1 < len(shown) and (whole[shown[first - 1]].kind == "function" or whole[shown[first - 1]].text == "(") and whole[shown[last + 1]].text == ")":
+                first, last = first - 1, last + 1  # what stands around VALUE("50000")
+            if any(0 <= at < len(shown) and whole[shown[at]].text in _COUNTS for at in (first - 1, last + 1)):
+                out.add(i)
+    return out
 
 
 def says_nothing(text: str) -> bool:
@@ -131,6 +146,7 @@ class Texts:
         self.named = Names(workbook).kinds
         self._contexts: dict[str, set[str]] = defaultdict(set)
         self._known: dict[str, list[Span]] = {}
+        self._shapes: dict[str, str] = {}  # "North*", and what it reads now
         self._same: dict[str, str] = {}  # in small letters: how the text reads now
         for i, sheet in enumerate(workbook.book.sheets):
             for (row, column), value in sheet.values.items():
@@ -288,7 +304,7 @@ class Texts:
     def formula(self, text: str, table: Table | None = None, as_list: bool = False) -> str:
         """The same formula, with the new names and words in it."""
 
-        looked_for = _looked_for(text) if self.codes else set()
+        looked_for, limits = (_looked_for(text), _limits(text)) if self.codes else (set(), set())
         at = -1
 
         def change(piece: Piece, before: Piece | None) -> str:
@@ -299,7 +315,7 @@ class Texts:
                 if as_list:
                     new = ",".join(self._code(part) or self.word(part) for part in inside.split(","))
                 else:
-                    new = self._code(inside) or self.word(inside)
+                    new = (at not in limits and self._code(inside)) or self.word(inside)
                 return '"' + new.replace('"', '""') + '"'
             if piece.kind == "sheet":
                 old = unquote_sheet(piece.text)
@@ -371,6 +387,11 @@ class Texts:
 
     def _wildcard(self, text: str) -> str:
         """"North*" looks for a customer that is now called COMPANY_3."""
+        if text not in self._shapes:
+            self._shapes[text] = self._new_shape(text) if len(text) <= LONGEST_CONDITION else self.clean(text)
+        return self._shapes[text]
+
+    def _new_shape(self, text: str) -> str:
         shape = wildcard(text)
         found = {self.clean(value) for value in self._contexts if shape.fullmatch(value)}
         if not found or all(shape.fullmatch(value) for value in found):
