@@ -1,6 +1,7 @@
 """Every way that was found once to read a name or a real number in the result of a workbook. All data is invented."""
 
 import datetime
+import random
 import re
 import time
 import zipfile
@@ -11,6 +12,7 @@ import xlsxwriter
 
 from anonymizit import anonymize
 from anonymizit.errors import Unsupported
+from anonymizit.sheets.functions import _place, wildcard
 
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -678,3 +680,31 @@ def test_a_what_if_table_that_is_too_large_is_refused(go):
     with pytest.raises(Unsupported):
         go(BASE, inject=table("B2:B200002"))
     assert go(BASE, inject=table("B2:B4"))
+
+
+# --- files made to keep it busy forever -------------------------------------------------------------------------------------
+
+
+def test_wildcards_find_what_a_slow_search_finds():
+    chance = random.Random(4)
+    for _ in range(4000):
+        pattern = "".join(chance.choice("aab*?") for _ in range(chance.randint(0, 6)))
+        text = "".join(chance.choice("aab") for _ in range(chance.randint(0, 9)))
+        slow = "".join({"*": ".*?", "?": "."}.get(c, c) for c in pattern)
+        assert bool(wildcard(pattern).fullmatch(text)) == bool(re.fullmatch(slow, text)), (pattern, text)
+        found = re.search(slow, text)
+        assert _place(pattern, text, 0) == (found.start() if found else None), (pattern, text)
+
+
+def test_a_condition_with_many_stars_ends(go):
+    start = time.time()
+    stars = "*a" * 60 + "*b"
+    out = go([["a" * 30_000, f'=COUNTIF(A1:A3,"{stars}")', f'=ISNUMBER(SEARCH("{stars}",A1))'], ["b"]])
+    assert out.grid()[0][1:] == [0, False] and time.time() - start < 20
+
+
+def test_a_long_chain_of_names_ends(go):
+    names = "".join(f"<definedName name=\"chain_{i}\">chain_{i + 1}</definedName>" for i in range(6000)) + "<definedName name=\"chain_6000\">[1]Rates!$A$1</definedName>"
+    start = time.time()
+    out = go(BASE, lambda book, sheet: book.define_name("Mine", "=Sheet1!$A$2"), swap("<definedNames>", f"<definedNames>{names}", "xl/workbook.xml"))
+    assert "chain_" not in out.text and "Mine" in out.text and time.time() - start < 20

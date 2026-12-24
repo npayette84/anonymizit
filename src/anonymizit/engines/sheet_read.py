@@ -121,10 +121,17 @@ def _filled(area: str) -> tuple[int, int, int, int]:
     return fills
 
 
+def _named(text: str) -> set[str]:
+    try:
+        return {p.text.casefold().rstrip("( ") for p in pieces(text) if p.kind in {"name", "function"}}
+    except NotReadable:
+        return set()
+
+
 def _uses(text: str, gone: set[str]) -> bool:
     """The name of a range in another file, a pivot table or a data cube. None of them is in the result."""
     try:
-        return any(p.kind in {"name", "function"} and (p.text.casefold().rstrip("( ") in gone or p.function in _GONE) for p in pieces(text))
+        return any(p.function in _GONE for p in pieces(text) if p.kind == "function") or not gone.isdisjoint(_named(text))
     except NotReadable:
         return False
 
@@ -286,14 +293,25 @@ class Reader:
 
     def _names(self) -> dict[tuple[int | None, str], str]:
         elements = list(self.package.xml[self.main].iterfind(f"{MAIN}definedNames/{MAIN}definedName"))
-        for _ in range(len(elements)):  # a name can use another one that goes
-            going = [e for e in elements if not e.text or reads_elsewhere(e.text) or _uses(e.text, self.gone)]
-            if not going:
-                break
-            for element in going:
-                self.gone.add(element.get("name", "").casefold())
-                element.getparent().remove(element)
-            elements = [e for e in elements if e not in going]
+        users: dict[str, list] = {}  # for each name, the names that use it
+        going = []
+        for element in elements:
+            if not element.text or reads_elsewhere(element.text) or _uses(element.text, set()):
+                going.append(element)
+            else:
+                for name in _named(element.text):
+                    users.setdefault(name, []).append(element)
+        removed = set()
+        while going:  # a name can use another one that goes
+            element = going.pop()
+            if element not in removed:
+                removed.add(element)
+                name = element.get("name", "").casefold()
+                self.gone.add(name)
+                going += users.pop(name, [])
+        for element in removed:
+            element.getparent().remove(element)
+        elements = [e for e in elements if e not in removed]
         return {(int(sheet) if (sheet := e.get("localSheetId")) else None, e.get("name", "")): e.text for e in elements}
 
     def _tables(self, parts: list[SheetPart]) -> list[tuple[str, Table]]:

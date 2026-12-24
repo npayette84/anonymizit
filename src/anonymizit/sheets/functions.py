@@ -175,18 +175,40 @@ def _sum_product(v: Values, at: At, args: tuple) -> float:
 # --- sums with conditions ----------------------------------------------------------------------------------
 
 
-@lru_cache(maxsize=10_000)
-def wildcard(pattern: str) -> re.Pattern:
-    out, at = "", 0
+def _between_stars(pattern: str) -> list[str]:
+    """The pieces of "North*Bay?" as regular expressions. ~* is a star and not a wildcard."""
+    out, at = [""], 0
     while at < len(pattern):
         char = pattern[at]
         if char == "~" and at + 1 < len(pattern):
             at += 1
-            out += re.escape(pattern[at])
+            out[-1] += re.escape(pattern[at])
+        elif char == "*":
+            out.append("")
         else:
-            out += {"*": ".*", "?": "."}.get(char, re.escape(char))
+            out[-1] += "." if char == "?" else re.escape(char)
         at += 1
-    return re.compile(out, re.I | re.S)
+    return out
+
+
+@lru_cache(maxsize=10_000)
+def wildcard(pattern: str) -> re.Pattern:
+    """Each piece takes the first place where it fits, and never tries another. So "*a*a*a*b" takes no longer than any other text."""
+    first, *rest = _between_stars(pattern)
+    if rest:
+        first += "".join(f"(?>.*?{piece})" for piece in rest[:-1] if piece) + ".*" + rest[-1]
+    return re.compile(first, re.I | re.S)
+
+
+def _place(pattern: str, text: str, start: int) -> int | None:
+    """Where "a*b" stands in a text. When the rest does not follow the first "a", it follows no later one either."""
+    first = at = None
+    for piece in _between_stars(pattern):
+        m = re.compile(piece, re.I | re.S).search(text, start if at is None else at)
+        if not m:
+            return None
+        first, at = m.start() if first is None else first, m.end()
+    return first
 
 
 def condition(wanted: object) -> Callable[[object], bool]:
@@ -777,10 +799,10 @@ def _find_text(needle: object, hay: object, start: object = 1) -> float:
 
 
 def _search_text(needle: object, hay: object, start: object = 1) -> float:
-    m = re.compile(wildcard(text(needle)).pattern.replace(".*", ".*?"), re.I | re.S).search(text(hay), int(number(start)) - 1)
-    if not m:
+    at = _place(text(needle), text(hay), int(number(start)) - 1)
+    if at is None:
         raise Problem(BAD_VALUE)
-    return m.start() + 1.0
+    return at + 1.0
 
 
 def _substitute(a: object, old: object, new: object, which: object = None) -> str:
