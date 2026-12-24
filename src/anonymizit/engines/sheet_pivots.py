@@ -17,7 +17,7 @@ from ..errors import AnonymizitError
 from ..labels import plain
 from ..report import Report
 from ..sheets.book import Area, At, Book, Cell, Formula, Problem, Unknown, Values, text
-from ..sheets.formula import MAX_COLUMN, MAX_ROW, Error, Name, NotReadable, address, column_letters, pieces, quote_sheet, read, read_range
+from ..sheets.formula import MAX_COLUMN, MAX_ROW, Error, Name, NotReadable, Place, address, column_letters, pieces, quote_sheet, read, read_range
 from ..sheets.functions import FUNCTIONS
 from ..sheets.order import amounts_of, as_shown, labels_in_order, labels_of, runs, values_in_order
 from ..sheets.pivot import (
@@ -469,8 +469,8 @@ class Pivots:
             try:
                 calls = _calls(formula.text)[1::2]
                 self.asked[cell] = _Asked([self._answer(call, At(*cell, formula.moved), values) for call in calls], group)
-                if any(place is None and _has_number(call) for call, (_, place) in zip(calls, self.asked[cell].calls)):
-                    raise NotKnown(STALE)  # an account or an amount that the table does not have. Nothing else would say that it stands here
+                if any(place is None and _names_an_item(call) for call, (_, place) in zip(calls, self.asked[cell].calls)):
+                    raise NotKnown(STALE)  # a customer or an amount that the table does not have. Nothing else would say that it stands here
                 book.sheets[cell[0]].formulas[cell[1:]] = replace(formula, text=self._with_places(formula.text, self.asked[cell]))
             except _ERRORS:
                 wrong.add(group)
@@ -1123,8 +1123,9 @@ def _shared_formulas(workbook: Workbook) -> dict[tuple[int, str | None], str]:
     return found
 
 
-def _has_number(call: str) -> bool:
-    return any(piece.kind in {"number", "string"} and re.search(r"\d", piece.text) for piece in pieces(call))
+def _names_an_item(call: str) -> bool:
+    """GETPIVOTDATA("Sales",A3,"Client","Quill"), and not one that takes the customer from a cell."""
+    return not all(isinstance(item, Place) for item in read(call).args[3::2])
 
 
 def _has_typed_number(one: Field) -> bool:

@@ -511,14 +511,14 @@ def _all(table):
 def test_getpivotdata_still_finds_its_cell(go):
     asks = {
         "H1": ('=GETPIVOTDATA("Sales",$A$4,"Client","Zentrix Corp")', _by_client(TABLE, "Zentrix Corp")), "H2": ('=GETPIVOTDATA("Sum of Sales",$A$4)/2', _all(TABLE) / 2), "G3": "Quillfeather",
-        "H3": ('=GETPIVOTDATA("Sales",$A$4,"Client",G3)', _by_client(TABLE, "Quillfeather")), "H4": ('=IFERROR(GETPIVOTDATA("Sales",$A$4,"Client","Nobody"),0)', 0),
+        "H3": ('=GETPIVOTDATA("Sales",$A$4,"Client",G3)', _by_client(TABLE, "Quillfeather")), "H4": ('=IFERROR(GETPIVOTDATA("Sales",$A$4,"Client","Nobody"),0)', 0), "G6": "Nobody", "H6": ('=IFERROR(GETPIVOTDATA("Sales",$A$4,"Client",G6),0)', 0),
         "H5": ('=GETPIVOTDATA("Sales",$A$4,"Client","Zentrix Corp","Region","East")', sum(r[3] for r in TABLE[1:] if r[:2] == ["Zentrix Corp", "East"])),
     }
     out = go(TABLE, Pivot(["Client"], [SALES], ["Region"]), beside=asks)
     now = table_of(out.path)
     assert out.formula("H1") == f'=GETPIVOTDATA("Sales",$A$4,"Client","{now[1][0]}")'
     assert out.shown("H1") == _by_client(now, now[1][0]) and out.shown("H2") == _all(now) / 2 and out.shown("H3") == _by_client(now, now[2][0]) and out.shown("H4") == 0
-    assert out.shown("H5") == sum(r[3] for r in now[1:] if r[:2] == now[1][:2]) and "GETPIVOTDATA" in out.formula("H4")
+    assert out.shown("H5") == sum(r[3] for r in now[1:] if r[:2] == now[1][:2]) and "GETPIVOTDATA" in out.formula("H6") and "Nobody" not in str(out.formula("H4"))
 
 
 @pytest.mark.parametrize("item", ["48257", '"48257"', "48000+257"])
