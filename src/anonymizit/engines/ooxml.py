@@ -52,7 +52,7 @@ ALLOWED = {
     "application/vnd.openxmlformats-package.relationships+xml",
 }
 # Workbooks only. A sheet inside another kind of file would not be cleaned, so there it goes.
-_SHEETS = "sheet.main template.main worksheet chartsheet styles sharedStrings table sheetMetadata".split()
+_SHEETS = "sheet.main template.main worksheet chartsheet styles sharedStrings table sheetMetadata pivotTable pivotCacheDefinition".split()
 ALLOWED_IN_WORKBOOKS = {
     *(f"{_OFFICE}spreadsheetml.{n}+xml" for n in _SHEETS),
     f"{_OFFICE}drawing+xml",
@@ -74,7 +74,7 @@ _REFUSED_LINKS = {"video", "audio", "media"}
 _GONE = (
     (re.compile(r"comments|people|[aA]uthors|xl/persons/", re.I), "Comments and who wrote them"),
     (re.compile(r"xl/externalLinks/|externalLink\+xml", re.I), "Links to other files, with the copies of their cells"),
-    (re.compile(r"xl/pivot|pivotTable\+xml|pivotCache", re.I), "Pivot tables, with the copies of their source data"),
+    (re.compile(r"xl/pivot|pivotTable\+xml|pivotCache", re.I), "The copies of their source that pivot tables keep"),
     (re.compile(r"xl/(?:connections|queryTables|model|xmlMaps|volatileDependencies|revisions|richData)|queryTable\+xml|connections\+xml", re.I), "Queries, connections, data models and older versions"),
     (re.compile(r"xl/(?:slicer|timeline)|slicer", re.I), "Slicers and timelines"),
     (re.compile(r"xl/ctrlProps/|xl/drawings/vmlDrawing|vmlDrawing$", re.I), "Buttons, form controls and pictures in headers"),

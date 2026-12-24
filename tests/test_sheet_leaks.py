@@ -11,7 +11,8 @@ import pytest
 import xlsxwriter
 
 from anonymizit import Settings, anonymize
-from anonymizit.errors import Unsupported
+from anonymizit.engines.sheet_read import spelled
+from anonymizit.errors import LeakFound, Unsupported
 from anonymizit.finders import Finder
 from anonymizit.sheets.functions import _place, wildcard
 
@@ -786,3 +787,67 @@ def test_a_formula_with_thousands_of_brackets_ends(go):
     start = time.process_time()
     go([*ACCOUNTS, [None, None, ("=" + "VALUE(" * 6000 + '"1"' + ',"1")' * 6000, 0)]])
     assert time.process_time() - start < 15
+
+
+def test_letters_written_as_codes(go):
+    """In cells and in the name of a sheet, with a sign in between that nobody sees."""
+    def inject(held):
+        held["xl/sharedStrings.xml"] = held["xl/sharedStrings.xml"].replace(b">Quill Demo<", b">Qu_x0069_ll_x0007_ D_x0065__x006D_o<").replace(b">Boreal<", b">_x0042_oreal<")
+        held["xl/workbook.xml"] = held["xl/workbook.xml"].replace(b'name="Sheet1"', b'name="B_x006f_real"')
+
+    out = go([["Client", "Amount"], ["Quill Demo", 5100], ["Boreal", 6200], ["=B2+B3", 8300]], inject=inject, **KNOWN)
+    assert not re.search(r"_x0|Quill|oreal", out.text) and out.parts["xl/sharedStrings.xml"].count(b"COMPANY_") == 2
+
+
+@pytest.mark.parametrize(
+    "written,read", [("a_x005F_x0041_", "a_x005F_x0041_"), ("_xD83D__xDE00_", "\U0001f600"), ("_x_x0030_041_", "A"), ("a_x000D_\nb", "a_x000d_\nb"), ("a_x00A0_b", "a\xa0b"), ("_xD83D_", "\ufffd"), ("_xlfn.XLOOKUP", "_xlfn.XLOOKUP")]
+)
+def test_what_a_code_stands_for(written, read):
+    assert spelled(written) == read
+
+
+def test_codes_in_a_formula_stay(go):
+    """They can be part of what it counts, and part of the name of a range."""
+    rows = [["Item", "Amount"], ["a", 5100], ["b", 6200], [None, ('=LEN("_x0041_")+rate_x2024_a', 5107)]]
+    out = go(rows, more=lambda book, sheet: book.define_name("rate_x2024_a", "=Sheet1!$B$2"), hide_details=False)
+    assert b'LEN("_x0041_")+rate_x2024_a' in out.parts[SHEET].replace(b"&quot;", b'"') and b'name="rate_x2024_a"' in out.parts["xl/workbook.xml"]
+
+
+def test_a_name_in_codes_in_a_formula_stops_the_file(go):
+    with pytest.raises(LeakFound):
+        go([["Client", "Amount"], ["Quill Demo", 5100], [None, ('=IF(A2="Qu_x0069_ll Demo",1,0)', 1)]], hide_details=False, **KNOWN)
+
+
+def test_many_formulas_with_codes_end(go):
+    start = time.process_time()
+    go([["Item", "Amount"], *([f"Line {i}", (f'=LEN("_x0041_ {i}")', 9)] for i in range(3000))], hide_details=False)
+    assert time.process_time() - start < 30
+
+
+def test_codes_inside_codes_end():
+    text = "A"
+    for _ in range(12):
+        text = f"_x{'_x0030_' * 2}41_" if text == "A" else text.replace("0030", "0_x0030_30")
+    start = time.process_time()
+    with pytest.raises(Unsupported, match="codes inside codes"):
+        spelled(text)
+    assert time.process_time() - start < 5
+
+
+@pytest.mark.parametrize("text", ["Quill Demo", "jo.bloggs@vexalor.example", "Call 514-555-0199", "2024-13-45 Quill"])
+@pytest.mark.parametrize("formula", ["", "<f>B2</f>"])
+def test_a_date_that_is_none(go, text, formula):
+    def inject(held):
+        held[SHEET] = re.sub(rb'<c r="A2" t="s"><v>\d+</v></c>', f'<c r="A2" t="d">{formula}<v>{text}</v></c>'.encode(), held[SHEET])
+
+    assert not re.search("quill|bloggs|0199", go(BASE, inject=inject, **KNOWN).text, re.I)
+
+
+def test_a_date_with_its_zone(go):
+    out = go(BASE, inject=lambda held: held.update({SHEET: re.sub(rb'<c r="A2" t="s"><v>\d+</v></c>', b'<c r="A2" t="d"><v>2024-05-06T10:00:00+05:00</v></c>', held[SHEET])}))
+    assert b"2024-05-06" in out.parts[SHEET]
+
+
+def test_a_name_on_two_lines(go):
+    out = go([["Client", "Amount"], ["Zentrol\nGranvex", 5100], ["Mirelto", 6200]])
+    assert "Zentrol" not in out.text and "Granvex" not in out.text

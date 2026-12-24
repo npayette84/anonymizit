@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from lxml import etree
@@ -67,6 +68,18 @@ class Workbook:
     turned: int = 0  # formulas that had to become plain values
     gone: set[str] = field(default_factory=set)  # names that stood for something in another file
 
+    def type_in(self, cell: Cell) -> None:
+        """The formula goes, and what it showed becomes a typed value."""
+        sheet, place = self.book.sheets[cell[0]], cell[1:]
+        element = self.parts[cell[0]].cells[place]
+        for written in element.findall(f"{MAIN}f"):
+            element.remove(written)
+        del sheet.formulas[place]
+        value = self.saved.pop(cell, None)
+        if value is not None:
+            sheet.values[place] = value
+        self.turned += 1
+
     def uses_gone(self, text: str) -> bool:
         return _uses(text, self.gone)
 
@@ -95,9 +108,9 @@ def _number_or_text(text: str) -> object:
     return float(text)
 
 
-def _day(text: str, starts_1904: bool) -> float | str:
+def day_or_text(text: str, starts_1904: bool) -> float | str:
     try:
-        moment = datetime.datetime.fromisoformat(text.rstrip("Z"))
+        moment = datetime.datetime.fromisoformat(text.rstrip("Z")).replace(tzinfo=None)
     except ValueError:
         return text
     start = datetime.datetime(1904, 1, 1) if starts_1904 else datetime.datetime(1899, 12, 30)
@@ -128,10 +141,17 @@ def _named(text: str) -> set[str]:
         return set()
 
 
-def _uses(text: str, gone: set[str]) -> bool:
+def asks_a_pivot(text: str) -> bool:
+    try:
+        return "GETPIVOTDATA" in text.upper() and any(p.function == "GETPIVOTDATA" for p in pieces(text))
+    except NotReadable:
+        return False
+
+
+def _uses(text: str, gone: set[str], functions: set[str] = _GONE) -> bool:
     """The name of a range in another file, a pivot table or a data cube. None of them is in the result."""
     try:
-        return any(p.function in _GONE for p in pieces(text) if p.kind == "function") or not gone.isdisjoint(_named(text))
+        return any(p.function in functions for p in pieces(text) if p.kind == "function") or not gone.isdisjoint(_named(text))
     except NotReadable:
         return False
 
@@ -156,7 +176,7 @@ def _values(cell, kind: str, strings: list, starts_1904: bool) -> object:
     if kind == "str":
         return text
     if kind == "d":
-        return _day(text, starts_1904)
+        return day_or_text(text, starts_1904)
     return _number_or_text(text)
 
 
@@ -249,7 +269,9 @@ class Reader:
                 sheet.values[row, column] = value
             return
         formula = self._formula(written, row, column, shared, filled)
-        if formula is None or _uses(formula.text, self.gone):
+        # In a cell of its own, GETPIVOTDATA waits here for sheet_pivots.py to say which cell it reads.
+        waits = formula is not None and not formula.fills and asks_a_pivot(formula.text)
+        if formula is None or _uses(formula.text, self.gone, _GONE - {"GETPIVOTDATA"} if waits else _GONE):
             # What it showed becomes a typed value, and is then treated like one.
             cell.remove(written)
             self.turned += 1
@@ -332,10 +354,48 @@ def decoded(text: str) -> str:
     return re.sub(r"_x([0-9A-Fa-f]{4})_", lambda m: chr(int(m[1], 16)), text)
 
 
+_DEEPEST = 10  # codes that only show up when other codes are read
+_CODE = re.compile(r"_x005[Ff]_|(?:_x(?!005[Ff])[0-9A-Fa-f]{4}_)+")
+
+
+# What is typed in a formula stays as it is, and so do the names that formulas use. sheet.py looks through their codes at the end.
+FORMULAS = {"f", "formula", "formula1", "formula2", "definedName", "calculatedColumnFormula", "totalsRowFormula"}
+
+
+def spell_out(package: Package) -> None:
+    """A letter can be written as a code. From here on every text has its letters, so that all of the program reads the same."""
+    for name, root in package.xml.items():
+        if is_sheet_part(package, name):
+            for element in root.iter(etree.Element):
+                kind = local(element)
+                if element.text and "_x" in element.text and kind not in FORMULAS:
+                    element.text = spelled(element.text)
+                for key, value in element.items():
+                    if "_x" in value and kind not in {"definedName", "table"}:
+                        element.set(key, spelled(value))
+
+
+def spelled(text: str) -> str:
+    """Line ends and tabs keep their codes, other signs that nobody sees go. Two codes together can be one sign. _x005F_ says that what follows is no code."""
+    def letters(match: re.Match) -> str:
+        if match[0].casefold() == "_x005f_":
+            return match[0]
+        units = [int(code, 16) for code in re.findall(r"_x(.{4})_", match[0])]
+        read = b"".join(unit.to_bytes(2, "little") for unit in units).decode("utf-16-le", "replace")
+        return "".join(f"_x{ord(c):04x}_" if c in "\t\n\r\v\f" else c for c in read if c in "\t\n\r\v\f" or unicodedata.category(c)[0] != "C")
+
+    for _ in range(_DEEPEST):
+        new = _CODE.sub(letters, text)
+        if len(new) == len(text):
+            return new
+        text = new
+    raise Unsupported("a text of this workbook has codes inside codes, which cannot be read safely")
+
+
 def is_sheet_part(package: Package, name: str) -> bool:
     """Written in the language of workbooks, and not in that of drawings and charts."""
     root = package.xml.get(name)
     return root is not None and isinstance(root.tag, str) and root.tag.startswith(MAIN)
 
 
-__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "by_kind", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "strings_part"]
+__all__ = ["DATA_TABLE", "FORMULAS", "MAIN", "Reader", "SheetPart", "Workbook", "asks_a_pivot", "by_kind", "day_or_text", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "spell_out", "spelled", "strings_part"]

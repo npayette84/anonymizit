@@ -18,6 +18,7 @@ from .sheet_text import Texts
 
 _COPIES = {"numCache", "strCache", "multiLvlStrCache"}
 _MAY_GO = {"tx", "cat", "val", "xVal", "yVal", "bubbleSize"}
+_OF_PIVOT = {"pivotSource", "pivotFmts", "pivotOptions", "pivotOptions16"}
 _MAX_POINTS = 50_000
 
 
@@ -71,6 +72,9 @@ def write_charts(package: Package, values: Values, texts: Texts, settings: Setti
     for name, root in package.xml.items():
         if not package.type_of(name).endswith(("chart+xml", "chartex+xml")):
             continue
+        for element in [e for e in root.iter() if local(e) in _OF_PIVOT]:
+            # It names the file. The chart keeps pointing to the same cells.
+            drop(element.getparent() if local(element.getparent()) == "ext" else element)
         for formula in list(root.iter(f"{{{C}}}f", f"{{{CX}}}f")):
             holder = formula.getparent()
             if reads_elsewhere(formula.text or "") or texts.workbook.uses_gone(formula.text or ""):  # cells of another file
