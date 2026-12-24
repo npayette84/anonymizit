@@ -120,12 +120,15 @@ def _written(text: str) -> str:
     return _NOT_IN_XML.sub(lambda m: f"_x{ord(m[0]):04x}_", text)
 
 
-def _alike(new: object, old: object) -> bool:
+def _alike(new: object, old: object, lines: bool = True) -> bool:
+    """LibreOffice 26 forgets the ends of the lines in what a formula shows. With lines=False they do not count."""
     if isinstance(old, bool):
         old = float(old)
     if isinstance(new, float) and isinstance(old, float):
         return abs(new - old) <= 1e-9 * max(abs(new), abs(old))
     if isinstance(old, str):
+        if not lines:
+            new, old = new.replace("\n", "") if isinstance(new, str) else new, re.sub("[\r\n]", "", old)
         return isinstance(new, str | None) and (new == old or _letters(decoded(new or "")) == _letters(old))
     return type(new) is type(old) and new == old
 
@@ -242,7 +245,7 @@ class _Checked:
                 self.lost.append((number, *place))
             elif now == Error("#NAME?"):
                 self.unknown.append((number, *place))
-            elif value is not None and not (isinstance(now, Error) if isinstance(value, Error) else _alike(now, value)):
+            elif value is not None and not (isinstance(now, Error) if isinstance(value, Error) else _alike(now, value, lines=False)):
                 self.other.append((number, *place))
             if value is not None:
                 _show(cells[place], value)
@@ -269,6 +272,9 @@ class _Checked:
         if written.get("t") == "dataTable":
             return True
         written.text = None if place in old.with_errors else _excel_text(written.text)
+        gone = written.text and any(p.text == "#REF!" for p in pieces(written.text))
+        if (gone and place not in old.to_nowhere) or (written.text and not gone and place in old.to_sheets and "!" not in written.text):
+            written.text = None  # what LibreOffice 26 writes for a cell of another file, and for what it could not read
         if written.text is None:
             cell.remove(written)
         return written.text is not None
@@ -314,6 +320,9 @@ def _says_nothing(rule) -> bool:
 def _rules(package: Package, parts: list, old: OldBook) -> int:
     """Takes out the rules and names that LibreOffice could not read, and counts them with those that it left out itself."""
     for element, _ in list(formula_places(package)):
+        if local(element) == "definedName" and element.get("name", "").casefold() in old.macros:
+            element.text = None  # a function of a macro. The engine for .xlsx takes out what needs one, and counts it
+            continue
         element.text = _excel_text(element.text)
         if element.text is None:
             take_out(owner_of(element))

@@ -24,6 +24,7 @@ _TEXT, _OLD_TEXTS, _ALL_TEXTS = 0xFD, {0x204, 0xD6}, 0xFC
 _ERRORS = {0x00: "#NULL!", 0x07: "#DIV/0!", 0x0F: "#VALUE!", 0x17: "#REF!", 0x1D: "#NAME?", 0x24: "#NUM!", 0x2A: "#N/A"}
 _COLOUR_RULES, _INPUT_RULE, _NAME = {0x1B1, 0x87A}, 0x1BE, 0x18
 _CELLS, _CHART = 0x10, 0x20
+_DELETED, _OTHER_SHEETS = {0x2A, 0x2B, 0x3C, 0x3D}, {0x3A, 0x3B}  # signs for cells that are gone, and for cells of another sheet, which can be gone too
 _PART_INSIDE = -1  # no number of the format: the beginning of a part inside another one
 
 Place = tuple[int, int]  # row and column, from 1
@@ -53,6 +54,8 @@ class OldSheet:
     colour_rules: int = 0
     input_rules: list[Place] = field(default_factory=list)  # what may be typed: the first cell of each rule
     with_errors: set[Place] = field(default_factory=set)  # formulas with an error like #REF! typed into them
+    to_sheets: set[Place] = field(default_factory=set)  # formulas that name the sheet of a cell
+    to_nowhere: set[Place] = field(default_factory=set)  # formulas that read cells somebody deleted
 
     def filled(self, place: Place) -> bool:
         """Worked out by a formula that stands in another cell."""
@@ -64,6 +67,7 @@ class OldBook:
     sheets: list[OldSheet]
     starts_1904: bool = False
     names: int = 0  # names for cells and values that somebody made
+    macros: set[str] = field(default_factory=set)  # names of functions that a macro holds
     as_shown: bool = False  # formulas count with the digits a cell shows
 
 
@@ -119,6 +123,8 @@ def _book(data: bytes) -> OldBook:
         before = kind
         if kind == _NAME:
             book.names += _is_a_name(body)
+            if body[0] & 0x0E:
+                book.macros.add(_name(body).casefold())
         if kind == _PRECISION:
             book.as_shown = body[:1] == b"\0"
     texts = _Texts(texts).all() if texts else []
@@ -208,11 +214,14 @@ def _words(body: bytes) -> str:
     return body[1:].decode("utf-16-le" if body[0] & 1 else "latin-1", "replace")
 
 
+def _name(body: bytes) -> str:
+    return _words(body[14 : 15 + body[3] * (1 + (body[14] & 1))])
+
+
 def _is_a_name(body: bytes) -> bool:
     """Not one that Excel made itself, also for a function newer than the format, and not a function of a macro."""
-    flags, letters, size = struct.unpack_from("<HxBH", body)
-    name = _words(body[14 : 15 + letters * (1 + (body[14] & 1))])
-    return bool(size) and not flags & 0x2E and not name.startswith("_xl")
+    flags, size = struct.unpack_from("<HxxH", body)
+    return bool(size) and not flags & 0x2E and not _name(body).startswith("_xl")
 
 
 def _input_rule(body: bytes) -> Place | None:
@@ -269,6 +278,11 @@ def _sheet(data: bytes, at: int, texts: list[str]) -> OldSheet:
             if body[22:23] in (b"\1", b"\2"):  # not a formula, only the place of one
                 row, column = struct.unpack_from("<HH", body, 23)
                 sheet.leads[last] = row + 1, column + 1
+            signs = {sign for sign, _ in _signs(code)}
+            if signs & _OTHER_SHEETS:
+                sheet.to_sheets.add(last)
+            if signs & _DELETED or ((signs & _OTHER_SHEETS or last in sheet.leads) and sheet.results[last] == Error("#REF!")):
+                sheet.to_nowhere.add(last)
         elif kind == _RESULT:
             sheet.results[last] = _words(body[2:])
         elif kind == _MORE and before in (_RESULT, _MORE) and isinstance(sheet.results.get(last), str):  # a long text goes on

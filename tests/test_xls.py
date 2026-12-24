@@ -198,7 +198,7 @@ def test_the_look_of_a_sheet_stays(workbook):
     assert not says(result, "are gone") and len(sheet.conditional_formatting) == 1 and sheet.data_validations.dataValidation[0].formula1 == '"Yes,No"'
     assert cells(result, sheet=1).sheet_state == "hidden"
     chart = next(data for name, data in parts(result.output).items() if name.startswith("xl/charts/chart"))
-    assert b"$B$2:$B$3" in chart and b"520000" not in chart
+    assert b"$B$2:$B$3" in chart and [float(v) for v in re.findall(rb"<c:v>([\d.]+)</c:v>", chart)] == [sheet["B2"].value, sheet["B3"].value] != [520000, 210000]
 
 
 @needs_libreoffice
@@ -308,6 +308,15 @@ def test_a_formula_that_cannot_be_read_becomes_what_it_showed(workbook, what):
     source = old.change(workbook([["A", 5100], ["B", "=B1*2"], ["C", 3]]), lambda rows: old.formula(rows, 1, 1, WRONG[what], shown=4321))
     result = run(source, hide_details=False)
     assert cells(result)["B2"].value == 4321 and says(result, "1 formulas could not be read. What they showed is now a typed value: sheet 1, B2.")
+
+
+@needs_libreoffice
+@pytest.mark.parametrize("code", [b"\x24\0\0\0\xc0\x2a\0\0\0\0\x03", b"\x2a\0\0\0\0"], ids=["in a sum", "alone"])
+def test_a_formula_that_reads_deleted_cells_stays(workbook, code):
+    """LibreOffice 26 writes the same for what it cannot read, and that goes."""
+    source = old.change(workbook([["A", 5100], ["B", "=B1*2"], ["C", 3]]), lambda rows: old.formula(rows, 1, 1, code, shown=b"\2\0\x17\0\0\0\xff\xff"))
+    result = run(source, hide_details=False)
+    assert "#REF!" in cells(result)["B2"].value and cells(result)["B2"].value.startswith("=") and not says(result, "could not be read")
 
 
 def with_rules(book, sheet):
