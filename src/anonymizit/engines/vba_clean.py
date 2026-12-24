@@ -40,6 +40,7 @@ _KEEPS_ATTRIBUTE = {
     **{key: re.compile("True|False", re.I) for key in ("vb_globalnamespace", "vb_creatable", "vb_predeclaredid", "vb_exposed", "vb_templatederived", "vb_customizable", "vb_mnemonic")},
 }
 _PIECES = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
+_SETTING = re.compile(r"[^;=]*=\s*(?:'[^']*'|\"[^\"]*\")\s*(?=;|$)|[^;]*")  # Password='a;b' is one
 _BOOK = re.compile(r"^(?:(?:\[\d+\]|'(?:[^']|'')*'|[^'!\"]*|')!)+")
 _COMPARED = {"<", ">", "<=", ">=", "is", "to"}
 _ATTRIBUTE = re.compile(r"Attribute\s+(?:(?P<owner>[\w.]+)\.)?(?P<key>VB_\w+)\s*=\s*(?P<value>.*)", re.I)
@@ -131,6 +132,8 @@ class Macros:
 
     def __init__(self, data: bytes, finder: Finder, settings: Settings, report: Report, seed: bytes = b"") -> None:
         self.project = vba.read(data)
+        self._old_project = self.project.name.casefold()
+        self.file = ""  # the name of the workbook they are in, which the code can say too
         if any(len(line) > _LONGEST_LINE for module in self.project.modules for line in module.code.split("\n")):
             raise Unsupported("a line of the macros is longer than Excel allows")
         self.code = {module.name: list(vba_code.read(module.code)) for module in self.project.modules}
@@ -525,8 +528,10 @@ class Macros:
         return new or (self._hide("PATH", text, "path") if "!" in text and '"' not in text else None)
 
     def target(self, text: str) -> str | None:
-        """'Budget tools.xlsm'!Import, or 'Import "x"' with a value for the macro. The file in front goes: it is this one, or one that nobody has here."""
+        """'Budget tools.xlsm'!Import, or 'Import "x"' with a value for the macro. The file in front goes when it is this one. None for a macro of another file."""
         name = text.strip()
+        if self._is_elsewhere(name):
+            return None
         if '"' in name:  # the value for the macro can hold a ! too, so only what stands in front goes: [0]! or 'Tools.xlsm'!
             name = _BOOK.sub("", _BOOK.sub("", name).strip("'"))
         name = name.rpartition("!")[2].strip("'") if '"' not in name else name
@@ -534,7 +539,7 @@ class Macros:
         parts = head[0].split(".") if head else [""]
         if parts[-1].casefold() not in self.procedures:
             return None
-        out = ".".join(self.new.get(part.casefold(), part) for part in parts if part.casefold() != self.project.name.casefold())
+        out = ".".join(self.new.get(part.casefold(), part) for part in parts if part.casefold() not in {self._old_project, "vbaproject"})
         rest = name[head.end() :]
         if not rest.strip():
             return out
@@ -542,6 +547,13 @@ class Macros:
         inner = "".join(token.text for statement in vba_code.read("x" + rest) for token in self._cleaned(statement))
         self._holds_place = held
         return f"'{out}{inner[1:]}'"
+
+    def _is_elsewhere(self, name: str) -> bool:
+        """[0]! is this file, and [1]! the first one that it is linked to."""
+        front = _BOOK.match(name) or _BOOK.match(name.strip("'"))
+        books = [book.strip("'").replace("''", "'") for book in front[0].split("!")] if front else []
+        own = {"", "[0]", self._old_project, self.file.casefold(), self.file.rpartition(".")[0].casefold(), *self.code_names}
+        return any(any(c.isalnum() for c in book) and re.split(r"[\\/]", book)[-1].casefold() not in own and book.casefold() not in own for book in books)
 
     def _format(self, text: str) -> str:
         """Words in quotes inside a number format are texts. The signs around them say how a number looks."""
@@ -604,8 +616,11 @@ class Macros:
 
     def _connection(self, text: str, around: Around, statement: Statement) -> str:
         """Provider=...;Data Source=...;User ID=...: the kind of database stays, where it is and who opens it goes."""
-        out = []
-        for piece in text.split(";"):
+        out, pieces, at = [], [], 0
+        while at <= len(text):
+            pieces.append(_SETTING.match(text, at)[0])
+            at += len(pieces[-1]) + 1
+        for piece in pieces:
             head, sign, value = piece.partition("=")
             if not re.fullmatch(r"[\w :.-]{0,60}", head):  # no setting, but something like an address with a question in it
                 out.append(self._words_of(piece))
@@ -615,9 +630,11 @@ class Macros:
                 continue
             key = head.strip().casefold()
             bare = value.strip(" '\"")
-            if not any(c.isalnum() for c in bare) or (about.HARMLESS_KEYS.fullmatch(key) and not self._leaks(piece)):
+            secret = vba_secrets.SECRET.search(key) or "password" in key
+            if bare in {"", "?"} or not secret and (not any(c.isalnum() for c in bare) or (about.HARMLESS_KEYS.fullmatch(key) and not self._leaks(piece))):  # a password can be signs only
                 out.append(piece)
-            elif vba_secrets.SECRET.search(key) or "password" in key:
+                continue
+            if secret:
                 out.append(head + sign + value.replace(bare, self._hide("PASSWORD", bare, "secret")))
             elif key in {"user id", "uid", "user", "username"}:
                 out.append(head + sign + value.replace(bare, self._hide("ACCOUNT_NAME", bare, "user")))
@@ -836,7 +853,7 @@ class Macros:
             elif token.kind == "word":
                 if token.small in self._gone:
                     self._note(self._gone[token.small])
-                new = self.new.get(token.small, new)
+                new = "VBAProject" if self._is_project(tokens, at) else self.new.get(token.small, new)
             if new:
                 out.append(token if new == token.text else Token(token.kind, new, token.line))
             at += 1
@@ -844,6 +861,12 @@ class Macros:
         if lines and out and out[-1].text.endswith("\n"):
             out.append(Token("sign", "\n" * lines, out[-1].line))  # the lines below keep their numbers
         return out
+
+    def _is_project(self, tokens: list[Token], at: int) -> bool:
+        """MyProject in MyProject.Module1.Update. A variable can have the same name."""
+        if tokens[at].small != self._old_project or len(tokens) < at + 3 or tokens[at + 1].text != "." or (at and tokens[at - 1].text in {".", "!"}):
+            return False
+        return tokens[at + 2].small in self.code_names or tokens[at + 2].small in self.procedures
 
     def _put_together(self, tokens: list[Token], statement: Statement) -> None:
         """Array("Bor", "eal") spells a name too."""

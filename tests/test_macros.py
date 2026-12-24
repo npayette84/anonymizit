@@ -246,7 +246,7 @@ def test_a_macro_still_finds_its_pivot_table(tmp_path):
 
 
 def test_a_renamed_macro_has_its_new_name_everywhere(go):
-    code = 'Option Explicit\nPublic Function BorealPrice(x)\n    BorealPrice = x\nEnd Function\nSub ImportQuill()\n    Application.OnTime Now, "ImportQuill"\n    Application.Run "\'Tools of Quill.xlsm\'!QuillModule.ImportQuill"\n    x.OnAction = "\'" & ThisWorkbook.Name & "\'!ImportQuill"\nEnd Sub\n'
+    code = 'Option Explicit\nPublic Function BorealPrice(x)\n    BorealPrice = x\nEnd Function\nSub ImportQuill()\n    Application.OnTime Now, "ImportQuill"\n    Application.Run "\'in.xlsm\'!QuillModule.ImportQuill"\n    x.OnAction = "\'" & ThisWorkbook.Name & "\'!ImportQuill"\nEnd Sub\n'
 
     def more(book, sheet):
         sheet.write_formula("E1", "=BorealPrice(B2)", None, 520000)
@@ -309,14 +309,45 @@ def test_one_shape_name_on_two_sheets(go):
 
 def test_buttons_keep_their_macro_or_are_counted(go):
     def more(book, sheet):
-        for row, macro in enumerate(["Update", "Sheet1.Go", "'Update \"Boreal\", 5123'", "'C:\\Quill\\other.xlsm'!Foo", "'Update \"Hi!\"'", "'Tools.xlsm'!'Update \"Boreal\", 5123'"]):
+        for row, macro in enumerate(["Update", "Sheet1.Go", "'Update \"Boreal\", 5123'", "'C:\\Quill\\other.xlsm'!Foo", "'Update \"Hi!\"'", "'in.xlsm'!'Update \"Boreal\", 5123'", "'Tools.xlsm'!Update", "[1]!Update", "[0]!Update"]):
             sheet.insert_button(row * 4, 6, {"macro": macro, "caption": "Go Boreal"})
 
     out = go("Sub Update(Optional a, Optional b)\nx = 5123\nEnd Sub\n", modules={"Sheet1": "Sub Go()\nEnd Sub\n"}, more=more)
     amount = re.search(r"x = (\d+)", out.code)[1]
     started = [html.unescape(text) for text in re.findall(r'macro="([^"]*)"', out.xml)]
-    assert started == ["[0]!Update", "[0]!Sheet1.Go", f"[0]!'Update \"COMPANY_2\", {amount}'", "", "[0]!'Update \"Hi!\"'", f"[0]!'Update \"COMPANY_2\", {amount}'"] and amount != "5123"
-    assert out.xml.count("Go COMPANY_2") == 6 and "1 buttons or shapes do nothing any more" in out.report
+    assert started == ["[0]!Update", "[0]!Sheet1.Go", f"[0]!'Update \"COMPANY_2\", {amount}'", "", "[0]!'Update \"Hi!\"'", f"[0]!'Update \"COMPANY_2\", {amount}'", "", "", "[0]!Update"] and amount != "5123"
+    assert out.xml.count("Go COMPANY_2") == 9 and "3 buttons or shapes do nothing any more" in out.report
+
+
+def test_a_macro_of_another_file_is_not_taken_for_one_of_this_file(go):
+    code = "Sub Update()\nEnd Sub\nSub Go()\nApplication.Run \"'Tools.xlsm'!Update\"\nApplication.Run \"in.xlsm!Update\"\nApplication.Run \"'C:\\Files\\in.xlsm'!Module1.Update\"\nEnd Sub\n"
+    runs = re.findall(r'Application\.Run "(.*)"', go(code).code)
+    assert runs[1:] == ["Update", "Module1.Update"] and "Update" not in runs[0] and "Tools" not in runs[0]
+
+
+@pytest.mark.parametrize("name", ["MyProject", "BorealTools"])
+def test_the_name_of_the_project_in_a_call(go, name):
+    code = f'Sub Update()\nEnd Sub\nSub Go()\n{name}.Module1.Update\nCall {name}.Update\nApplication.Run "{name}.Module1.Update"\nx.{name}.Module1 = 1\nEnd Sub\n'
+    out = go(code.replace("x.BorealTools.Module1 = 1\n", ""), built={"name": name}).code
+    assert "\nVBAProject.Module1.Update\n" in out and "Call VBAProject.Update" in out and 'Application.Run "Module1.Update"' in out
+    assert name == "BorealTools" or "x.MyProject.Module1 = 1" in out
+
+
+@pytest.mark.parametrize("secret", ["!!!", "#$%", "@Mapl!e", "'a;b!'", "$"])
+@pytest.mark.parametrize("text", ["Provider=SQLOLEDB;Data Source=x;Password={};User ID=sa", "DSN=x;PWD={}"])
+def test_a_password_of_signs_in_a_connection(go, text, secret):
+    out = line(go(f'cn.Open "{text.format(secret)}"'))
+    assert "PASSWORD_1" in out and secret.strip("'") not in out and "b!" not in out
+
+
+@pytest.mark.parametrize("text,secret", [('u = "https://x.example/?pwd=!!!&a=1"', "!!!"), ('t = "<password>#$%</password>"', "#$%"), ('u = "https://x.example/?password=@Mapl!e7"', "Mapl"), ('ActiveSheet.Unprotect "!!!"', "!!!"), ('ActiveSheet.Protect Password:="#$%"', "#$%"), ('pwd = "!!!"', "!!!"), ('s.Settings("token") = "!!!@@@"', "@@@"), ('x = "apikey=!!!@@@"', "@@@"), ('x = "token=####"', "##"), ('x = "sig=***"', "***"), ('x = "pwd=...."', "...."), ('cn.Open "DSN=x;PWD=...."', "....")])
+def test_other_passwords_of_signs(go, text, secret):
+    assert secret not in line(go(text))
+
+
+@pytest.mark.parametrize("text", ['s = Split(p, ";")', 'MsgBox "Password:" & vbCrLf & "---"', 'sPass = Replace(sPass, "\'", "\'\'")', 'x = "SELECT * FROM t WHERE pwd=?"', 'x = "UPDATE t SET pwd=\'" & p & "\'"', 'If key = "*" Then x = 2'])
+def test_signs_that_are_no_password_stay(go, text):
+    assert line(go(text)) == text
 
 
 def test_a_module_name_that_cannot_be_written_is_refused():

@@ -68,7 +68,8 @@ def _is_sure(text: str, around: Around, statement: Statement, shape: re.Pattern)
 
 
 def _is_something_else(text: str, around: Around, statement: Statement) -> bool:
-    if "declare" in statement.words or not any(c.isalnum() for c in text) or says_nothing(text) or any(_is_the_word(text, shape) for shape in (SECRET, USER)) or about.is_of_a_program(text, around, statement):
+    signs = text.strip() if not any(c.isalnum() for c in text) else ""
+    if "declare" in statement.words or 0 < len(signs) < 3 or says_nothing(text) or any(_is_the_word(text, shape) for shape in (SECRET, USER)) or about.is_of_a_program(text, around, statement):
         return True
     if around.call in _PLACES or around.named in about.FORMATS | about.FORMULAS | about.RUNS | {"pattern"}:
         return True
@@ -136,12 +137,16 @@ _KEYED = re.compile(
 )
 
 
+# @password and {0} are places that the program fills in.
+_PLACE = re.compile(r"[@:?]\w*|%\w*%?|[({\[].*|[?=:.…)}\]]+")
+
+
 def without_keyed(text: str, hide: Callable[[str, str], str]) -> str:
     """?user=jdoe&pwd=maple7, {"password": "maple7"} and <password>maple7</password>. hide gets the kind and the value."""
     def change(found: re.Match) -> str:
         group = "told" if found["told"] else "v"
         value = found[group]
-        if not any(c.isalnum() for c in value) or value[0] in "@:?%{[(":  # @password is a place that the program fills in
+        if _PLACE.fullmatch(value) or not any(c.isalnum() for c in value) and (found["user"] or len(value) < 2):
             return found[0]
         at = found.start(group) - found.start()
         return found[0][:at] + hide("user" if found["user"] else "secret", value) + found[0][at + len(value) :]

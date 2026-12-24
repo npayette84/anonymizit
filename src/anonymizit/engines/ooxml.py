@@ -149,6 +149,7 @@ class Package:
     """raw holds every part as bytes. xml holds the parts that are XML, and wins when the file is written."""
 
     def __init__(self, source: Path) -> None:
+        self.name = source.name
         try:
             with zipfile.ZipFile(source) as archive:
                 infos = [i for i in archive.infolist() if not i.is_dir()]

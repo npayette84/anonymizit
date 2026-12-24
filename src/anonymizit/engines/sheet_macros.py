@@ -65,6 +65,7 @@ class WorkbookMacros:
     def __init__(self, package: Package, part: str, finder: Finder, settings: Settings, report: Report) -> None:
         self.package = package
         self._macros = vba_clean.Macros(package.aside[part], finder, settings, report)
+        self._macros.file = package.name
         self._code_names = [(name, element.tag, element.get("codeName")) for name, root in package.xml.items() for element in root.iterfind("*") if local(element) in {"workbookPr", "sheetPr"} and element.get("codeName")]
         _keep_buttons(package, report)
         self._shapes, self._drawn = _shape_names(package)
