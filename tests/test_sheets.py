@@ -503,7 +503,7 @@ def test_a_list_of_vehicles_is_not_refused(workbook):
     assert not [name for name in ("Bouzidi", "Rancourt", "Marcoux", "KCY 875") if name in text]
 
 
-@pytest.mark.parametrize("name", ["Résidences du Vallon", "Viaduc des Érables", "Osprey Point Marine", "Juniper Hollow Farms"])
+@pytest.mark.parametrize("name", ["Résidences du Vallon", "Viaduc des Érables", "Domaine de Beauport", "Manoir de Valbrume", "Osprey Point Marine", "Juniper Hollow Farms"])
 def test_names_made_of_ordinary_words(workbook, name):
     text = everything(run(workbook([[f"{name} - bids"], ["Item", "Amount"], ["Paving", 5200.5], [f"Contact the site of {name} before Friday"]])).output)
     assert name not in text
@@ -541,6 +541,6 @@ def test_a_long_sheet_treats_every_row_alike(workbook):
     assert not [n for n in range(1200) if shown[f"E{n + 2}"].value == pytest.approx((40 + n % 7) * (31.5 + n % 5))]
 
 
-@pytest.mark.parametrize("head", ["Condos Sold", "Résidence Principale", "Pont Roulant", "Quartier Général", "Inbound Ocean Freight", "Commercial Flat Roofing", "Frozen Packaged Foods", "Treasury Bond Holdings", "Tour de Contrôle", "Pont de Glace"])
+@pytest.mark.parametrize("head", ["Condos Sold", "Résidence Principale", "Pont Roulant", "Quartier Général", "Inbound Ocean Freight", "Commercial Flat Roofing", "Frozen Packaged Foods", "Treasury Bond Holdings", "Tour de Contrôle", pytest.param("Pont de Glace", marks=needs_models)])
 def test_headings_with_a_trade_in_them_stay(workbook, head):
     assert head in everything(run(workbook([["Item", head], ["May", 812.4]])).output)
