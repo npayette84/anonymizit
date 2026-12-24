@@ -113,6 +113,14 @@ def reads_elsewhere(text: str) -> bool:
         return True
 
 
+def _filled(area: str) -> tuple[int, int, int, int]:
+    """The cells that one formula fills. Nobody works out more than MAX_FILL, so the old results would stay in them."""
+    fills = read_range(area)
+    if (fills[2] - fills[0] + 1) * (fills[3] - fills[1] + 1) > MAX_FILL:
+        raise Unsupported("a formula of this workbook fills too many cells")
+    return fills
+
+
 def _uses(text: str, gone: set[str]) -> bool:
     """The name of a range in another file, a pivot table or a data cube. None of them is in the result."""
     try:
@@ -255,8 +263,9 @@ class Reader:
     def _formula(self, written, row: int, column: int, shared: dict, filled: list) -> Formula | None:
         kind, text, area = written.get("t", "normal"), written.text or "", written.get("ref")
         if kind == "dataTable":
-            filled.append(read_range(area) if area else (row, column, row, column))
-            return Formula(DATA_TABLE, fills=read_range(area) if area else None)
+            fills = _filled(area) if area else None
+            filled.append(fills or (row, column, row, column))
+            return Formula(DATA_TABLE, fills=fills)
         if kind == "shared":
             key = written.get("si", "")
             if text:
@@ -268,9 +277,7 @@ class Reader:
         if not text or reads_elsewhere(text):
             return None
         if kind == "array" and area:
-            fills = read_range(area)
-            if (fills[2] - fills[0] + 1) * (fills[3] - fills[1] + 1) > MAX_FILL:
-                raise Unsupported("a formula of this workbook fills too many cells")
+            fills = _filled(area)
             filled.append(fills)
             return Formula(text, fills=fills)
         return Formula(text)

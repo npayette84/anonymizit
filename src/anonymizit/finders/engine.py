@@ -30,7 +30,8 @@ _PERIOD = re.compile(
 
 
 def all_ordinary(value: str) -> bool:
-    return all(word.casefold() in cells.ORDINARY or names.ordinary(word) for word in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", value))
+    """Without a dictionary a word counts as a name: replacing one too many is better than leaving one."""
+    return all(word.casefold() in cells.ORDINARY or names.ordinary(word, unsure=False) for word in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", value))
 
 
 class Finder:

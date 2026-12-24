@@ -67,6 +67,8 @@ def _looked_for(text: str) -> set[int]:
             listed = before in {"=", "<>"} or around[-1] in _LOOKS
         elif piece.text == "}":
             listed = False
+        elif piece.kind == "string" and (listed or {before, after} & {"=", "<>"} or around[-1] in _LOOKS):
+            found.add(i)
         elif piece.kind == "number" and listed:
             found.add(i)
         elif piece.kind == "number" and before not in _COUNTS and after not in _COUNTS and ({before, after} & {"=", "<>"} or around[-1] in _LOOKS):
@@ -296,7 +298,10 @@ class Texts:
             at += 1
             if piece.kind == "string":
                 inside = piece.text[1:-1].replace('""', '"')
-                new = ",".join(self.word(part) for part in inside.split(",")) if as_list else self.word(inside)
+                if as_list:
+                    new = ",".join(self._code(part) or self.word(part) for part in inside.split(","))
+                else:
+                    new = (at in looked_for and self._code(inside)) or self.word(inside)
                 return '"' + new.replace('"', '""') + '"'
             if piece.kind == "sheet":
                 old = unquote_sheet(piece.text)
@@ -316,6 +321,12 @@ class Texts:
             return piece.text
 
         return rewrite(text, change)
+
+    def _code(self, text: str) -> str | None:
+        """The new number of an account in "100202", "=100202" or "<>100202". A limit like "<50000" is none."""
+        found = re.fullmatch(r"(\s*(?:=|<>)?\s*)(\d+)(\s*)", text, re.ASCII)
+        new = self.codes.get(float(found[2])) if found else None
+        return None if new is None else found[1] + str(int(new)) + found[3]
 
     def _name(self, text: str) -> str:
         """The name of a cell, of something inside LET or LAMBDA, or of a function that somebody made."""

@@ -641,3 +641,40 @@ def test_a_column_with_only_the_year_of_birth(go, head):
 
 def test_a_typed_amount_that_was_rounded_down_to_hundreds(go):
     go([["Item", "Qty", "Unit price", "Amount"], ["Desk", 602, 25, 15000], ["Sofa", 96, 250, 24000]])
+
+
+# --- account numbers in quotes, and cells that a what-if table fills -----------------------------------------------------------
+
+ACCOUNTS = [["Account no", "Amount"], [50000, 1200], [61234, 3400], [61234, 950], [72345, 800]]
+
+
+@pytest.mark.parametrize("condition,shown", [("61234", 2), ("=61234", 2), ("<>61234", 2)])
+def test_an_account_number_in_quotes(go, condition, shown):
+    out = go([*ACCOUNTS, [None, None, (f'=COUNTIF(A2:A5,"{condition}")', shown), ('=IF(TEXT(A3,"0")="61234","Rent","?")', "Rent")]])
+    assert out.grid()[5][2:] == [shown, "Rent"] and "61234" not in out.text
+
+
+def test_a_limit_in_quotes_stays(go):
+    out = go([["Item", "Amount"], ["a", 1200], ["b", 61234], ["c", 72345], [None, None, ('=COUNTIF(B2:B4,"<61234")', 1)]])
+    assert '"&lt;61234"' in out.parts[SHEET].decode()
+
+
+def test_account_numbers_to_choose_from(go):
+    assert "61234" not in go(ACCOUNTS, lambda book, sheet: sheet.data_validation("D1", {"validate": "list", "source": ["50000", "61234"]})).text
+
+
+def test_account_numbers_in_a_filter(go):
+    def more(book, sheet):
+        sheet.autofilter("A1:B5")
+        sheet.filter_column_list("A", ["61234"])
+
+    assert "61234" not in go(ACCOUNTS, more).text
+
+
+def test_a_what_if_table_that_is_too_large_is_refused(go):
+    def table(area):
+        return lambda held: held.update({SHEET: re.sub(rb'(<c r="B2"[^>]*>)<v>', rb'\1<f t="dataTable" ref="' + area.encode() + rb'" dt2D="1" dtr="1" r1="D1" r2="D2"/><v>', held[SHEET])})
+
+    with pytest.raises(Unsupported):
+        go(BASE, inject=table("B2:B200002"))
+    assert go(BASE, inject=table("B2:B4"))
