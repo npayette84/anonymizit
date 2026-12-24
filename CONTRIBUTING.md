@@ -10,10 +10,10 @@ Open a pull request when the work is ready to merge, not before. On your branch,
 
 1. **Review.** Somebody who did not write the change reads all of it. Fix or answer every point.
 2. **Test.** Run the tests that belong to the change. A fixed bug gets a test that failed before the fix.
-3. **Document.** The README says what the code does now, with no promise it does not keep.
+3. **Document.** The README and the pages in `docs` say what the code does now, with no promise it does not keep.
 4. **Lint.** `ruff check .` finds nothing.
 
-"Check it yourself" in the README says how to install and run everything.
+[docs/testing.md](docs/testing.md) says how to install and run everything.
 
 ## 2. Open it
 

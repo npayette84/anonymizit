@@ -4,7 +4,7 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md), all of it. In short: raise a pull req
 
 If you cannot do a step, such as resolving a thread or merging, say which one and stop there. Do not go around a rule or a check.
 
-- **Set up:** `pip install -e ".[names,titles,ocr,video,voice,dev]" -c tests/constraints.txt`, then the language models and `python -m anonymizit.download` as in the README, and LibreOffice. Without them many tests are skipped, and skipped is not passed.
+- **Set up:** `pip install -e ".[names,titles,ocr,video,voice,dev]" -c tests/constraints.txt`, then the language models and `python -m anonymizit.download` as in [docs/testing.md](docs/testing.md), and LibreOffice. Without them many tests are skipped, and skipped is not passed.
 - **Test:** `pytest`. For one type: `pytest tests/test_documents.py -k pdf`.
 - **Lint:** `ruff check .`
 
