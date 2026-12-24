@@ -23,8 +23,23 @@ The goal is a spreadsheet that still makes sense without showing the real number
 
 If you also want profits and balances to stay the same, use `--gaps all`. The real ones are then in the file, and the report says so.
 
+### Scaling and large workbooks (`--numbers`)
+
+By default (`--numbers shift`), Anonymizit moves amounts by adding shifts so differences stay exact. For accounting ledgers that need **debits equal to credits**, reconciliation zeros, or ratios to stay intact — or for very large `.xlsx`/`.xlsm` workbooks with more than 40 MB of XML — use `--numbers scale` (or `--numbers jitter` for independent per-cell multipliers):
+
+```bash
+anonymizit control-report.xlsx -o out/control-report.xlsx --numbers scale --seed 42
+```
+
+- **`--numbers scale`:** multiplies every financial figure and PivotCache number by one workbook-wide random factor, keeping `Debits == Credits`, subtotals, and ratios exact while streaming worksheet and PivotCache XML in 4 MB chunks.
+- **`--numbers jitter`:** multiplies each financial figure by its own independent random factor (prevents ratio inference, while keeping formulas syntactically intact).
+- **Automatic streaming fallback:** workbooks with more than 40 MB of XML are automatically cleaned in streaming mode with uniform scaling, and the report says so.
+- **Sensitive IDs:** GL account numbers, employee IDs (`PersNo.`, `PIN`), and 4-digit company codes (`Co Code`) are pseudonymized 1-to-1 to same-length integers across all sheets and PivotCaches so `VLOOKUP`/`INDEX-MATCH` joins stay intact.
+- **Cached formula values & PivotCaches:** streaming mode strips cached `<v>` results and `calcChain.xml` and sets `fullCalcOnLoad="1"` so Excel recalculates every formula on open without leaking original totals. PivotCaches are sanitized in-place without forcing `refreshOnLoad="1"` (avoiding Excel refreshing pivots before `fullCalcOnLoad` runs).
+- **Streaming limits:** comments, external links, slicers, and custom XML are stripped and unreviewed images are covered as usual. Embedded data models (`xl/model/`) are refused, and macros in streaming mode require `--macros remove`.
+
 > [!WARNING]
-> The differences that stay exact are real numbers. Someone who knows one real amount in a table can use them to work out the others. When a difference is the same share of every amount, such as a 3% raise for everyone, the difference alone gives the amounts away. The report warns you about this.
+> The differences that stay exact are real numbers. Someone who knows one real amount in a table can use them to work out the others. When a difference is the same share of every amount, such as a 3% raise for everyone, the difference alone gives the amounts away. The report warns you about this. Uniform scaling (`--numbers scale`) has the same ratio tradeoff: knowing one real figure reveals the workbook scale factor.
 
 ## Pivot tables
 

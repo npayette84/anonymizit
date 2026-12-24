@@ -118,6 +118,8 @@ In Word, PowerPoint, Excel and text files, each value is replaced with a label. 
 | `--review FOLDER` | Save possible names and covered images for you to check |
 | `--keep-picture CODE` | Keep an image you've checked |
 | `--no-models` | Use only your list and the built-in patterns |
+| `--numbers shift\|scale\|jitter` | Spreadsheets: additive shifts (default), uniform scaling (`DR == CR` & large-file streaming), or per-cell jitter |
+| `--seed INT` | Spreadsheets: optional integer seed for reproducible randomization |
 | `--overwrite` | Replace an existing file that Anonymizit didn't create |
 
 Run `anonymizit --help` for the full list. Spreadsheets and videos have a few options of their own, described in the pages below.

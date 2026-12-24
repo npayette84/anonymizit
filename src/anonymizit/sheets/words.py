@@ -33,13 +33,15 @@ MONEY = _words(
 )
 # Columns whose numbers name something instead of counting it: "Invoice no", "Compte", "ID". Not "Contract value".
 _NUMBERED = (
-    r"account|acct|invoice|bill|po|purchase order|order|contract|gl|gl account|sku|item|product|part|serial|phone|telephone|tel|mobile|cell|fax|sin|ssn|employee|client|customer|vendor|supplier|member|patient|student|card|claim|policy|file|case|ticket|project|job|cost cent(?:er|re)|unit"
+    r"account|acct|invoice|bill|po|purchase order|order|contract|gl|g l|gl account|g l account|g l s4|g l ecc|company|co|sku|item|product|part|serial|phone|telephone|tel|mobile|cell|fax|sin|ssn|employee|emp|user|client|customer|vendor|supplier|member|patient|student|card|claim|policy|file|case|ticket|project|job|cost cent(?:er|re)|unit"
     r"|compte|facture|commande|bon de commande|contrat|client|fournisseur|employe|membre|patient|etudiant|carte|reclamation|police|dossier|projet|piece|produit|article|cellulaire|telecopieur|nas|centre de couts"
 )
 CODE = re.compile(
-    rf"(?:id|ids|code|codes|no|nos|num|number|numero|nbr|matricule|reference|ref|postal code|zip|zip code|account|acct|invoice|po|gl|sku|phone|telephone|tel|mobile|cell|fax|sin|ssn|serial|compte|facture|commande|cellulaire|telecopieur|nas|code postal|tracking)"
-    rf"|(?:{_NUMBERED}) (?:id|ids|code|codes|no|nos|num|number|numbers|nbr|n|ref|reference)|(?:id|no|n|num|numero|code|ref|reference|number) (?:(?:de|du|d|of|the|la|l) )*(?:{_NUMBERED})s?"
+    rf"(?:id|ids|code|codes|no|nos|num|number|numero|nbr|matricule|persno|pin|co code|company code|g l acct|g l s4 acct|g l ecc acct|g l account|gl acct|gl account|s4 acct|ecc acct|reference|ref|postal code|zip|zip code|account|acct|invoice|po|gl|g l|sku|phone|telephone|tel|mobile|cell|fax|sin|ssn|serial|compte|facture|commande|cellulaire|telecopieur|nas|code postal|tracking)"
+    rf"|(?:{_NUMBERED}) (?:id|ids|code|codes|no|nos|num|number|numbers|nbr|n|acct|account|ref|reference)|(?:id|no|n|num|numero|code|ref|reference|number) (?:(?:de|du|d|of|the|la|l) )*(?:{_NUMBERED})s?"
 )
+# Explicit ERP/accounting ID headings where 4-digit codes (like Company Code 2355) are also sensitive IDs.
+SHORT_CODE = re.compile(r"(?:co code|company code|persno|pin|g l acct|g l s4 acct|g l ecc acct|g l account|gl acct|gl account|s4 acct|ecc acct)")
 # "3/15/2024", "15 mars 2024" and "12%" inside a formula. The dates and rates in the cells stay, so these have to stay too.
 DAY = re.compile(rf"\d{{1,4}}[-/.]\d{{1,2}}[-/.]\d{{1,4}}(?:[ T]\d\d?:\d\d(?::\d\d)?)?|\d{{1,2}}[ -](?:{MONTHS})\.?[ -,]*(?:\d{{2,4}})?|(?:{MONTHS})\.? \d{{1,2}}(?:,? \d{{4}})?|(?:{MONTHS})\.?[ -]\d{{2,4}}|\d+(?:[.,]\d+)? ?%", re.I)
 BIRTH = _words(r"birth(?!s\b)\w*|dob|d o b|born", r"naissance|naiss|nee? (?:e )?le|ddn|anniversaire")
@@ -53,13 +55,14 @@ NAME_HEADS = (
     ("PERSON", r"(?:full |first |last |family |sur)?name|(?:employee|staff|contact|(?:project |account |sales |site |office |general |product )?manager|owner|approver|preparer|consultant|associate|supervisor|rep|sales rep|driver|patient|tenant|resource|assignee|requester|buyer)(?: names?)?"
                r"|(?:approved|prepared|reviewed|requested|submitted|assigned|created|updated|entered) (?:by|to)|nom|prenom|nom complet|nom de famille|(?:employe|responsable|representant|(?:charge|chef|responsable|gestionnaire) de (?:projet|compte|produit)|gestionnaire|directeur|consultant|contact|titulaire|chauffeur|acheteur|demandeur)(?:e)?s?"
                r"|(?:approuve|prepare|revise|demande|soumis|assigne|cree) (?:par|a)|nom de l employee?"),
-    ("COMPANY", r"(?:client|customer|vendor|supplier|company|payee|payer|partner|subcontractor|contractor|manufacturer|carrier|counterparty|lender|borrower|funder|grantor|grantee|recipient|sponsor|donor|landlord|insurer|competitor|bank|organi[sz]ation|firm|merchant|distributor)s?(?: names?)?"
+    ("COMPANY", r"(?:client|customer|vendor|supplier|company|company code|payee|payer|partner|subcontractor|contractor|manufacturer|carrier|counterparty|lender|borrower|funder|grantor|grantee|recipient|sponsor|donor|landlord|insurer|competitor|bank|organi[sz]ation|firm|merchant|distributor)s?(?: names?)?"
+                r"|organi[sz]ation unit|org unit|department|dept"
                 r"|(?:client|fournisseur|entreprise|compagnie|societe|beneficiaire|bailleur de fonds|subventionnaire|commanditaire|donateur|emprunteur|partenaire|sous traitant|fabricant|transporteur|preteur|locateur|assureur|concurrent|banque|organisation|distributeur|marchand)s?|nom du (?:client|fournisseur)|legal entity|entity|entite|subsidiary|filiale"),
     ("PRODUCT", r"(?:product|brand|product line|trade ?name)s?(?: names?)?|(?:produit|marque|gamme)s?|nom du produit"),
     ("PLACE", r"(?:site|territory|region|location|city|town|plant|branch|store|office|warehouse|facility|building|property|destination|origin)s?(?: names?)?|(?:ville|territoire|region|usine|succursale|magasin|bureau|entrepot|immeuble|emplacement|etablissement)s?"),
-    ("NAME", r"(?:project|program|initiative|campaign|deal|engagement|mandate|matter|job|contract|portfolio)s?(?: names?)?|(?:projet|programme|campagne|mandat|initiative)s?|nom du projet"),
+    ("NAME", r"(?:project|program|initiative|campaign|deal|engagement|mandate|matter|job|contract|portfolio)s?(?: names?)?|(?:g l|gl) (?:account|acct) (?:long )?name|(?:projet|programme|campagne|mandat|initiative)s?|nom du projet"),
     ("ADDRESS", r"(?:street |mailing |billing |shipping )?address(?:es)?|adresses?"),
-    ("JOB_TITLE", r"job titles?|titles?|positions?|roles?|job|occupation|poste (?:occupe|actuel)|titre(?: du poste| d emploi)?|fonctions?"),
+    ("JOB_TITLE", r"job titles?|titles?|positions?(?: text)?|roles?|job|occupation|poste (?:occupe|actuel)|titre(?: du poste| d emploi)?|fonctions?"),
 )
 _NAME_HEADS = [(kind, re.compile(shape)) for kind, shape in NAME_HEADS]
 # In such a column, these are no names.

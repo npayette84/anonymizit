@@ -25,7 +25,7 @@ from ..sheets.formula import Error, NotReadable, address, pieces
 from ..sheets.functions import FUNCTIONS
 from ..sheets.plan import RESULT, Plan, Planner, is_code, is_number
 from ..spelling import in_words
-from . import office, sheet_macros, vba_clean
+from . import office, sheet_macros, sheet_stream, vba_clean
 from . import office_hidden as hidden
 from . import sheet_pivots
 from .ooxml import Package, drop, local, open_clean
@@ -43,12 +43,16 @@ _NO_AMOUNT = {100, 360, 365, 366, 1000, 1_000_000}
 
 
 def _codes(workbook: Workbook, texts: Texts) -> dict[Cell, float]:
-    """Invoice, account and phone numbers that are typed as numbers. Short ones say little and stay."""
+    """Invoice, account and phone numbers that are typed as numbers. Short ones say little and stay, except explicit ERP IDs (4+ digits)."""
     out = {}
     for i, sheet in enumerate(workbook.book.sheets):
         for (row, column), value in sheet.values.items():
             cell = (i, row, column)
-            if is_number(value) and value >= 10_000 and is_code(cell, value, workbook.shapes.get(cell, "plain"), texts.labels):
+            if not is_number(value):
+                continue
+            head = texts.labels.heading(cell) or texts.labels.left(cell)
+            floor = 1_000 if words.says(words.SHORT_CODE, head) else 10_000
+            if value >= floor and is_code(cell, value, workbook.shapes.get(cell, "plain"), texts.labels):
                 out[cell] = value
     return out
 
@@ -412,6 +416,10 @@ def _seed(package: Package) -> bytes:
 
 
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report, seed: bytes | None = None) -> None:
+    use_stream, fallback_reason = sheet_stream.needs_streaming(source, settings)
+    if use_stream:
+        sheet_stream.run(source, target, finder, settings, report, seed=seed, fallback_reason=fallback_reason)
+        return
     package = open_clean(source, ".xlsm" if source.suffix.lower() == ".xlsm" else ".xlsx", report)  # an .xls can be an .xlsx with the wrong name
     spell_out(package)
     macros = sheet_macros.take(package, finder, settings, report)
@@ -441,7 +449,8 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     if macros:
         macros.rename(texts)
 
-    planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", seed or _seed(package))
+    run_seed = seed or (hashlib.sha256(str(settings.seed).encode()).digest() if settings.seed is not None else _seed(package))
+    planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", run_seed)
     codes = _codes(workbook, texts)
     texts.renumber(_new_codes(set(codes.values()), planner))
     if settings.hide_details:

@@ -15,7 +15,7 @@ from .errors import AnonymizitError
 from .finders import Finder
 from .labels import NAME_KINDS
 from .pipeline import VIDEOS, anonymize, result_suffix
-from .settings import FACE_MODES, GAP_MODES, MACRO_MODES, TEXT_MODES, VOICE_MODES, Settings
+from .settings import FACE_MODES, GAP_MODES, MACRO_MODES, NUMBER_MODES, TEXT_MODES, VOICE_MODES, Settings
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -29,6 +29,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--keep-picture", action="append", default=[], metavar="CODE", help="keep a picture you reviewed, can be repeated")
     parser.add_argument("--review", type=Path, metavar="FOLDER", help="write thumbnails of covered pictures here. They are originals: keep them private")
     parser.add_argument("--gaps", choices=GAP_MODES, default="compared", help="workbooks: compared keeps gaps like budget against actual and lets profits move, all keeps the real profits too (default: compared)")
+    parser.add_argument("--numbers", choices=NUMBER_MODES, default="shift", help="workbooks: shift keeps differences exact, scale multiplies financial figures by one factor (keeps debits == credits and streams large files), jitter scales each cell independently (default: shift)")
+    parser.add_argument("--seed", type=int, default=None, metavar="INT", help="optional seed for reproducible workbook randomization")
     parser.add_argument("--macros", choices=MACRO_MODES, default="clean", help="workbooks with macros: clean keeps them without names, passwords and amounts, remove takes them out and writes .xlsx (default: clean)")
     video = parser.add_argument_group("video")
     video.add_argument("--voice", choices=VOICE_MODES, default="mute", help="mute takes the sound out, mask changes the voice, full is not built yet (default: mute)")
@@ -50,7 +52,7 @@ def _finder(args: argparse.Namespace) -> Finder:
         Settings(
             text=args.text, hide_details=not args.keep_details, known_names=known, keep_pictures=set(args.keep_picture),
             review_folder=args.review, find_names=False if args.no_models else "auto",
-            gaps=args.gaps, macros=args.macros, voice=args.voice, faces=args.faces, logos=args.logo, cover=args.cover, silence=args.silence,
+            gaps=args.gaps, numbers=args.numbers, seed=args.seed, macros=args.macros, voice=args.voice, faces=args.faces, logos=args.logo, cover=args.cover, silence=args.silence,
         )
     )
 

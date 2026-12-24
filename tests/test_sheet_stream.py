@@ -1,0 +1,437 @@
+"""Tests for streaming OOXML anonymization (--numbers scale|jitter, large workbooks, and ERP IDs)."""
+
+from __future__ import annotations
+
+import io
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from anonymizit import anonymize
+from anonymizit.cli import main as cli_main
+from anonymizit.engines import sheet_stream
+from anonymizit.errors import Unsupported
+from anonymizit.pictures import picture_id
+
+NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+
+def _sample_png() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), (20, 90, 200)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _build_accounting_xlsx(path: Path, *, with_macros: bool = False, with_model: bool = False) -> bytes:
+    """Build an invented .xlsx/.xlsm with DR/CR entries, formulas, PivotCache, metadata, comments, externalLink, and an image."""
+    img_bytes = _sample_png()
+    wb_ct = (
+        "application/vnd.ms-excel.sheet.macroEnabled.main+xml"
+        if with_macros
+        else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+    )
+    content_types = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Override PartName="/xl/workbook.xml" ContentType="{wb_ct}"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
+  <Override PartName="/xl/calcChain.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"/>
+  <Override PartName="/xl/comments1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/>
+  <Override PartName="/xl/externalLinks/externalLink1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"/>
+</Types>"""
+
+    wb_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+          xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+          xmlns:x15ac="http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac">
+  <mc:AlternateContent><mc:Choice Requires="x15"><x15ac:absPath url="https://corp.example/personal/jane_doe/secret/"/></mc:Choice></mc:AlternateContent>
+  <sheets>
+    <sheet name="Entries" sheetId="1" r:id="rId1"/>
+  </sheets>
+  <calcPr calcId="191029"/>
+</workbook>"""
+
+    wb_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain" Target="calcChain.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink" Target="externalLinks/externalLink1.xml"/>
+</Relationships>"""
+
+    styles_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <cellXfs count="4">
+    <xf numFmtId="0"/>
+    <xf numFmtId="14"/>
+    <xf numFmtId="44"/>
+    <xf numFmtId="10"/>
+  </cellXfs>
+</styleSheet>"""
+
+    ss_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="11" uniqueCount="11">
+  <si><t>PersNo.</t></si>
+  <si><t>Full Name</t></si>
+  <si><t>Posting Date</t></si>
+  <si><t>DR/CR</t></si>
+  <si><t>Amount in USD</t></si>
+  <si><t>Tax Rate</t></si>
+  <si><t>Claire Tremblay</t></si>
+  <si><t>DR</t></si>
+  <si><t>CR</t></si>
+  <si><t>Marc Gagnon</t></si>
+  <si><t>Boreal Freight Inc. invoice</t></si>
+</sst>"""
+
+    sheet1_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>0</v></c>
+      <c r="B1" t="s"><v>1</v></c>
+      <c r="C1" t="s"><v>2</v></c>
+      <c r="D1" t="s"><v>3</v></c>
+      <c r="E1" t="s"><v>4</v></c>
+      <c r="F1" t="s"><v>5</v></c>
+    </row>
+    <row r="2">
+      <c r="A2" s="0"><v>100056</v></c>
+      <c r="B2" t="s"><v>6</v></c>
+      <c r="C2" s="1"><v>46024</v></c>
+      <c r="D2" t="s"><v>7</v></c>
+      <c r="E2" s="2"><v>1500.5</v></c>
+      <c r="F2" s="3"><v>0.05</v></c>
+      <c r="G2" t="s"><v>10</v></c>
+    </row>
+    <row r="3">
+      <c r="A3" s="0"><v>100057</v></c>
+      <c r="B3" t="s"><v>9</v></c>
+      <c r="C3" s="1"><v>46024</v></c>
+      <c r="D3" t="s"><v>8</v></c>
+      <c r="E3" s="2"><v>-1500.5</v></c>
+      <c r="F3" s="3"><v>0.05</v></c>
+    </row>
+    <row r="4"><c r="E4" s="2"><f>SUM(E2:E3)</f><v>0</v></c></row>
+    <row r="5"><c r="E5" s="2"><f>SUMIF(D2:D3,"=DR",E2:E3)</f><v>1500.5</v></c></row>
+    <row r="6"><c r="E6" s="2"><f>SUMIF(B2:B3,"=Claire Tremblay",E2:E3)</f><v>1500.5</v></c></row>
+    <row r="7"><c r="E7" s="2"><f>ROUND(E2,2)+50000</f><v>51500.5</v></c></row>
+  </sheetData>
+</worksheet>"""
+
+    pivot_def = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" r:id="rId1" refreshOnLoad="1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <cacheFields count="2">
+    <cacheField name="Full Name"><sharedItems><s v="Claire Tremblay"/><s v="Marc Gagnon"/></sharedItems></cacheField>
+    <cacheField name="Amount in USD"><sharedItems containsNumber="1" minValue="-1500.5" maxValue="1500.5"><n v="1500.5"/><n v="-1500.5"/></sharedItems></cacheField>
+  </cacheFields>
+</pivotCacheDefinition>"""
+
+    pivot_def_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheRecords" Target="pivotCacheRecords1.xml"/>
+</Relationships>"""
+
+    pivot_rec = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotCacheRecords xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="2">
+  <r><x v="0"/><n v="1500.5"/></r>
+  <r><x v="1"/><n v="-1500.5"/></r>
+</pivotCacheRecords>"""
+
+    core_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:creator>Paul Bouchard</dc:creator>
+  <cp:lastModifiedBy>Sophie Roy</cp:lastModifiedBy>
+</cp:coreProperties>"""
+
+    persons_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<personList xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">
+  <person displayName="Sophie Roy" id="{1}" userId="S::sophie.roy@boreal.example::123" providerId="AD"/>
+</personList>"""
+
+    comments_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <authors><author>Paul Bouchard</author></authors>
+  <commentList><comment ref="E2" authorId="0"><text><t>Check with Paul Bouchard</t></text></comment></commentList>
+</comments>"""
+
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("xl/workbook.xml", wb_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+        zf.writestr("xl/styles.xml", styles_xml)
+        zf.writestr("xl/sharedStrings.xml", ss_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", sheet1_xml)
+        zf.writestr("xl/calcChain.xml", "<calcChain/>")
+        zf.writestr("xl/pivotCache/pivotCacheDefinition1.xml", pivot_def)
+        zf.writestr("xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels", pivot_def_rels)
+        zf.writestr("xl/pivotCache/pivotCacheRecords1.xml", pivot_rec)
+        zf.writestr("docProps/core.xml", core_xml)
+        zf.writestr("xl/persons/person.xml", persons_xml)
+        zf.writestr("xl/comments1.xml", comments_xml)
+        zf.writestr("xl/externalLinks/externalLink1.xml", "<externalLink/>")
+        zf.writestr("xl/media/image1.png", img_bytes)
+        if with_macros:
+            zf.writestr("xl/vbaProject.bin", b"FAKE_VBA_BINARY")
+        if with_model:
+            zf.writestr("xl/model/item.data", b"FAKE_DATA_MODEL")
+
+    return img_bytes
+
+
+def _build_gl_vlookup_xlsx(path: Path) -> None:
+    ct = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
+</Types>"""
+    wb = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Data" sheetId="1" r:id="rId1"/>
+    <sheet name="GL Table" sheetId="2" r:id="rId2"/>
+  </sheets>
+</workbook>"""
+    rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
+</Relationships>"""
+    ss = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="10" uniqueCount="10">
+  <si><t>Co Code</t></si>
+  <si><t>G/L acct</t></si>
+  <si><t>Hierarchy ID:</t></si>
+  <si><t>Boreal</t></si>
+  <si><t>Boreal Consolidated</t></si>
+  <si><t>ID</t></si>
+  <si><t>Description</t></si>
+  <si><t>Acct</t></si>
+  <si><t>Boreal - North Bank - Corporate</t></si>
+  <si><t>CASH</t></si>
+</sst>"""
+    s1 = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>
+    <row r="2"><c r="A2"><v>2355</v></c><c r="B2"><v>100000</v></c><c r="C2" t="str"><f>VLOOKUP(B2,'GL Table'!$D$7:$F$8,3,FALSE)</f><v>CASH</v></c></row>
+  </sheetData>
+</worksheet>"""
+    s2 = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2" t="s"><v>3</v></c><c r="C2" t="s"><v>4</v></c></row>
+    <row r="7"><c r="D7" t="s"><v>5</v></c><c r="E7" t="s"><v>6</v></c><c r="F7" t="s"><v>7</v></c></row>
+    <row r="8"><c r="D8"><v>100000</v></c><c r="E8" t="s"><v>8</v></c><c r="F8" t="s"><v>9</v></c></row>
+  </sheetData>
+</worksheet>"""
+    root_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"""
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("[Content_Types].xml", ct)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("xl/workbook.xml", wb)
+        zf.writestr("xl/_rels/workbook.xml.rels", rels)
+        zf.writestr("xl/sharedStrings.xml", ss)
+        zf.writestr("xl/worksheets/sheet1.xml", s1)
+        zf.writestr("xl/worksheets/sheet2.xml", s2)
+
+
+def test_scale_mode_preserves_balance_formulas_and_security(tmp_path: Path) -> None:
+    src = tmp_path / "ledger.xlsx"
+    dst1 = tmp_path / "out1.xlsx"
+    dst2 = tmp_path / "out2.xlsx"
+    orig_img = _build_accounting_xlsx(src)
+
+    res1 = anonymize(
+        src, dst1,
+        numbers="scale", seed=42, known_names=["Boreal Freight Inc. | Boreal"],
+        find_names=False, ocr=False,
+    )
+    res2 = anonymize(
+        src, dst2,
+        numbers="scale", seed=42, known_names=["Boreal Freight Inc. | Boreal"],
+        find_names=False, ocr=False,
+    )
+    # Deterministic output with fixed seed and zeroed ZIP timestamps.
+    assert dst1.read_bytes() == dst2.read_bytes()
+    assert res1.report.replaced["NUMBER_MOVED"] == 2
+    assert res1.report.replaced["REFERENCE"] == 2
+    assert any("Entries!E7" in line for line in res1.report.to_review)
+    assert any("Comments" in line for line in res1.report.hidden_parts)
+    assert any("Links to other files" in line for line in res1.report.hidden_parts)
+    assert res1.report.pictures_covered
+
+    with zipfile.ZipFile(dst1, "r") as zf:
+        names = set(zf.namelist())
+        assert "xl/calcChain.xml" not in names
+        assert "xl/comments1.xml" not in names
+        assert "xl/persons/person.xml" not in names
+        assert "xl/externalLinks/externalLink1.xml" not in names
+        assert "calcChain.xml" not in zf.read("[Content_Types].xml").decode()
+        assert "externalLink1.xml" not in zf.read("xl/_rels/workbook.xml.rels").decode()
+
+        wb_txt = zf.read("xl/workbook.xml").decode()
+        assert 'fullCalcOnLoad="1"' in wb_txt
+        assert "jane_doe" not in wb_txt
+        assert "absPath" not in wb_txt
+
+        assert "Paul Bouchard" not in zf.read("docProps/core.xml").decode()
+        assert zf.read("xl/media/image1.png") != orig_img
+        assert zf.read("xl/media/image1.png").startswith(b"\x89PNG")
+
+        ss_txt = zf.read("xl/sharedStrings.xml").decode()
+        assert "Claire Tremblay" not in ss_txt
+        assert "Marc Gagnon" not in ss_txt
+        assert "Boreal" not in ss_txt
+        assert "COMPANY_1" in ss_txt
+        assert "PERSON_1" in ss_txt
+
+        root = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+        cells = {c.attrib["r"]: c for c in root.findall(f".//{{{NS_MAIN}}}c")}
+
+        # PersNo. pseudonymized to distinct 6-digit integers; date & percent preserved.
+        a2 = cells["A2"].find(f"{{{NS_MAIN}}}v").text
+        a3 = cells["A3"].find(f"{{{NS_MAIN}}}v").text
+        assert a2 != "100056" and a3 != "100057" and a2 != a3
+        assert len(a2) == 6 and len(a3) == 6
+        assert cells["C2"].find(f"{{{NS_MAIN}}}v").text == "46024"
+        assert cells["F2"].find(f"{{{NS_MAIN}}}v").text == "0.05"
+
+        # Uniform scale preserves DR + CR == 0.
+        e2 = float(cells["E2"].find(f"{{{NS_MAIN}}}v").text)
+        e3 = float(cells["E3"].find(f"{{{NS_MAIN}}}v").text)
+        assert abs(e2 - 1500.5) > 10.0
+        assert e2 + e3 == pytest.approx(0.0, abs=1e-5)
+
+        # Formulas preserved, cached <v> stripped, SUMIF criteria synced to Finder label.
+        for ref in ("E4", "E5", "E6", "E7"):
+            assert cells[ref].find(f"{{{NS_MAIN}}}v") is None
+            assert cells[ref].find(f"{{{NS_MAIN}}}f") is not None
+        assert cells["E4"].find(f"{{{NS_MAIN}}}f").text == "SUM(E2:E3)"
+        assert cells["E5"].find(f"{{{NS_MAIN}}}f").text == 'SUMIF(D2:D3,"=DR",E2:E3)'
+        assert cells["E6"].find(f"{{{NS_MAIN}}}f").text == 'SUMIF(B2:B3,"=PERSON_1",E2:E3)'
+        assert cells["E7"].find(f"{{{NS_MAIN}}}f").text == "ROUND(E2,2)+50000"
+
+        # PivotCache sanitized in-place without forcing refreshOnLoad.
+        pdef = zf.read("xl/pivotCache/pivotCacheDefinition1.xml").decode()
+        prec = zf.read("xl/pivotCache/pivotCacheRecords1.xml").decode()
+        assert 'refreshOnLoad="1"' not in pdef
+        assert "Claire Tremblay" not in pdef
+        assert "1500.5" not in pdef
+        assert "1500.5" not in prec
+
+
+def test_jitter_mode_scales_cells_independently(tmp_path: Path) -> None:
+    src = tmp_path / "ledger.xlsx"
+    dst = tmp_path / "out.xlsx"
+    _build_accounting_xlsx(src)
+
+    anonymize(src, dst, numbers="jitter", seed=123, find_names=False, ocr=False)
+    with zipfile.ZipFile(dst, "r") as zf:
+        root = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+        cells = {c.attrib["r"]: c for c in root.findall(f".//{{{NS_MAIN}}}c")}
+        e2 = float(cells["E2"].find(f"{{{NS_MAIN}}}v").text)
+        e3 = float(cells["E3"].find(f"{{{NS_MAIN}}}v").text)
+        assert abs(abs(e2) - abs(e3)) > 1.0
+
+
+@pytest.mark.parametrize("mode", ["scale", "shift"])
+def test_erp_four_digit_co_code_and_gl_vlookup_consistency(tmp_path: Path, mode: str) -> None:
+    src = tmp_path / "gl.xlsx"
+    dst = tmp_path / f"gl_{mode}.xlsx"
+    _build_gl_vlookup_xlsx(src)
+
+    anonymize(src, dst, numbers=mode, seed=99, find_names=False, ocr=False)
+    with zipfile.ZipFile(dst, "r") as zf:
+        c1 = {c.attrib["r"]: c for c in ET.fromstring(zf.read("xl/worksheets/sheet1.xml")).findall(f".//{{{NS_MAIN}}}c")}
+        c2 = {c.attrib["r"]: c for c in ET.fromstring(zf.read("xl/worksheets/sheet2.xml")).findall(f".//{{{NS_MAIN}}}c")}
+        gl_data = c1["B2"].find(f"{{{NS_MAIN}}}v").text
+        gl_table = c2["D8"].find(f"{{{NS_MAIN}}}v").text
+        co_code = c1["A2"].find(f"{{{NS_MAIN}}}v").text
+
+        assert gl_data != "100000"
+        assert gl_data == gl_table
+        assert len(gl_data) == 6
+        assert co_code != "2355"
+        assert len(co_code) == 4
+
+
+def test_streaming_keep_picture_and_review_folder(tmp_path: Path) -> None:
+    src = tmp_path / "pic.xlsx"
+    dst = tmp_path / "out.xlsx"
+    review = tmp_path / "review"
+    img_bytes = _build_accounting_xlsx(src)
+
+    res = anonymize(
+        src, dst,
+        numbers="scale", seed=11, keep_pictures={picture_id(img_bytes)},
+        review_folder=review, find_names=False, ocr=False,
+    )
+    assert res.report.pictures_kept == ["xl/media/image1.png"]
+    assert not res.report.pictures_covered
+
+
+def test_streaming_macro_and_data_model_refusals(tmp_path: Path) -> None:
+    macro_src = tmp_path / "with_macros.xlsm"
+    _build_accounting_xlsx(macro_src, with_macros=True)
+
+    with pytest.raises(Unsupported, match="macros"):
+        anonymize(macro_src, tmp_path / "out.xlsm", numbers="scale", macros="clean", find_names=False, ocr=False)
+
+    # With --macros remove, outputs clean .xlsx without vbaProject.bin.
+    out_xlsx = tmp_path / "clean.xlsx"
+    res = anonymize(macro_src, out_xlsx, numbers="scale", macros="remove", find_names=False, ocr=False)
+    assert any("Macros removed" in line for line in res.report.hidden_parts)
+    with zipfile.ZipFile(out_xlsx, "r") as zf:
+        assert "xl/vbaProject.bin" not in zf.namelist()
+        assert "macroEnabled" not in zf.read("[Content_Types].xml").decode()
+
+    model_src = tmp_path / "with_model.xlsx"
+    _build_accounting_xlsx(model_src, with_model=True)
+    with pytest.raises(Unsupported, match="data model"):
+        anonymize(model_src, tmp_path / "model_out.xlsx", numbers="scale", find_names=False, ocr=False)
+
+
+def test_large_xml_auto_routes_to_streaming_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = tmp_path / "big.xlsx"
+    dst = tmp_path / "big_out.xlsx"
+    _build_accounting_xlsx(src)
+
+    monkeypatch.setattr(sheet_stream, "MAX_XML", 100)
+    res = anonymize(src, dst, numbers="shift", seed=42, find_names=False, ocr=False)
+    assert any("streaming mode" in line for line in res.report.limits)
+    with zipfile.ZipFile(dst, "r") as zf:
+        cells = {c.attrib["r"]: c for c in ET.fromstring(zf.read("xl/worksheets/sheet1.xml")).findall(f".//{{{NS_MAIN}}}c")}
+        e2 = float(cells["E2"].find(f"{{{NS_MAIN}}}v").text)
+        e3 = float(cells["E3"].find(f"{{{NS_MAIN}}}v").text)
+        assert e2 + e3 == pytest.approx(0.0, abs=1e-5)
+
+
+def test_cli_numbers_and_seed_flags(tmp_path: Path) -> None:
+    src = tmp_path / "cli_src.xlsx"
+    dst = tmp_path / "cli_out.xlsx"
+    _build_accounting_xlsx(src)
+
+    code = cli_main([str(src), "-o", str(dst), "--numbers", "scale", "--seed", "7", "--no-models"])
+    assert code == 0
+    assert dst.is_file()
+    with zipfile.ZipFile(dst, "r") as zf:
+        cells = {c.attrib["r"]: c for c in ET.fromstring(zf.read("xl/worksheets/sheet1.xml")).findall(f".//{{{NS_MAIN}}}c")}
+        e2 = float(cells["E2"].find(f"{{{NS_MAIN}}}v").text)
+        e3 = float(cells["E3"].find(f"{{{NS_MAIN}}}v").text)
+        assert e2 + e3 == pytest.approx(0.0, abs=1e-5)

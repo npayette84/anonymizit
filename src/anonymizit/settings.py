@@ -9,6 +9,7 @@ TEXT_MODES = ("label", "remove", "box")
 VOICE_MODES = ("mute", "mask", "full")
 FACE_MODES = ("blur", "box")
 GAP_MODES = ("compared", "all")
+NUMBER_MODES = ("shift", "scale", "jitter")
 MACRO_MODES = ("clean", "remove")
 
 
@@ -26,6 +27,11 @@ class Settings:
     # Workbooks. "compared" keeps every gap between two numbers, like budget and actual, and lets profits and balances move.
     # "all" keeps every subtraction as it was, so real profits stay in the file.
     gaps: str = "compared"
+    # Workbooks. "shift" moves numbers by additive shifts (keeps gaps exact), "scale" multiplies all financial figures by one
+    # workbook-wide factor (keeps debits == credits and ratios intact, streams large workbooks), "jitter" scales each cell independently.
+    numbers: str = "shift"
+    # Optional integer seed for reproducible workbook randomization (defaults to a hash of the workbook).
+    seed: int | None = None
     # Workbooks with macros. "clean" keeps the macros and takes names, passwords, paths and amounts out of them.
     # "remove" takes the macros out and writes an .xlsx file.
     macros: str = "clean"
@@ -62,6 +68,8 @@ class Settings:
             raise AnonymizitError(f"faces must be one of {', '.join(FACE_MODES)}")
         if self.gaps not in GAP_MODES:
             raise AnonymizitError(f"gaps must be one of {', '.join(GAP_MODES)}")
+        if self.numbers not in NUMBER_MODES:
+            raise AnonymizitError(f"numbers must be one of {', '.join(NUMBER_MODES)}")
         if self.macros not in MACRO_MODES:
             raise AnonymizitError(f"macros must be one of {', '.join(MACRO_MODES)}")
         if self.voice == "full":
