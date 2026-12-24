@@ -1,8 +1,11 @@
 """The command, as somebody types it. No models, so this runs everywhere."""
 
+import signal
+import threading
+
 import pytest
 
-from anonymizit import __version__
+from anonymizit import __version__, cli
 from anonymizit.cli import main
 
 TEXT = "Jane Doe (jane.doe@example.com) pays $1,200 to Brindle Foods on 3 March 2025."
@@ -93,6 +96,27 @@ def test_no_source_is_replaced(note, tmp_path, capsys):
 def test_a_missing_list_stops_everything(note, tmp_path, capsys):
     assert main([str(note), "--known", str(tmp_path / "nothing.txt"), "--no-models"]) == 2
     assert "anonymizit:" in capsys.readouterr().err
+
+
+def test_signals_are_only_caught_while_it_works(note, tmp_path, monkeypatch):
+    """Another program can call this command too, and nohup wants it to go on when the window closes."""
+    names = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)]
+    seen, work = [], cli._run
+    monkeypatch.setattr(cli, "_run", lambda *args: seen.append([signal.getsignal(name) for name in names]) or work(*args))
+    before = [signal.getsignal(name) for name in names]
+    command = [str(note), "-o", str(tmp_path / "out.txt"), "--no-models"]
+    try:
+        signal.signal(names[-1], signal.SIG_IGN)
+        ignored = [signal.getsignal(name) for name in names]
+        assert main(command) == 0 and [signal.getsignal(name) for name in names] == ignored
+        assert seen[0][-1] == signal.SIG_IGN and seen[0][:-1] != ignored[:-1]
+    finally:
+        for name, old in zip(names, before):
+            signal.signal(name, old)
+    thread = threading.Thread(target=lambda: seen.append(main(command)))
+    thread.start()
+    thread.join()
+    assert seen[-1] == 0  # Python listens to signals in the first thread only
 
 
 def test_version(capsys):

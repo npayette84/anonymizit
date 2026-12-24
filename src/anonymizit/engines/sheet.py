@@ -178,10 +178,7 @@ def _doubted(workbook: Workbook, before: Values) -> set[Cell]:
         known, value = before.known(cell)
         if known and not _alike(value, saved) and not (saved == "" and value is None):
             out.add(cell)
-    for cell in before.order():
-        if cell not in out and out and any(other in out for area in before.areas_read(cell) for other in before.book.cells(area)):
-            out.add(cell)
-    return out
+    return before.readers(out)
 
 
 def _recalculate_on_opening(package: Package, main: str) -> None:
@@ -414,8 +411,8 @@ def _seed(package: Package) -> bytes:
     return found.digest()
 
 
-def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:
-    package = open_clean(source, source.suffix.lower(), report)
+def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report, seed: bytes | None = None) -> None:
+    package = open_clean(source, ".xlsm" if source.suffix.lower() == ".xlsm" else ".xlsx", report)  # an .xls can be an .xlsx with the wrong name
     spell_out(package)
     macros = sheet_macros.take(package, finder, settings, report)
     pivots = sheet_pivots.Pivots(package, report)
@@ -444,7 +441,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     if macros:
         macros.rename(texts)
 
-    planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", _seed(package))
+    planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", seed or _seed(package))
     codes = _codes(workbook, texts)
     texts.renumber(_new_codes(set(codes.values()), planner))
     if settings.hide_details:
@@ -476,6 +473,8 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
 
     _tell(workbook, planner, plan, values, texts, empty, codes, pivots.usual(), settings, report)
     _tell_outside(texts, outside, settings, report)
+    if workbook.names_gone + texts.rules_gone:
+        report.add(report.to_review, f"{workbook.names_gone + texts.rules_gone} rules or named values read another file, or are written in a way that is not known, and are gone.")
     if macros:
         macros.write(texts, workbook, plan, pivots.names())
     package.tidy()

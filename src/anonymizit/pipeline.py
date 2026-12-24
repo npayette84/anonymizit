@@ -15,9 +15,9 @@ VIDEOS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
 
 
 def result_suffix(source: Path, macros: str = "clean") -> str:
-    """Videos come out as MP4, a workbook without its macros as .xlsx, everything else as the type it was."""
+    """Videos come out as MP4, an old workbook or one without its macros as .xlsx, everything else as the type it was."""
     suffix = source.suffix.lower()
-    if suffix == ".xlsm" and macros == "remove":
+    if suffix == ".xls" or (suffix == ".xlsm" and macros == "remove"):
         return ".xlsx"
     return ".mp4" if suffix in VIDEOS else suffix
 
@@ -41,6 +41,10 @@ def _engine(suffix: str):
         from .engines import sheet
 
         return sheet.run
+    if suffix == ".xls":
+        from .engines import xls
+
+        return xls.run
     if suffix == ".pdf":
         from .engines import pdf
 
@@ -57,7 +61,7 @@ def _engine(suffix: str):
         from .engines import video
 
         return video.run
-    if suffix in {".xls", ".xlsb", ".xltx", ".xltm", ".ods", ".numbers"}:
+    if suffix in {".xlsb", ".xltx", ".xltm", ".ods", ".numbers"}:
         raise Unsupported(f"{suffix} cannot be anonymized. Save the workbook as .xlsx, or as .xlsm when it has macros, and try again")
     raise Unsupported(f"{suffix or 'files with no extension'} cannot be anonymized yet")
 

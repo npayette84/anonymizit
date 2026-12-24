@@ -4,7 +4,7 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md), all of it. In short: raise a pull req
 
 If you cannot do a step, such as resolving a thread or merging, say which one and stop there. Do not go around a rule or a check.
 
-- **Set up:** `pip install -e ".[names,titles,ocr,video,voice,dev]" -c tests/constraints.txt`, then the language models and `python -m anonymizit.download` as in the README. Without them many tests are skipped, and skipped is not passed.
+- **Set up:** `pip install -e ".[names,titles,ocr,video,voice,dev]" -c tests/constraints.txt`, then the language models and `python -m anonymizit.download` as in the README, and LibreOffice. Without them many tests are skipped, and skipped is not passed.
 - **Test:** `pytest`. For one type: `pytest tests/test_documents.py -k pdf`.
 - **Lint:** `ruff check .`
 
@@ -15,6 +15,7 @@ If you cannot do a step, such as resolving a thread or merging, say which one an
   - `ooxml.py` opens Word, PowerPoint and Excel files and keeps only the kinds of parts on its list. `office_hidden.py` takes out what no reader sees. `format_words.py` lists the words of the file format, which are never names.
   - `pdf_read.py` finds out which instruction draws each letter, `pdf_text.py` writes the page without some of them, `pdf_fonts.py` builds the fonts without theirs, `pdf_hidden.py` takes out what is behind the pages and looks at the result.
   - `sheet_read.py` reads a workbook, `sheet_hidden.py` takes out what is behind the cells, `sheet_text.py` writes names and formulas, `sheet_charts.py` the copies of cells inside charts.
+  - `xls.py` lets LibreOffice turn an old workbook into `.xlsx`, compares the two and hands it to `sheet.py`. `xls_read.py` reads the cells of the old file, `xls_copy.py` makes the copy that LibreOffice gets, which holds nothing that could make it open another file, and `ole.py` reads the container around it all.
   - `sheet_macros.py` ties the macros of a workbook to its cells, shapes and buttons. `vba_clean.py` cleans the code: names, texts, numbers. `vba_about.py` says what a text or a number in the code is there for, `vba_secrets.py` which texts are a password or a user, `vba_order.py` finds new numbers in the old order, `vba_code.py` cuts the code into pieces, `vba_forms.py` is for forms and controls that are gone, `vba_words.py` lists the words of the language and of Excel. `vba.py` reads a project and writes a new one, `cfb.py` does the same for the kind of file it sits in. None of them ever runs a macro.
   - `sheet_pivots.py` takes the pivot tables out, turns their cells into formulas over the source while the numbers move, and writes new ones from the cleaned cells.
 - `src/anonymizit/sheets/`: the numbers of a workbook. It knows nothing about files.
@@ -25,6 +26,7 @@ If you cannot do a step, such as resolving a thread or merging, say which one an
 - `src/anonymizit/spelling.py`: finds a known name that is written another way. `codes.py`: QR codes and barcodes.
 - `src/anonymizit/screen.py`, `faces.py`, `tracks.py`, `sound.py`: the parts of the video engine.
 - `tests/test_leaks.py` and `tests/test_sheet_leaks.py`: every leak that was found once. A new one gets a test here with its fix.
+- `tests/old_workbooks.py`: changes `.xls` files record by record, for tests of what LibreOffice does not write itself.
 - `tests/test_macros.py`: the same for macros. `tests/projects.py` builds the macros of invented workbooks, with the leftovers of Excel in them, and reads results with code of its own.
 - `tests/pivot_files.py`: makes workbooks with pivot tables the way Excel writes them, and works out what they show with its own code.
 - `tests/documents.py`: makes the test documents and accepts new results.

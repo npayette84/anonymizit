@@ -49,7 +49,7 @@ jobs:
           cache-dependency-path: |
             pyproject.toml
             tests/constraints.txt
-      # Two tests open the result in LibreOffice, to see that the file is still whole.
+      # It reads the .xls files. Two other tests open the result in it, to see that the file is still whole.
       - name: Install LibreOffice
         run: |
           if [ "$RUNNER_OS" = macOS ]; then brew install --cask libreoffice

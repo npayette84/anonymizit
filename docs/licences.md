@@ -1,6 +1,6 @@
 # Licences of what anonymizit uses
 
-One item is copied into this repository: the face model, with its licence beside it. `pip` installs every other item from its own project.
+One item is copied into this repository: the face model, with its licence beside it. `pip` installs every other item from its own project, except LibreOffice, which is a separate program.
 
 | Library | What for | Licence |
 |---|---|---|
@@ -22,6 +22,7 @@ One item is copied into this repository: the face model, with its licence beside
 | CenterFace, `src/anonymizit/models/centerface.onnx` | Finding faces | MIT, as published with [deface](https://github.com/ORB-HD/deface) |
 | OpenCV | Following faces and text from frame to frame, finding QR codes | Apache-2.0, but see below |
 | PyAV | Reading and writing videos | BSD-3-Clause, but see below |
+| LibreOffice | Reading `.xls` files | MPL-2.0 |
 | pyworld (with WORLD) | The voice mask | MIT (WORLD: BSD-3-Clause) |
 
 The French model has a licence for language resources (LGPL-LR). Using it is free, also at work. If you pass on a changed copy of the model itself, you share that copy under the same licence. Check this with a lawyer before you bundle the model in a product.

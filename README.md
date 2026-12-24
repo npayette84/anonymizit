@@ -39,6 +39,8 @@ python -m spacy download fr_core_news_md
 python -m anonymizit.download
 ```
 
+Old Excel files (`.xls`) also need [LibreOffice](https://www.libreoffice.org) on the same computer. No other type of file does.
+
 `names` and `titles` find names and job titles nobody listed, `ocr` reads scans and pictures, and `video` adds videos. For the voice mask, also run `pip install -e ".[voice]"`. It is built on your computer, so it needs a C++ compiler. Without them, anonymizit goes by your list and fixed patterns only, and says so in its report.
 
 The last line fetches the model for `titles`, GLiNER, once: 600 MB from huggingface.co, one fixed version, checked when it arrives. It is kept in `~/.cache/anonymizit`, or in the folder that `ANONYMIZIT_MODELS` names. It needs about 1.5 GB of memory while it runs. On a computer with four cores, a sentence takes a fraction of a second and a paragraph of 250 words about one second.
@@ -67,6 +69,8 @@ Names get labels, and each typed amount gets another amount in its place. The fo
 - **What moves:** every other amount, and with it the totals, profits, balances and percentages.
 - **What stays real:** dates, years, percentages and rates that somebody typed, and quantities or prices that amounts are multiplied by. The report lists each place. Days of birth move.
 - **Results that somebody typed** instead of a formula, like totals, differences, shares, commissions and bank balances, are recognized and worked out anew, so they fit the new amounts.
+
+**Old workbooks (`.xls`, Excel 97 to 2003)** come out as `.xlsx`. LibreOffice writes the file anew in a private folder that is deleted afterwards, also when you stop the command, without running macros or opening other files. Only a process that is killed by force, or a power cut, can leave that folder behind, with a copy of the source in it, among the temporary files of the computer. Then every typed number and text is compared with the old file, what the formulas showed is taken from there, and the new file is cleaned like any other workbook.
 
 `--gaps all` also keeps the profits and balances. Then the real ones are in the file, and the report says so.
 
@@ -214,8 +218,16 @@ No tool finds everything. A person has to look at each result before it is share
 
 ### Limits of workbooks
 
-- **Taken out:** slicers, timelines, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed.
-- **Refused with a message:** `.xls`, `.xlsb`, templates, OpenDocument and Numbers files. Save them as `.xlsx`, or as `.xlsm` when they have macros. Also workbooks with a sheet of Excel 4 macros or a dialog sheet. So are macros that are damaged or hold more than 4 MB of text.
+- **Taken out:** slicers, timelines, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed. A rule or a named value that does is gone, and the report counts those.
+- **Refused with a message:** `.xlsb`, templates, OpenDocument and Numbers files. Save them as `.xlsx`, or as `.xlsm` when they have macros. Also workbooks with a sheet of Excel 4 macros or a dialog sheet. So are macros that are damaged or hold more than 4 MB of text.
+- **Old workbooks (`.xls`):**
+  - Macros are taken out, and the report says so. A cell that used a function of a macro keeps the result it showed.
+  - Colours, charts, shapes and widths can look a little different, because LibreOffice wrote them anew. A chart that it cannot read is gone, and the report counts those. A sheet that was only a chart becomes an ordinary sheet with a chart on it. A picture that stands in another file is not opened: it is gone, and the report counts those. So is a drawing whose parts do not add up. Pictures like WMF and EMF, which can hold more files, are always covered.
+  - Formulas that LibreOffice cannot read become the value they showed. The report lists them, and also the formulas that show something else there than in the old file. Formulas with the time, a random number or another file in them, and what builds on these, are not compared.
+  - Rules for colours, rules for what may be typed and named values that LibreOffice cannot read are gone, and the report counts them. That includes the bars and scales of colours that newer versions of Excel can save in these files.
+  - Files that somebody put into the workbook, like a Word document, are taken out. Their picture on the sheet is covered like any other.
+  - When many whole rows have a colour or format of their own, only the cells that hold something keep it.
+  - Refused: files that are encrypted with a password, which Excel also does when only the structure has one, macro sheets of Excel 4, files from Excel 95 or older, web pages or lists that are only called `.xls`, and files where formulas or links fill more than a million cells by themselves. An `.xlsx` file that is called `.xls` is read as what it is.
 - **Amounts inside formulas,** like `=B2+5000` or `=IF(C2>100000,...)`, stay, because formulas are not changed. So do amounts in rules for colours and in lists to choose from. The report says where.
 - **A price that a gap hangs on:** twelve counted at one price, less ten in the books at the same price, only stays exact when the price stays real. Then the quantities move instead, and the report lists the price.
 - **Typed results of another kind,** like hours × price less a discount, are not recognized. They move on their own, no longer fit, and a careful reader could use them to work out real amounts. Read tables without formulas with that in mind.
@@ -265,7 +277,7 @@ python -m anonymizit.download
 pytest
 ```
 
-`tests/constraints.txt` holds the exact versions the expected results were made with. Without the models or LibreOffice, some tests are skipped, and pytest says so. The same tests run on GitHub for every pull request, on Linux, and on a Mac when GitHub has one free.
+`tests/constraints.txt` holds the exact versions the expected results were made with. Without the models or LibreOffice, some tests are skipped, and pytest says so. `tests/documents` has no `.xls` file, because its result depends a little on the version of LibreOffice. `tests/test_xls.py` makes its own. The same tests run on GitHub for every pull request, on Linux, and on a Mac when GitHub has one free.
 
 **The test documents.** `tests/documents` holds files of every type that is read in its own way: contracts, slides, workbooks, reports, scans, photos, notes and videos, in English and French, and a few with nothing to hide. For each one the tests check four things:
 

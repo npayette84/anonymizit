@@ -67,6 +67,7 @@ class Workbook:
     literals: set[Cell]  # numbers written as a sum, like =1200+300
     turned: int = 0  # formulas that had to become plain values
     gone: set[str] = field(default_factory=set)  # names that stood for something in another file
+    names_gone: int = 0  # how many of them had something in them
 
     def type_in(self, cell: Cell) -> None:
         """The formula goes, and what it showed becomes a typed value."""
@@ -116,6 +117,24 @@ def day_or_text(text: str, starts_1904: bool) -> float | str:
     start = datetime.datetime(1904, 1, 1) if starts_1904 else datetime.datetime(1899, 12, 30)
     gone = moment - start
     return gone.days + gone.seconds / 86400
+
+
+# What only holds other things. It says nothing without them, and Excel can call a file damaged that has an empty one.
+_HOLDERS = {"definedNames", "conditionalFormatting", "conditionalFormattings", "dataValidations", "sparklines", "sparklineGroup", "sparklineGroups", "ext", "extLst"}
+_HELD = _HOLDERS | {"definedName", "cfRule", "dataValidation", "sparkline"}
+
+
+def take_out(element) -> bool:
+    """Takes out a name, a rule or a small chart, and what would stand there empty without it. False when it was gone already."""
+    holder = element.getparent()
+    if holder is None:
+        return False
+    holder.remove(element)
+    if local(holder) in _HOLDERS and not any(local(other) in _HELD for other in holder):
+        take_out(holder)
+    elif holder.get("count"):
+        holder.set("count", str(len(holder)))
+    return True
 
 
 def reads_elsewhere(text: str) -> bool:
@@ -192,6 +211,7 @@ class Reader:
         self.shapes_of_styles = self._styles()
         self.turned = 0
         self.gone: set[str] = set()  # names that stood for something in another file
+        self.names_gone = 0
         self.saved: dict[Cell, object] = {}
         self.shapes: dict[Cell, str] = {}
         self.literals: set[Cell] = set()
@@ -219,7 +239,7 @@ class Reader:
             raise Unsupported("this workbook has no sheets")
         tables = self._tables(parts)
         book = Book(sheets, names, [table for _, table in tables], self.starts_1904)
-        return Workbook(self.package, self.main, book, parts, self.shapes, self.strings, self.saved, tables, self.literals, self.turned, self.gone)
+        return Workbook(self.package, self.main, book, parts, self.shapes, self.strings, self.saved, tables, self.literals, self.turned, self.gone, self.names_gone)
 
     # --- one sheet ----------------------------------------------------------------------------------------
 
@@ -332,7 +352,8 @@ class Reader:
                 self.gone.add(name)
                 going += users.pop(name, [])
         for element in removed:
-            element.getparent().remove(element)
+            self.names_gone += bool(element.text)
+            take_out(element)
         elements = [e for e in elements if e not in removed]
         return {(int(sheet) if (sheet := e.get("localSheetId")) else None, e.get("name", "")): e.text for e in elements}
 
@@ -398,4 +419,4 @@ def is_sheet_part(package: Package, name: str) -> bool:
     return root is not None and isinstance(root.tag, str) and root.tag.startswith(MAIN)
 
 
-__all__ = ["DATA_TABLE", "FORMULAS", "MAIN", "Reader", "SheetPart", "Workbook", "asks_a_pivot", "by_kind", "day_or_text", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "spell_out", "spelled", "strings_part"]
+__all__ = ["DATA_TABLE", "FORMULAS", "MAIN", "Reader", "SheetPart", "Workbook", "asks_a_pivot", "by_kind", "day_or_text", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "spell_out", "spelled", "strings_part", "take_out"]
