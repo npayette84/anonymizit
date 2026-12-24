@@ -23,8 +23,10 @@ _NUMBER, _SHORT, _SHORTS, _TRUTH = 0x203, 0x27E, 0xBD, 0x205
 _TEXT, _OLD_TEXTS, _ALL_TEXTS = 0xFD, {0x204, 0xD6}, 0xFC
 _ERRORS = {0x00: "#NULL!", 0x07: "#DIV/0!", 0x0F: "#VALUE!", 0x17: "#REF!", 0x1D: "#NAME?", 0x24: "#NUM!", 0x2A: "#N/A"}
 _COLOUR_RULES, _INPUT_RULE, _NAME = {0x1B1, 0x87A}, 0x1BE, 0x18
+_FILES, _SHEETS_READ = 0x1AE, 0x17  # which files the formulas read, this one too, and which sheets of them
+_SHARED = 0x4BC  # one formula for many cells
 _CELLS, _CHART = 0x10, 0x20
-_DELETED, _OTHER_SHEETS = {0x2A, 0x2B, 0x3C, 0x3D}, {0x3A, 0x3B}  # signs for cells that are gone, and for cells of another sheet, which can be gone too
+_DELETED, _WITH_SHEET = {0x2A, 0x2B, 0x3C, 0x3D}, {0x3A, 0x3B}  # signs for cells that are gone, and for cells that are named with their sheet
 _PART_INSIDE = -1  # no number of the format: the beginning of a part inside another one
 
 Place = tuple[int, int]  # row and column, from 1
@@ -54,7 +56,7 @@ class OldSheet:
     colour_rules: int = 0
     input_rules: list[Place] = field(default_factory=list)  # what may be typed: the first cell of each rule
     with_errors: set[Place] = field(default_factory=set)  # formulas with an error like #REF! typed into them
-    to_sheets: set[Place] = field(default_factory=set)  # formulas that name the sheet of a cell
+    to_files: set[Place] = field(default_factory=set)  # formulas that read another file
     to_nowhere: set[Place] = field(default_factory=set)  # formulas that read cells somebody deleted
 
     def filled(self, place: Place) -> bool:
@@ -68,6 +70,7 @@ class OldBook:
     starts_1904: bool = False
     names: int = 0  # names for cells and values that somebody made
     macros: set[str] = field(default_factory=set)  # names of functions that a macro holds
+    to_nowhere: set[str] = field(default_factory=set)  # names for cells that somebody deleted
     as_shown: bool = False  # formulas count with the digits a cell shows
 
 
@@ -107,7 +110,7 @@ def _records(data: bytes, at: int):
 
 
 def _book(data: bytes) -> OldBook:
-    book, places, texts, before = OldBook([]), [], [], 0
+    book, places, texts, names, links, before = OldBook([]), [], [], [], _Links(), 0
     for kind, body in _records(data, 0):
         if kind == _BOF and struct.unpack_from("<H", body)[0] != 0x600:
             raise Unsupported("this workbook was saved by Excel 95 or older. Open it in Excel, save it as .xlsx and try again")
@@ -120,18 +123,27 @@ def _book(data: bytes) -> OldBook:
         if kind == _ALL_TEXTS or (kind == _MORE and before == _ALL_TEXTS):
             texts.append(body)
             kind = _ALL_TEXTS
-        before = kind
         if kind == _NAME:
             book.names += _is_a_name(body)
-            if body[0] & 0x0E:
-                book.macros.add(_name(body).casefold())
+            names.append(body)
+        if kind == _FILES:
+            links.files.append(len(body) == 4 and body[2:] == b"\1\4")
+        if kind == _SHEETS_READ or (kind == _MORE and before == _SHEETS_READ):
+            links.listed += body[2:] if kind == _SHEETS_READ else body
+            kind = _SHEETS_READ
         if kind == _PRECISION:
             book.as_shown = body[:1] == b"\0"
+        before = kind
+    for body in names:
+        if body[0] & 0x0E:
+            book.macros.add(_name(body).casefold())
+        if "nowhere" in _reads(_after_name(body), links):
+            book.to_nowhere.add(_name(body).casefold())
     texts = _Texts(texts).all() if texts else []
     for at, _, kind in places:
         if kind not in (0, 2):
             raise Unsupported("this file holds a macro sheet of Excel 4, which cannot be cleaned")
-        book.sheets.append(_sheet(data, at, texts))
+        book.sheets.append(_sheet(data, at, texts, links))
     if not book.sheets:
         raise ValueError
     return book
@@ -193,6 +205,33 @@ def _signs(code: bytes):
             at += 1 + _BEHIND.get(sign, 0)
 
 
+@dataclass
+class _Links:
+    files: list[bool] = field(default_factory=list)  # whether each one is this file
+    listed: bytes = b""
+
+    def place(self, number: int) -> str:
+        """Where the cells are that a formula names with this number for their sheet."""
+        if len(self.listed) < 6 * number + 6:
+            return "file"
+        file, first, last = struct.unpack_from("<Hhh", self.listed, 6 * number)
+        here = file < len(self.files) and self.files[file]
+        return "file" if not here else "nowhere" if min(first, last) < 0 else ""
+
+
+def _reads(code: bytes, links: _Links) -> set[str]:
+    """What there is to know about a formula: file when it reads another one, nowhere when it reads deleted cells, error when one is typed into it."""
+    found = set()
+    for sign, at in _signs(code):
+        if sign in _DELETED:
+            found.add("nowhere")
+        elif sign in _WITH_SHEET:
+            found.add(links.place(struct.unpack_from("<H", code, at + 1)[0]))
+        elif sign == 0x1C and code[at + 1] != 0x2A:
+            found.add("error")
+    return found - {""}
+
+
 def _short_number(packed: int) -> float:
     """A number in 30 bits: a whole number, or the front half of a long one, and perhaps a hundred times too large."""
     if packed & 2:
@@ -218,6 +257,12 @@ def _name(body: bytes) -> str:
     return _words(body[14 : 15 + body[3] * (1 + (body[14] & 1))])
 
 
+def _after_name(body: bytes) -> bytes:
+    """What the name stands for."""
+    start = 15 + body[3] * (1 + (body[14] & 1))
+    return body[start : start + struct.unpack_from("<H", body, 4)[0]]
+
+
 def _is_a_name(body: bytes) -> bool:
     """Not one that Excel made itself, also for a function newer than the format, and not a function of a macro."""
     flags, size = struct.unpack_from("<HxxH", body)
@@ -237,8 +282,9 @@ def _input_rule(body: bytes) -> Place | None:
     return (row + 1, column + 1) if count and (body[0] & 0xF or says) else None
 
 
-def _sheet(data: bytes, at: int, texts: list[str]) -> OldSheet:
+def _sheet(data: bytes, at: int, texts: list[str], links: _Links) -> OldSheet:
     sheet, last = OldSheet(), (0, 0)
+    reads: dict[Place, set[str]] = {}
 
     def put(row: int, column: int, value: object) -> None:
         sheet.results.pop((row + 1, column + 1), None)
@@ -272,23 +318,19 @@ def _sheet(data: bytes, at: int, texts: list[str]) -> OldSheet:
             last = row + 1, column + 1
             sheet.typed.pop(last, None)
             sheet.results[last] = _result(body)
-            code = body[22 : 22 + struct.unpack_from("<H", body, 20)[0]]
-            if any(sign == 0x1C and code[spot + 1] != 0x2A for sign, spot in _signs(code)):
-                sheet.with_errors.add(last)
+            reads[last] = _reads(body[22 : 22 + struct.unpack_from("<H", body, 20)[0]], links)
             if body[22:23] in (b"\1", b"\2"):  # not a formula, only the place of one
                 row, column = struct.unpack_from("<HH", body, 23)
                 sheet.leads[last] = row + 1, column + 1
-            signs = {sign for sign, _ in _signs(code)}
-            if signs & _OTHER_SHEETS:
-                sheet.to_sheets.add(last)
-            if signs & _DELETED or ((signs & _OTHER_SHEETS or last in sheet.leads) and sheet.results[last] == Error("#REF!")):
-                sheet.to_nowhere.add(last)
         elif kind == _RESULT:
             sheet.results[last] = _words(body[2:])
         elif kind == _MORE and before in (_RESULT, _MORE) and isinstance(sheet.results.get(last), str):  # a long text goes on
             sheet.results[last] += _words(body)
-        elif kind == _ARRAY:
-            sheet.arrays.add(last)
+        elif kind in {_ARRAY, _SHARED}:
+            start = 14 if kind == _ARRAY else 10
+            reads.setdefault(last, set()).update(_reads(body[start : start + struct.unpack_from("<H", body, start - 2)[0]], links))
+            if kind == _ARRAY:
+                sheet.arrays.add(last)
         elif kind == _WHAT_IF and len(body) == 16:  # LibreOffice writes longer ones, with the cells in other places
             top, bottom, left, right, flags, *spots = struct.unpack_from("<HHBB5H", body)
             a, b = ((spots[n] + 1, (spots[n + 1] & 0xFF) + 1) for n in (0, 2))
@@ -311,4 +353,9 @@ def _sheet(data: bytes, at: int, texts: list[str]) -> OldSheet:
             size, wide = struct.unpack_from("<HB", body, 6)
             put(*struct.unpack_from("<HH", body), _words(body[8 : 9 + size * (1 + (wide & 1))]))
         before = kind
+    for place in sheet.results:
+        found = reads.get(place, set()) | reads.get(sheet.leads.get(place, place), set())
+        for what, places in (("error", sheet.with_errors), ("nowhere", sheet.to_nowhere), ("file", sheet.to_files)):
+            if what in found:
+                places.add(place)
     return sheet

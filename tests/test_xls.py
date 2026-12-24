@@ -310,13 +310,53 @@ def test_a_formula_that_cannot_be_read_becomes_what_it_showed(workbook, what):
     assert cells(result)["B2"].value == 4321 and says(result, "1 formulas could not be read. What they showed is now a typed value: sheet 1, B2.")
 
 
+def reads_deleted(form):
+    """=ISERROR(#REF!)+7 in B2 and B3, in each way that a file can hold it."""
+    wrap = lambda cell: cell + b"\x41\x03\0\x1e\x07\0\x03"  # noqa: E731
+    gone = wrap(b"\x2a\0\0\0\0")
+
+    def edit(rows):
+        if form == "its sheet is gone":
+            at, listed = next((n, data) for n, (kind, data) in enumerate(rows) if kind == 0x17)
+            count, file = struct.unpack_from("<HH", listed)
+            rows[at] = (0x17, struct.pack("<H", count + 1) + listed[2:] + struct.pack("<Hhh", file, -1, -1))
+            code = wrap(b"\x3a" + struct.pack("<HHH", count, 0, 0xC001))
+        else:
+            code = gone if form == "one by one" else b"\1" + struct.pack("<HH", 1, 1)
+        for row in (1, 2):
+            old.formula(rows, row, 1, code, shown=8)
+        if form in {"shared", "array"}:
+            kind, spare = (0x4BC, 2) if form == "shared" else (0x221, 6)
+            at = next(n for n, (k, data) in enumerate(rows) if k == 6 and struct.unpack_from("<HH", data) == (1, 1))
+            rows.insert(at + 1, (kind, struct.pack("<HHBB", 1, 2, 1, 1) + bytes(spare) + struct.pack("<H", len(gone)) + gone))
+
+    return edit
+
+
 @needs_libreoffice
-@pytest.mark.parametrize("code", [b"\x24\0\0\0\xc0\x2a\0\0\0\0\x03", b"\x2a\0\0\0\0"], ids=["in a sum", "alone"])
-def test_a_formula_that_reads_deleted_cells_stays(workbook, code):
+@pytest.mark.parametrize("form", ["one by one", "shared", "array", "its sheet is gone"])
+def test_a_formula_that_reads_deleted_cells_stays(workbook, form):
     """LibreOffice 26 writes the same for what it cannot read, and that goes."""
-    source = old.change(workbook([["A", 5100], ["B", "=B1*2"], ["C", 3]]), lambda rows: old.formula(rows, 1, 1, code, shown=b"\2\0\x17\0\0\0\xff\xff"))
-    result = run(source, hide_details=False)
-    assert "#REF!" in cells(result)["B2"].value and cells(result)["B2"].value.startswith("=") and not says(result, "could not be read")
+    rows = [["A", 5100], ["B", "=B1*2"], ["C", "=B2+3" if form in {"one by one", "its sheet is gone"} else "=B2*2"], ["D", "=Later!B1"]]
+    result = run(old.change(workbook(rows, more=lambda book, sheet: book.add_worksheet("Later")), reads_deleted(form)), hide_details=False)
+    held = cells(result)["B2"].value
+    assert "#REF!" in getattr(held, "text", held) and not says(result, "could not be read")
+
+
+@needs_libreoffice
+def test_a_cell_of_another_file_is_told(workbook):
+    """Whether the formula or the name goes at once or later, it is counted."""
+    rows = [["A", 5100], ["B", "=SUM('[Other costs.xlsx]Costs'!B2:B4)"], ["C", "=Rate*2"]]
+    source = workbook(rows, more=lambda book, sheet: book.define_name("Rate", "='[Other costs.xlsx]Costs'!$B$2"))
+    result = run(old.change(source, lambda rows: [old.formula(rows, 1, 1, shown=b"\2\0\x17\0\0\0\xff\xff"), old.formula(rows, 2, 1, shown=4321)]), hide_details=False)
+    assert cells(result)["B2"].value == "#REF!" and cells(result)["B3"].value == 4321
+    assert says(result, "is now a typed value") and says(result, "named values") and b"Rate" not in parts(result.output)["xl/workbook.xml"]
+
+
+@needs_libreoffice
+def test_an_end_of_a_line_that_a_formula_makes_is_no_difference(workbook):
+    result = run(workbook([["A", '=A1&CHAR(13)&"b"'], ["B", '=A1&CHAR(13)&CHAR(10)&"b"'], ["C", '=A1&CHAR(10)&"b"']]), hide_details=False)
+    assert not says(result, "show something else")
 
 
 def with_rules(book, sheet):

@@ -127,9 +127,10 @@ def _alike(new: object, old: object, lines: bool = True) -> bool:
     if isinstance(new, float) and isinstance(old, float):
         return abs(new - old) <= 1e-9 * max(abs(new), abs(old))
     if isinstance(old, str):
-        if not lines:
-            new, old = new.replace("\n", "") if isinstance(new, str) else new, re.sub("[\r\n]", "", old)
-        return isinstance(new, str | None) and (new == old or _letters(decoded(new or "")) == _letters(old))
+        if not isinstance(new, str | None):
+            return False
+        now, before = _letters(decoded(new or "")), _letters(old)
+        return new == old or now == before or (not lines and now.replace("\n", "") == before.replace("\n", ""))
     return type(new) is type(old) and new == old
 
 
@@ -172,6 +173,11 @@ def _excel_text(text: str | None) -> str | None:
     except NotReadable:
         return None
     return None if only_there else text
+
+
+def _broken(text: str) -> bool:
+    """LibreOffice 26 also writes #REF! for a cell of another file, and for what it could not read."""
+    return any(p.text == "#REF!" for p in pieces(text))
 
 
 def _some(cells: list[Cell]) -> str:
@@ -272,9 +278,8 @@ class _Checked:
         if written.get("t") == "dataTable":
             return True
         written.text = None if place in old.with_errors else _excel_text(written.text)
-        gone = written.text and any(p.text == "#REF!" for p in pieces(written.text))
-        if (gone and place not in old.to_nowhere) or (written.text and not gone and place in old.to_sheets and "!" not in written.text):
-            written.text = None  # what LibreOffice 26 writes for a cell of another file, and for what it could not read
+        if written.text and ((_broken(written.text) and place not in old.to_nowhere) or (place in old.to_files and "!" not in written.text)):
+            written.text = None
         if written.text is None:
             cell.remove(written)
         return written.text is not None
@@ -320,11 +325,14 @@ def _says_nothing(rule) -> bool:
 def _rules(package: Package, parts: list, old: OldBook) -> int:
     """Takes out the rules and names that LibreOffice could not read, and counts them with those that it left out itself."""
     for element, _ in list(formula_places(package)):
-        if local(element) == "definedName" and element.get("name", "").casefold() in old.macros:
-            element.text = None  # a function of a macro. The engine for .xlsx takes out what needs one, and counts it
+        name = element.get("name", "").casefold() if local(element) == "definedName" else None
+        text = _excel_text(element.text)
+        if name in old.macros or (name and text and _broken(text) and name not in old.to_nowhere):
+            element.text = None  # a function of a macro, or a cell of another file. The engine for .xlsx takes out what needs it
             continue
-        element.text = _excel_text(element.text)
-        if element.text is None:
+        element.text = text
+        # A rule that reads deleted cells never did anything.
+        if text is None or (local(owner_of(element)) in {"cfRule", "dataValidation"} and _broken(text)):
             take_out(owner_of(element))
     for rule in [e for root in parts for e in root.iter(f"{MAIN}cfRule", f"{MAIN}dataValidation") if _says_nothing(e)]:
         take_out(rule)
