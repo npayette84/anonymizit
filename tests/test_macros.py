@@ -302,7 +302,7 @@ def test_an_amount_of_a_cell_gets_the_number_of_that_cell(go):
 
 @pytest.mark.parametrize("text", [
     "Const BUDGET = 648123", "x = 648123.5", "x = y + 648123@", "x = 6.48123E5", "Case Is > 648123", "salary = 2000", "raise = 6481", "EmployeeCount = 648", "x = 45.75", "x = 5145550199#", 'x = "648123"', 'x = "$648,123"', 'x = "648,123.50"', 'x = "US$6481"',
-    'Range("C1").Formula = "=B2+648123"', 'Range("C1").Formula = "=B2*" & x & "+648123"', "d.Add 648123, 1", "x = Array(648123, 6481)", 'x.AutoFilter Field:=2, Criteria1:=">648123"', "MsgBox 648123", "Total = 648123", "x = d.Item(6481)",
+    'Range("C1").Formula = "=B2+648123"', 'Range("C1").Formula = "=B2*" & x & "+648123"', "d.Add 648123, 1", "x = Array(648123, 6481)", 'x.AutoFilter Field:=2, Criteria1:=">648123"', "MsgBox 648123", "Total = 648123", "HOURLY_RATE = 85", "x = d.Item(6481)",
 ])
 def test_an_amount_that_is_only_in_the_code(go, text):
     out = go(text)
@@ -313,7 +313,7 @@ def test_an_amount_that_is_only_in_the_code(go, text):
 
 @pytest.mark.parametrize("text", [
     "x = Cells(1200, 3)", "For i = 1 To 5000", "Const MAX_ROWS = 5000", "Rows(1200).Delete", "x.Color = RGB(255, 200, 120)", "x.Interior.Color = 16711680", "x = 5 / 100", "x = 1024 * 4", "If Year(d) = 2024 Then x = 1", "x = 0.0725", "x = &HFF00", "Sleep 5000", "x.ColumnWidth = 120",
-    "Err.Raise vbObjectError + 513", "x = -4108", "If Err.Number = 1004 Then x = 1", "x = 24 * 60 * 60",
+    "Err.Raise vbObjectError + 513", "x = -4108", "If http.Status = 200 Then x = 1", "x.Shapes.AddPicture p, 0, 1, 10, 10, 120, 40", "If Err.Number = 1004 Then x = 1", "x = 24 * 60 * 60",
 ])
 def test_a_number_that_only_makes_the_macro_work(go, text):
     assert line(go(text)) == text
@@ -348,6 +348,10 @@ def test_a_question_to_a_database(go):
 def test_a_formula_in_pieces(go):
     out = go('Range("A1").Formula = "=IF(BorealRate>648123,VLOOKUP(""Boreal"",A:B,2,0),""" & x & """)"')
     assert re.fullmatch(r'Range\("A1"\)\.Formula = "=IF\((?!Boreal)\w+>(?!648123)\d+,VLOOKUP\(""COMPANY_2"",A:B,2,0\),""" & x & """\)"', line(out))
+
+
+def test_a_header_keeps_its_font(go):
+    assert line(go('x.PageSetup.LeftHeader = "&""Arial,Bold""&12Quill Demo&D"')) == 'x.PageSetup.LeftHeader = "&""Arial,Bold""&12COMPANY_1&D"'
 
 
 def test_a_greeting_is_no_user(go):

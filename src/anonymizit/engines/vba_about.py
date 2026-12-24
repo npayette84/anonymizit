@@ -22,6 +22,7 @@ from .vba_words import ENVIRONMENT, LIBRARIES, PROGRAMS, TECHNICAL, is_program_w
 SECRET = re.compile(r"pass(?:word|wd|phrase|code)|pwd|mot_?de_?passe|mdp|secret|token|api_?key|cle_?api|credential|(?<![a-z])(?:str|s|c|k)?_?pw(?![a-z])|(?<![a-z])pin(?![a-z])", re.I)
 USER = re.compile(r"user_?(?:name|id)|utilisateur|usager|login|logon|logged|(?<![a-z])(?:str|s|c|g)?(?:user|uid)(?![a-z])", re.I)
 _QUESTIONS = {"if", "elseif", "#", "while", "do", "loop", "case", "debug"}
+HEADERS = {"leftheader", "centerheader", "rightheader", "leftfooter", "centerfooter", "rightfooter"}
 _PROTECTS = {"protect", "unprotect", "protectsharing", "unprotectsharing"}
 _OPENS = {"open", "opentext", "saveas", "opendatabase", "opencurrentdatabase", "mapnetworkdrive"}  # behind the file stand a user and a password
 RUNS = {"run", "ontime", "onkey", "onaction", "onrepeat", "onundo", "callbyname", "macro", "macrooptions", "onsheetactivate", "onsheetdeactivate", "onentry", "oncalculate", "ondoubleclick", "onwindow", "ondata"}
@@ -163,7 +164,7 @@ _COUNTS = set(
     """item sheets worksheets workbooks chr chrw chrb rgb left right mid space string instr instrrev ubound lbound dateserial timeserial weekday fields controls hex oct listcolumns listrows chartobjects shapes seriescollection points axes
     tab spc qbcolor loadpicture getsystemmetrics colorindex column row width height top bottom size color backcolor forecolor bordercolor patterncolor themecolor tintandshade zoom weight interval commandtimeout connectiontimeout calculation
     cursortype locktype cursorlocation windowstate leftmargin rightmargin topmargin bottommargin headermargin footermargin indentlevel orientation horizontalalignment verticalalignment schemacolor transparency rowcount columncount listindex
-    sheetsinnewworkbook maxiterations firstpagenumber fittopageswide fittopagestall increment smallchange largechange charset fieldinfo origin fileformat pagesize cachesize datatype linestyle style type placement paperSize""".casefold().split()
+    sheetsinnewworkbook maxiterations firstpagenumber fittopageswide fittopagestall increment smallchange largechange charset fieldinfo origin fileformat pagesize cachesize datatype linestyle style type placement papersize status readystate addpicture addshape addtextbox addchart addchart2 addline addlabel addformcontrol""".casefold().split()
 )
 _SIZES = set("columnwidth rowheight width height left top size zoom leftmargin rightmargin topmargin bottommargin headermargin footermargin transparency tintandshade weight indentlevel".split())
 _COUNTS_AT = {"round": {1}, "roundup": {1}, "rounddown": {1}, "msgbox": {1, 3, 4}, "inputbox": {3, 4, 5, 6, 7}, "choose": {0}, "autofilter": {0}, "dateadd": {1}, "strconv": {1, 2}, "split": {2, 3}, "seek": {0, 1}, "shellexecute": {5}}
@@ -211,7 +212,9 @@ def _between(old: list[Decimal], held: list[tuple[Decimal, Decimal]], scale: flo
         low, new_low = ends[at]
         if at + 1 < len(ends):
             high, new_high = ends[at + 1]
-            new = new_low + (new_high - new_low) * ((float(number) - low) / (high - low)) ** chance.uniform(0.8, 1.2)
+            share = (float(number) - low) / (high - low)
+            share = share ** chance.uniform(0.8, 1.2) if low else min(share * chance.choice((chance.uniform(0.75, 0.92), chance.uniform(1.08, 1.3))), (1 + share) / 2)
+            new = new_low + (new_high - new_low) * share
         else:
             new = new_low + (float(number) - low) * scale
         ends.insert(at + 1, (float(number), new))
@@ -251,6 +254,11 @@ def is_count(value: Decimal, around: Around, statement: Statement, name: str) ->
         return True
     pieces = {piece.casefold() for piece in (in_words(name) or name).replace("_", " ").split()}
     return bool(pieces & _MEASURES) and pieces <= _MEASURES | _BESIDE
+
+
+def is_money(name: str) -> bool:
+    """HOURLY_RATE = 85 is an amount, however small."""
+    return words.says(words.MONEY, " ".join((in_words(name) or name).replace("_", " ").casefold().split()))
 
 
 def says_little(value: Decimal, around: Around, statement: Statement, name: str) -> bool:

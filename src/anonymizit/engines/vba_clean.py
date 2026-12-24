@@ -22,7 +22,7 @@ from ..sheets.words import DAY
 from ..spelling import in_words, squashed
 from . import vba, vba_code, vba_forms
 from . import vba_about as about
-from .sheet_text import says_nothing
+from .sheet_text import HEADER_CODES, says_nothing
 from .vba_code import Around, Statement, Token
 from .vba_words import ENVIRONMENT, FOLDERS, KNOWN_FILES, LANGUAGE, PROGRAMS_INSIDE, is_constant, is_program_word
 
@@ -246,6 +246,8 @@ class Macros:
                 parts = [part[1:-1] for part in re.findall('"[^"]*"', text)] if text.startswith("=") else parts
         elif about.is_sql(text):
             parts = [part[1:-1] for part in re.findall("'[^']*'", text)]
+        elif around.named in about.HEADERS:
+            parts = HEADER_CODES.split(text)
         return [self._spaced(part) for part in parts if self._is_read(part, around, statement)]
 
     def _is_read(self, text: str, around: Around, statement: Statement) -> bool:
@@ -376,6 +378,9 @@ class Macros:
             return renamed
         if "\n" in text or "\r" in text:
             return "".join(piece if piece.isspace() else self._changed(piece, around, statement) if piece else "" for piece in re.split(r"([\r\n]+)", text))
+        if around.named in about.HEADERS and "&" in text:  # &"Arial,Bold"&12 is a font and its size
+            codes = [*HEADER_CODES.findall(text), ""]
+            return "".join((self._words_of(piece) if any(c.isalnum() for c in piece) else piece) + code for piece, code in zip(HEADER_CODES.split(text), codes))
         if about.in_format(around) and not self.outside.holds(text):
             return self._format(text)
         if about.is_format(text, around) or (about.is_address(text, around) and not self.outside.holds(text) and not self.finder.known(text)):
@@ -596,10 +601,10 @@ class Macros:
     def _fate(self, value: Decimal, suffix: str, is_code: bool, around: Around, statement: Statement) -> Decimal | None:
         whole = value == value.to_integral_value()
         person = whole and value >= 100_000_000 and any(s.kind in {"PHONE", "CARD", "ID_NUMBER"} for s in patterns.always(about.plain(value)))
-        if whole and value < 100 and not (suffix == "@" and value > 1):
+        name = self._words.get(around.named, around.named)
+        if whole and value < 100 and not (value > 1 and suffix == "@") and not (value >= 10 and about.is_money(name)):
             self._small += 1
             return None
-        name = self._words.get(around.named, around.named)
         counts = about.is_count(value, around, statement, name)
         in_cells = None if counts else self.outside.number(value)
         if in_cells is not None:

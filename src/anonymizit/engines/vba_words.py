@@ -79,7 +79,7 @@ OBJECTS = frozenset(
     beforeclose beforesave beforeprint beforedoubleclick beforerightclick beforedelete addininstall addinuninstall afterupdate beforeupdate enter newenum pivottableupdate followhyperlink aftersave aftercalculate newchart
     kernel32 user32 gdi32 shell32 advapi32 sleep gettickcount findwindow findwindowa getwindowlong setwindowlong shellexecute shellexecutea sheet1 feuil1 thisbook feuil feuille classeur graph wb ws wks wbk rng btn cbo lbl txt frm cmd msg dlg cfg tmp idx
     num col src dst dest arr dict fso obj str lng dbl int bln var qty amt hdr ftr sht wsh app xl cht pvt tbl lst opt chk img grp mnu evt mdl cls usr calc cnt ctr init proc util utils func param params args arg ret res rec recs conn cn
-    rs cmdtext qry sqlstr lastrow lastcol firstrow firstcol subdir""".casefold().split()
+    rs cmdtext qry sqlstr lastrow lastcol coll itm elem xhr mgr firstrow firstcol subdir""".casefold().split()
 )
 _CONSTANT = re.compile(r"(?:xl|vb|mso|ad|ol|wd|pp|fm|db|ac|tristate|cdo|xml|readystate_)[A-Z]\w*")
 

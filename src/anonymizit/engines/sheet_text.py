@@ -26,7 +26,7 @@ from .ooxml import XML_SPACE, Package
 from .sheet_hidden import XM
 from .sheet_read import MAIN, Workbook, decoded, is_sheet_part, local, reads_elsewhere, strings_part
 
-_CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3}|[A-Za-z&])")
+HEADER_CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3}|[A-Za-z&])")
 # "#,##0.00" and "yyyy-mm-dd" say how a number looks. They stand in TEXT().
 _LOOK = re.compile(r"(?:[#0?.,%$€£ ()/:;_*+ymdhsYMDHS-]|AM/PM)+")
 _SIGN = re.compile(r"<=|>=|<>|[=<>]")
@@ -447,7 +447,7 @@ class Texts:
                         yield (lambda new, e=element, old=text: e.set("formatCode", e.get("formatCode").replace(old, new.replace('"', "")))), text
                 if kind.endswith(("Header", "Footer")) and element.text:
                     # The left, the middle and the right part, each read as one text. A name can change its font halfway.
-                    pieces, codes = _CODES.split(element.text), _CODES.findall(element.text)
+                    pieces, codes = HEADER_CODES.split(element.text), HEADER_CODES.findall(element.text)
                     parts: list[list[int]] = [[0]]
                     for i, code in enumerate(codes, 1):
                         if code in {"&L", "&C", "&R", "&P", "&N", "&D", "&T", "&F", "&A", "&Z", "&G"}:
@@ -525,7 +525,7 @@ class Texts:
 
 
 def _put_header(element, numbers: list[int], new: str) -> None:
-    pieces, codes = _CODES.split(element.text), _CODES.findall(element.text)
+    pieces, codes = HEADER_CODES.split(element.text), HEADER_CODES.findall(element.text)
     for number in numbers:
         pieces[number] = ""
     pieces[numbers[0]] = new

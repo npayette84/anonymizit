@@ -79,12 +79,12 @@ No macro is ever run. The code is read as text, cleaned, and written into a new 
 - **Names** get the same labels as in the cells, so `Worksheets("Boreal")` and `Case "Boreal"` still find what they look for. A macro, variable, module or sheet with a name in it, like `ImportBorealBudget`, is called `Name_1` everywhere: in the code, in formulas and behind buttons.
 - **Passwords, keys, users, servers, folders and files** get labels too. The macros need yours back before they can open anything. The report says on which lines.
 - **Comments** are all taken out. No macro needs them, and they say who wrote what, for whom and when, in words that no check can be sure about.
-- **Numbers** of 100 and more, and numbers with decimals, count as amounts. One that also stands in a cell gets the new number of that cell. Any other becomes another number, in the same order, so that limits still come one after the other. These stay, and the report lists their lines: rows, columns, colours, sizes, loops, error numbers, limits of Excel, years, dates that are no birthday, rates below 2, and numbers that a cell still shows. Whole numbers below 100 stay and are only counted.
+- **Numbers** of 100 and more, and numbers with decimals, count as amounts. One that also stands in a cell gets the new number of that cell. Any other becomes another number, in the same order, so that limits still come one after the other. These stay, and the report lists their lines: rows, columns, colours, sizes, loops, error numbers, limits of Excel, years, dates that are no birthday, rates below 2, and numbers that a cell still shows. Whole numbers below 100 stay and are only counted, unless a word like price or salary stands in front of them.
 - **Forms** (UserForms) are taken out. An empty class with the same name stays, so that the other macros still start. Buttons become plain shapes with the same text and the same macro.
 
 `--macros remove` takes the macros out and writes an `.xlsx` file.
 
-The results were read with two other programs and loaded in LibreOffice. **They were not opened in Excel itself.** Open the copy, choose Debug and Compile in the editor, and try the macros you need.
+The results were read with olevba and loaded in LibreOffice. **They were not opened in Excel itself.** Open the copy, choose Debug and Compile in the editor, and try the macros you need.
 
 ### Videos
 
@@ -210,6 +210,7 @@ No tool finds everything. A person has to look at each result before it is share
 - **Names nobody listed** are harder to find in code than in a sentence. Put the names you know on your list. Without the language models, a macro called `CopyDupuisSheet` keeps its name when nobody listed Dupuis.
 - **A name in pieces** is found when the pieces stand together, like `"Bor" & "eal"`, `Chr(66) & "oreal"` or `Array("Bor", "eal")`. It is not found when the pieces are kept in different lines, or worked out while the macro runs. Long rows of letters and digits that nobody can read are replaced as a whole.
 - **Numbers** are judged by the words around them. A limit in a loop or a size can be changed by mistake, and an amount below 100, or one that looks like a year or a row, can stay. Colours and codes written like `&HFF00` stay too.
+- **Two spellings of one name** read the same afterwards. A macro that needs them to differ, like a list that takes each name once, can stop.
 - **What the code does** stays. A formula for a price or a bonus still shows how it is worked out, with other amounts.
 - **Texts for other programs,** like columns of a database or keys in a settings file, can get a label and then no longer match.
 
