@@ -376,7 +376,7 @@ def _spelled(text: str) -> str:
             return match[0]
         units = [int(code, 16) for code in re.findall(r"_x(.{4})_", match[0])]
         read = b"".join(unit.to_bytes(2, "little") for unit in units).decode("utf-16-le", "replace")
-        return "".join(f"_x{ord(c):04x}_" if c in "\t\n\r" else c for c in read if c in "\t\n\r" or unicodedata.category(c)[0] != "C")
+        return "".join(f"_x{ord(c):04x}_" if c in "\t\n\r\v\f" else c for c in read if c in "\t\n\r\v\f" or unicodedata.category(c)[0] != "C")
 
     while (new := _CODE.sub(letters, text)) != text and len(new) < len(text):
         text = new
