@@ -258,7 +258,8 @@ class Pivots:
         if _each(root, "rowItems/i") and _each(root, "colItems/i"):
             table.rows = self._lines(_each(root, "rowItems/i"), rows, table)
             table.columns = self._lines(_each(root, "colItems/i"), columns, table)
-        else:
+        full = [[line for line in lines if line.kind != "blank"] for lines in (table.rows, table.columns)]
+        if not all(full) or any(len(set(lines)) < len(lines) for lines in full):  # LibreOffice 26 can write the same line for two kinds of sums
             shown = lambda r, c: self._shown(old.sheet, r, c)  # noqa: E731
             self.budget.spend("items", (bottom - top + 1) * column_start + (right - left + 1) * row_start)
             table.rows = lines_from_labels([[shown(r, c) for c in range(left, left + column_start)] for r in range(top + row_start, bottom + 1)], rows, table) if column_start else [Line("grand", ())] * (bottom - top + 1 - row_start)
