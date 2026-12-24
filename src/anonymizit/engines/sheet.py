@@ -493,8 +493,9 @@ def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, text
     for part, sheet in zip(workbook.parts, workbook.book.sheets):
         for value in dict.fromkeys(v for v in sheet.values.values() if isinstance(v, str) and v.strip()):
             if value not in texts.named and value not in usual and not says_nothing(value):
-                names[texts.sheet(part.name)] += len(texts.finder.maybe_names(value, cell=True))
-                numbers[texts.sheet(part.name)] += texts.finder.numbers_left(value, cell=True) if settings.hide_details else 0
+                found = texts.spans(value)
+                names[texts.sheet(part.name)] += len(texts.finder.maybe_names(value, found=found))
+                numbers[texts.sheet(part.name)] += texts.finder.numbers_left(value, found=found) if settings.hide_details else 0
     if +names:
         report.add(report.to_review, f"Capitalized words that could be names nobody recognized: {office.places(names)}. The review folder lists them.")
     if +numbers:

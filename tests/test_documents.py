@@ -16,10 +16,10 @@ import documents
 import pytest
 
 from anonymizit import ocr
-from anonymizit.finders import names
+from anonymizit.finders import gliner, names
 
 pytestmark = [
-    pytest.mark.skipif(not (names.available() and ocr.available()), reason="needs anonymizit[names,ocr,video] and the language models"),
+    pytest.mark.skipif(not (names.available() and gliner.available() and ocr.available()), reason="needs anonymizit[names,titles,ocr,video], the language models and python -m anonymizit.download"),
 ]
 ENTRIES = documents.entries()
 IDS = [entry["file"] for entry in ENTRIES]

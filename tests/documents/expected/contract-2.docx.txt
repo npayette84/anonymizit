@@ -5,8 +5,8 @@ Les paiements en retard portent intérêt au taux prévu à l'annexe A.
 PERSON_1 (tél. PHONE_1, EMAIL_1) est en congé.
 P.-S. PERSON_2 vous salue.
 Nous avons vu PERSON_1 au bureau de PLACE_1 pour parler du manque à gagner de AMOUNT_2/h.
-COMPANY_1, COMPANY_2 Legal et la PLACE_2 partagent les coûts.
-PERSON_3 avec PERSON_1, JOB_TITLE_1, COMPANY_2 Legal
+COMPANY_1, COMPANY_3 et la PLACE_2 partagent les coûts.
+PERSON_3 avec PERSON_1, JOB_TITLE_1, COMPANY_3
 Poste
 Salaire
 Début

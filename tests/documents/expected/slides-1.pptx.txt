@@ -10,7 +10,7 @@ Project update
 Please welcome PERSON_1, who starts as JOB_TITLE_1 at COMPANY_1 on REFERENCE_1.
 According to PERSON_1, JOB_TITLE_2 at COMPANY_1 dropped PERCENT_1 in one season.
 Late payments carry interest at the rate set out in Schedule A.
-COMPANY_1, PERSON_2 and the City of PLACE_1 share the cost.
+COMPANY_1, PERSON_2 and the PLACE_1 share the cost.
 Interview with PERSON_3, JOB_TITLE_3, PERSON_2
 Our team tested the new process twice and found no problem.
 Project update

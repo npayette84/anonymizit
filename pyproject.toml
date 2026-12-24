@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "anonymizit"
-version = "0.3.0"
+version = "0.4.1"
 description = "Local, open source anonymizer for documents, workbooks and videos: Word, PowerPoint, Excel, PDF, scans, images, text, faces and screens"
 readme = "README.md"
 license = "Apache-2.0"
@@ -23,6 +23,8 @@ dependencies = [
 [project.optional-dependencies]
 # Names and companies nobody listed. Also needs one language model per language, see README.
 names = ["presidio-analyzer>=2.2.360", "spacy>=3.8"]
+# GLiNER, which finds many more job titles and company names. Also needs its model, see README.
+titles = ["tokenizers>=0.21,<1", "onnxruntime>=1.20"]
 # Scanned pages and pictures.
 ocr = ["rapidocr>=3.8", "onnxruntime>=1.20"]
 # Videos: faces, text on the screen and logos you show it.
