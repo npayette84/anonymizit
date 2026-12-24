@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "anonymizit"
-version = "0.2.0"
-description = "Local, open source anonymizer for documents and videos: Word, PowerPoint, PDF, scans, images, text, faces and screens"
+version = "0.3.0"
+description = "Local, open source anonymizer for documents, workbooks and videos: Word, PowerPoint, Excel, PDF, scans, images, text, faces and screens"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -29,7 +29,7 @@ ocr = ["rapidocr>=3.8", "onnxruntime>=1.20"]
 video = ["av>=14", "opencv-python-headless>=4.10", "onnxruntime>=1.20", "rapidocr>=3.8"]
 # The voice mask. pyworld is built on your computer, so this one needs a C++ compiler.
 voice = ["pyworld>=0.3.5", "setuptools<81"]
-dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.9", "python-docx>=1.2", "python-pptx>=1.0", "reportlab>=4"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.9", "python-docx>=1.2", "python-pptx>=1.0", "reportlab>=4", "openpyxl>=3.1", "xlsxwriter>=3.2"]
 
 [project.scripts]
 anonymizit = "anonymizit.cli:main"

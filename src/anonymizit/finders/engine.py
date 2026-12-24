@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
+from itertools import islice
 
 from ..errors import AnonymizitError
-from ..labels import DETAIL_KINDS, NAME_KINDS, Known, Labels, company_core, plain
+from ..labels import CHANCE_KINDS, NAME_KINDS, Known, Labels, company_core, plain
 from ..settings import Settings
 from ..spelling import Search, squashed, tidied
-from . import names, patterns, titles
+from . import cells, names, patterns, titles
 from .base import Block, Span, merge
 
 # (the "Client") names a role, ("BFI") names a company.
@@ -19,6 +20,47 @@ _COMMON_WORDS = {
     "will", "may", "mark", "grace", "rose", "hope", "bill", "frank", "grant", "art", "page", "price", "young", "long", "short", "black", "white", "brown", "green",
     "bell", "best", "case", "cook", "field", "ford", "hall", "hill", "king", "lane", "law", "north", "west", "power", "sharp", "stone", "wood", "blanc", "petit", "grand", "roy", "marin",
 }
+
+_TITLES = {"dre", "mrs", "miss", "mme", "mlle", "prof", "maitre", "sir", "docteur", "docteure", "madame", "monsieur", "professor", "doctor"}
+
+_PERIOD = re.compile(
+    rf"(?:{patterns.MONTHS})\.?(?:[ ,\u00a0'’-]*(?:19|20)?\d\d)?|(?:(?:[QTHS][1-4]|FY|EF|fiscal(?: year)?|exercice)[ \u00a0'’-]?)?(?:19|20)?\d\d(?:[ /–-]{{1,3}}(?:(?:19|20)?\d\d|[QTHS][1-4]))?"
+    r"|[QTHS][1-4]|(?:spring|summer|fall|autumn|winter|printemps|été|automne|hiver)(?: (?:19|20)\d\d)?",
+    re.I,
+)
+
+
+def all_ordinary(value: str) -> bool:
+    """Without a dictionary a word counts as a name: replacing one too many is better than leaving one."""
+    return all(word.casefold() in cells.ORDINARY or names.ordinary(word, unsure=False) for word in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", value))
+
+
+class _Values:
+    """Some of the values that got a label, to look for in a text. A new one is added to them, because there can be thousands."""
+
+    def __init__(self, wanted: Callable[[Known], bool]) -> None:
+        self._wanted = wanted
+        self._start({})
+
+    def _start(self, originals: dict[str, Known]) -> None:
+        self._originals, self._read = originals, 0
+        self._search = Search()
+        self._known: dict[str, Known] = {}
+
+    def find(self, text: str, labels: Labels) -> Iterator[tuple[int, int, Known]]:
+        if labels.originals is not self._originals:
+            self._start(labels.originals)  # another list, also when it is an earlier one that was put back
+        if self._read < len(labels.originals):
+            # The longest value comes first, so that a full name wins over the surname in it.
+            new = sorted(filter(self._wanted, islice(labels.originals.values(), self._read, None)), key=lambda known: -len(known.value))
+            careful = [known.exact_case or known.kind == "PLACE" for known in new]
+            self._search.add([k.value for k, c in zip(new, careful) if not c], [k.value for k, c in zip(new, careful) if c])
+            for known in new:
+                self._known.setdefault(squashed(known.value), known)
+            self._read = len(labels.originals)
+        for start, end, key in self._search.find(text):
+            if key in self._known:
+                yield start, end, self._known[key]
 
 
 class Finder:
@@ -31,8 +73,9 @@ class Finder:
         self.settings = settings
         self.labels = labels or Labels()
         self._cache: dict[Block, list[Span]] = {}
-        self._search: tuple[Search, dict[str, Known]] | None = None  # the names to replace everywhere
-        self._check: tuple[int, Search, dict[str, Known]] | None = None  # the values no result may hold
+        self._short: set[str] = set()  # listed names of two letters, like TD
+        self._names = _Values(self._is_name)  # to replace everywhere
+        self._gone = _Values(self._has_to_go)  # no result may hold these
         # Possible names left in, for the private review folder only.
         self.candidates: Counter = Counter()
         # Words the document writes in small letters somewhere.
@@ -72,14 +115,20 @@ class Finder:
             if len(core) >= 3:
                 shorts.append(core)
         if kind == "PERSON":
-            words = [w for w in re.split(r"\s+", value) if len(w.strip(".")) >= 3]
+            words = [w for w in re.split(r"\s+", value) if len(w.strip(".")) >= 3 and plain(w) not in _TITLES]
             if len(words) >= 2:
                 shorts += [words[0], words[-1]]
         for short in shorts:
             single = " " not in short
             if single and not listed and short.casefold() in _COMMON_WORDS:
                 continue
+            if listed and len(short) == 2:
+                self._short.add(short)
             self.labels.alias(kind, label, short, exact_case=single and (len(short) < 4 or not listed))
+
+    def teach(self, kind: str, value: str) -> None:
+        """A name that is known from where it stands, like a list of customers in a workbook."""
+        self._alias(kind, self.labels.label(kind, value, exact_case=" " not in value), value)
 
     # --- reading ---------------------------------------------------------------------------
 
@@ -91,10 +140,16 @@ class Finder:
         if self.settings.hide_details:
             spans += patterns.details(text, block.context)
             spans += titles.titles(text)
+        if block.cell:
+            spans += cells.named(text)
         if self.uses_models:
-            spans += names.names(text, lang, self._everyday) + names.unknown(text, self._everyday)
+            found = names.names(text, lang, self._everyday) + names.unknown(text, self._everyday)
+            spans += [s for s in found if not (block.cell and all_ordinary(s.value))]
         if self.settings.hide_details:
             spans += titles.titles_near(text, [s for s in spans if s.kind == "PERSON"])
+        if block.cell:
+            # The dates in the other cells stay, because formulas count with them. So "March 2024" above a column tells nothing new.
+            spans = [s for s in spans if not (s.kind == "DATE" and _PERIOD.fullmatch(s.value))]
         return [replace(s, start=start, end=end) for s in spans for start, end in [view.original(s.start, s.end)]]
 
     def learn(self, blocks: Iterable[Block]) -> None:
@@ -126,40 +181,28 @@ class Finder:
                     defined = _DEFINED.match(block.text, span.end)
                     if defined and not self._role_word(defined.group("v")):
                         self._alias("COMPANY", label, defined.group("v"))
-        self._search = None
 
     @staticmethod
     def _role_word(value: str) -> bool:
         return all(w in names._NOT_NAMES or w in {"the", "le", "la", "les"} for w in plain(value).split())
 
-    @staticmethod
-    def _searcher(values: list[Known]) -> tuple[Search, dict[str, Known]]:
-        """The longest value comes first, so that a full name wins over the surname in it."""
-        values = sorted(values, key=lambda known: -len(known.value))
-        careful = [known.exact_case or known.kind == "PLACE" for known in values]
-        search = Search([k.value for k, c in zip(values, careful) if not c], [k.value for k, c in zip(values, careful) if c])
-        return search, {squashed(k.value): k for k in reversed(values)}
+    def _is_name(self, known: Known) -> bool:
+        return known.kind not in CHANCE_KINDS and (len(known.value) >= 3 or known.value in self._short)
+
+    def _has_to_go(self, known: Known) -> bool:
+        # A bare "2024" was an amount in its own column. Elsewhere it is just a number.
+        return known.kind != "NUMBER" and (len(known.value) >= 3 or known.value in self._short) and not re.fullmatch(r"\d{3,4}", known.value)
 
     def _known(self, text: str) -> list[Span]:
-        if self._search is None:
-            # Two deals can share an amount or a date by chance. A title or a contract number is one thing.
-            chance = DETAIL_KINDS - {"JOB_TITLE", "REFERENCE"}
-            self._search = self._searcher([k for k in self.labels.originals.values() if k.kind not in chance and len(k.value) >= 3])
-        search, lookup = self._search
-        out = []
-        for start, end, key in search.find(text):
-            known = lookup.get(key)
-            if known:
-                out.append(Span(start, end, known.kind, 80, text[start:end], known.label))
-        return out
+        return [Span(start, end, known.kind, 80, text[start:end], known.label) for start, end, known in self._names.find(text, self.labels)]
 
     # --- answering ---------------------------------------------------------------------------
 
-    def spans(self, text: str, context: str = "") -> list[Span]:
+    def spans(self, text: str, context: str = "", cell: bool = False) -> list[Span]:
         """Everything to replace in this text, in order, each with its label."""
         if not text.strip():
             return []
-        block = Block(text, context)
+        block = Block(text, context, cell)
         if block not in self._cache:
             self.learn([block])
         out = []
@@ -172,8 +215,8 @@ class Finder:
             out.append(Span(span.start, span.end, span.kind, span.priority, span.value, label))
         return out
 
-    def numbers_left(self, text: str, context: str = "") -> int:
-        return patterns.numbers_left(text, self.spans(text, context))
+    def numbers_left(self, text: str, context: str = "", cell: bool = False) -> int:
+        return patterns.numbers_left(text, self.spans(text, context, cell))
 
     def replacement(self, span: Span) -> str:
         if self.settings.text == "remove":
@@ -190,7 +233,7 @@ class Finder:
 
     def known(self, text: str) -> list[Span]:
         """Where values stand that were listed or found before."""
-        return merge(self._known(text)) if len(text) > 2 else []
+        return merge(self._known(text)) if len(text) > 1 else []
 
     def sweep(self, text: str) -> str:
         """Replace known names only. For names of styles, bookmarks and other places nobody reads."""
@@ -198,10 +241,10 @@ class Finder:
             text = text[: span.start] + self.replacement(span) + text[span.end :]
         return text
 
-    def maybe_names(self, text: str, context: str = "") -> list[str]:
+    def maybe_names(self, text: str, context: str = "", cell: bool = False) -> list[str]:
         """Capitalized words that stay in the text and could be a name nobody recognized."""
         rest = text
-        for s in self.spans(text, context):
+        for s in self.spans(text, context, cell):
             rest = rest[: s.start] + "\0" * (s.end - s.start) + rest[s.end :]
         out = []
         for m in _CAPITALS.finditer(rest):
@@ -219,9 +262,4 @@ class Finder:
         """Labels whose original value can still be read in this text."""
         if not text.strip():
             return []
-        if self._check is None or self._check[0] != len(self.labels.originals):
-            # A bare "2024" was an amount in its own column. Elsewhere it is just a number.
-            values = [k for k in self.labels.originals.values() if k.kind != "NUMBER" and len(k.value) >= 3 and not re.fullmatch(r"\d{3,4}", k.value)]
-            self._check = (len(self.labels.originals), *self._searcher(values))
-        _, search, lookup = self._check
-        return sorted({lookup[key].label for _, _, key in search.find(text) if key in lookup})
+        return sorted({known.label for _, _, known in self._gone.find(text, self.labels)})

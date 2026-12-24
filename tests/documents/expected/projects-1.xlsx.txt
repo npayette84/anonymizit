@@ -1,0 +1,11 @@
+# Projets
+A1 Projet | B1 Chargé de projet | C1 Heures | D1 Taux | E1 Dépensé | F1 Budget | G1 Reste
+A2 NAME_1 | B2 PERSON_1 | C2 813 | D2 210 | E2 =C2*D2 -> 170730 | F2 146260 | G2 =F2-E2 -> -24470
+A3 NAME_2 | B3 PERSON_2 | C3 708 | D3 140 | E3 =C3*D3 -> 99120 | F3 223160 | G3 =F3-E3 -> 124040
+A4 NAME_3 | B4 PERSON_3 | C4 808 | D4 100 | E4 =C4*D4 -> 80800 | F4 169160 | G4 =F4-E4 -> 88360
+A5 NAME_4 | B5 PERSON_4 | C5 48 | D5 165 | E5 =C5*D5 -> 7920 | F5 62960 | G5 =F5-E5 -> 55040
+A6 Total | C6 =SUM(C2:C5) -> 2377 | E6 =SUM(E2:E5) -> 358570 | F6 =SUM(F2:F5) -> 601540 | G6 =F6-E6 -> 242970
+# Sommaire
+A1 Budget | B1 =Wrenfield_Total -> 601540
+A2 Dépensé | B2 ='Projets'!E6 -> 358570
+A3 Écart | B3 =B1-B2 -> 242970

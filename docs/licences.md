@@ -4,7 +4,7 @@ One item is copied into this repository: the face model, with its licence beside
 
 | Library | What for | Licence |
 |---|---|---|
-| lxml | Word and PowerPoint parts | BSD-3-Clause |
+| lxml | Word, PowerPoint and Excel parts | BSD-3-Clause |
 | pikepdf (with qpdf) | Rewriting PDFs | MPL-2.0 (qpdf: Apache-2.0) |
 | pypdfium2 (with PDFium) | Drawing and reading PDF pages | Apache-2.0 or BSD-3-Clause |
 | pdfminer.six | Finding each letter in a PDF | MIT |

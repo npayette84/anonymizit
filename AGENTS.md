@@ -11,11 +11,15 @@ If you cannot do a step, such as resolving a thread or merging, say which one an
 ## Where things are
 
 - `src/anonymizit/cli.py` and `pipeline.py`: the command, and one file from start to end.
-- `src/anonymizit/engines/`: one file per type, `office.py`, `pdf.py`, `image.py`, `text.py`, `video.py`.
-  - `ooxml.py` opens Word and PowerPoint files and keeps only the kinds of parts on its list. `office_hidden.py` takes out what no reader sees. `format_words.py` lists the words of the file format, which are never names.
+- `src/anonymizit/engines/`: one file per type, `office.py`, `sheet.py`, `pdf.py`, `image.py`, `text.py`, `video.py`.
+  - `ooxml.py` opens Word, PowerPoint and Excel files and keeps only the kinds of parts on its list. `office_hidden.py` takes out what no reader sees. `format_words.py` lists the words of the file format, which are never names.
   - `pdf_read.py` finds out which instruction draws each letter, `pdf_text.py` writes the page without some of them, `pdf_fonts.py` builds the fonts without theirs, `pdf_hidden.py` takes out what is behind the pages and looks at the result.
-- `src/anonymizit/finders/`: what has to go. `engine.py` reads the whole document before it answers.
+  - `sheet_read.py` reads a workbook, `sheet_hidden.py` takes out what is behind the cells, `sheet_text.py` writes names and formulas, `sheet_charts.py` the copies of cells inside charts.
+- `src/anonymizit/sheets/`: the numbers of a workbook. It knows nothing about files.
+  - `formula.py` reads a formula, `book.py` and `functions.py` work it out, `follow.py` says by how much a cell moves when a typed number moves.
+  - `infer.py` finds totals and differences that somebody typed. `plan.py` picks the gaps that stay and the numbers that move, and `shifts.py` solves that with fractions.
+- `src/anonymizit/finders/`: what has to go. `engine.py` reads the whole document before it answers. `cells.py` is for the cells of a workbook, where no sentence helps.
 - `src/anonymizit/spelling.py`: finds a known name that is written another way. `codes.py`: QR codes and barcodes.
 - `src/anonymizit/screen.py`, `faces.py`, `tracks.py`, `sound.py`: the parts of the video engine.
-- `tests/test_leaks.py`: every leak that was found once. A new one gets a test here with its fix.
+- `tests/test_leaks.py` and `tests/test_sheet_leaks.py`: every leak that was found once. A new one gets a test here with its fix.
 - `tests/documents.py`: makes the test documents and accepts new results.

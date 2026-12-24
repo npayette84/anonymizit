@@ -18,5 +18,5 @@ PERSON_2 disputes the charge of AMOUNT_1 under REFERENCE_2.
 Remember to back up your files every Friday.
 Visitors sign in at the front desk and wear a badge.
 COMPANY_1 looks after around NUMBER_1 subscribers and wants to grow by PERCENT_2.
-The data JOB_TITLE_4 earns AMOUNT_2/hour; the previous one earned less.
+The JOB_TITLE_4 earns AMOUNT_2/hour; the previous one earned less.
 My JOB_TITLE_5, PERSON_1, wrote to PERSON_2 on DATE_4 about REFERENCE_3.

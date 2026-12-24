@@ -73,9 +73,9 @@ def process(entry: dict, folder: Path):
 
 def text_of(entry: dict, result: Path) -> str:
     """What a reader of the result sees, for people to compare."""
-    from reading import read_all, visible
+    from reading import grid, read_all, visible
 
-    text = visible(result) if result.suffix in {".docx", ".pptx"} else read_all(result)
+    text = grid(result) if result.suffix == ".xlsx" else visible(result) if result.suffix in {".docx", ".pptx"} else read_all(result)
     return "\n".join(line for line in (re.sub(r"[ \t\r]+", " ", line).strip() for line in text.splitlines()) if line) + "\n"
 
 
@@ -196,6 +196,18 @@ def _texts(folder: Path) -> list[dict]:
     return out
 
 
+def _workbooks(folder: Path) -> list[dict]:
+    """The even seeds are in English and the odd ones in French."""
+    import workbooks
+
+    out = []
+    for kind, seed in (("budget", 0), ("ledger", 1), ("staff", 0), ("quote", 1), ("projects", 1), ("months", 0)):
+        made = workbooks.make(kind, seed, folder)
+        name = f"{kind}-{seed}.xlsx"
+        out.append(_entry(name, [made.company], [("text", value) for value in made.hidden], made.stays))
+    return out
+
+
 def _videos(folder: Path) -> list[dict]:
     import films
     import heads
@@ -232,7 +244,7 @@ def _videos(folder: Path) -> list[dict]:
 
 def make() -> None:
     FOLDER.mkdir(exist_ok=True)
-    _save([*_written(FOLDER), *_pictures(FOLDER), *_texts(FOLDER), *_videos(FOLDER)])
+    _save([*_written(FOLDER), *_pictures(FOLDER), *_texts(FOLDER), *_workbooks(FOLDER), *_videos(FOLDER)])
 
 
 def _save(rows: list[dict]) -> None:

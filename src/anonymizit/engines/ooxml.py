@@ -1,4 +1,4 @@
-"""The file format behind Word and PowerPoint: a zip of XML parts that point to one another.
+"""The file format behind Word, PowerPoint and Excel: a zip of XML parts that point to one another.
 
 What a part is gets decided by its declared type. Types that are known and can be cleaned stay. Everything else goes.
 """
@@ -23,6 +23,7 @@ A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 CX = "http://schemas.microsoft.com/office/drawing/2014/chartex"
+S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
@@ -50,12 +51,20 @@ ALLOWED = {
     "application/vnd.openxmlformats-package.core-properties+xml",
     "application/vnd.openxmlformats-package.relationships+xml",
 }
+# Workbooks only. A sheet inside another kind of file would not be cleaned, so there it goes.
+_SHEETS = "sheet.main template.main worksheet chartsheet styles sharedStrings table sheetMetadata".split()
+ALLOWED_IN_WORKBOOKS = {
+    *(f"{_OFFICE}spreadsheetml.{n}+xml" for n in _SHEETS),
+    f"{_OFFICE}drawing+xml",
+    *(kind for kind in ALLOWED if "wordprocessingml" not in kind and "presentationml" not in kind and "vmlDrawing" not in kind),
+}
 # Diagram recipes hold rules for shapes, no words of the author.
 RECIPES = {f"{_OFFICE}drawingml.{n}+xml" for n in ("diagramLayout", "diagramStyle", "diagramColors")}
 
 _REFUSED_NAMES = (
     (re.compile(r"vbaProject|vbaData", re.I), "macros"),
     (re.compile(r"(?:^|/)activeX/", re.I), "ActiveX controls"),
+    (re.compile(r"^xl/(?:macrosheets|dialogsheets|intlmacrosheets)/", re.I), "a macro sheet"),
     (re.compile(r"\.(?:mp4|m4v|mov|wmv|avi|mpe?g|webm|mkv|3gp|asf|m?ts|flv|mp3|m4a|wav|wma|aac|flac|ogg|oga|opus|aiff?|au|midi?)$", re.I), "a video or sound file"),
 )
 _REFUSED_TYPES = re.compile(r"^(?:video|audio)/", re.I)
@@ -63,7 +72,12 @@ _REFUSED_LINKS = {"video", "audio", "media"}
 
 # What the parts that go are called in the report. The first match counts.
 _GONE = (
-    (re.compile(r"comments|people|[aA]uthors", re.I), "Comments and who wrote them"),
+    (re.compile(r"comments|people|[aA]uthors|xl/persons/", re.I), "Comments and who wrote them"),
+    (re.compile(r"xl/externalLinks/|externalLink\+xml", re.I), "Links to other files, with the copies of their cells"),
+    (re.compile(r"xl/pivot|pivotTable\+xml|pivotCache", re.I), "Pivot tables, with the copies of their source data"),
+    (re.compile(r"xl/(?:connections|queryTables|model|xmlMaps|volatileDependencies|revisions|richData)|queryTable\+xml|connections\+xml", re.I), "Queries, connections, data models and older versions"),
+    (re.compile(r"xl/(?:slicer|timeline)|slicer", re.I), "Slicers and timelines"),
+    (re.compile(r"xl/ctrlProps/|xl/drawings/vmlDrawing|vmlDrawing$", re.I), "Buttons, form controls and pictures in headers"),
     (re.compile(r"customXml|custom-properties|custom\.xml", re.I), "Custom data stored behind the document"),
     (re.compile(r"glossary", re.I), "Building blocks: pieces of text stored for later use"),
     (re.compile(r"thumbnail", re.I), "The preview picture of the first page"),
@@ -139,7 +153,7 @@ class Package:
         except (RuntimeError, NotImplementedError, EOFError, ValueError, zlib.error) as error:
             raise Unsupported("this file cannot be opened. It is damaged, or packed in a way that is not known") from error
         if "[Content_Types].xml" not in self.raw:
-            raise Unsupported("this is not a Word or PowerPoint file")
+            raise Unsupported("this is not a Word, PowerPoint or Excel file")
         self.xml: dict[str, etree._Element] = {}
         self._read("[Content_Types].xml")
 
@@ -156,6 +170,12 @@ class Package:
             raise Unsupported(f"the text in this file unpacks to more than {MAX_XML // 1_000_000} MB")
         for name in names:
             self._read(name)
+        # Office does not look at capitals in the names of parts.
+        real = {name.casefold(): name for name in self.raw}
+        for _, owner, rel in self.relationships():
+            target = self.resolve(owner, rel.get("Target", ""))
+            if rel.get("TargetMode") != "External" and target not in self.raw and target.casefold() in real:
+                rel.set("Target", "/" + real[target.casefold()])
 
     def type_of(self, name: str) -> str:
         """The type a part is declared to have."""
@@ -240,6 +260,22 @@ class Package:
             if local(entry) == "Override" and entry.get("PartName", "").lstrip("/").casefold() not in kept:
                 types.remove(entry)
 
+    def drop_unreachable(self) -> None:
+        """Parts that no other part points to. No program shows them, and here nobody would read them."""
+        links: dict[str, set[str]] = defaultdict(set)
+        for _, owner, rel in self.relationships():
+            if rel.get("TargetMode") != "External":
+                links[owner.strip("/")].add(self.resolve(owner, rel.get("Target", "")))
+        seen: set[str] = set()
+        waiting = [""]
+        while waiting:
+            new = links[waiting.pop()] - seen
+            seen |= new
+            waiting += new
+        for name in list(self.raw):
+            if name in self.raw and name not in seen and name != "[Content_Types].xml" and not name.endswith(".rels"):
+                self.remove_part(name)
+
     def add_type(self, extension: str, content_type: str) -> None:
         types = self.xml["[Content_Types].xml"]
         if not any(local(e) == "Default" and e.get("Extension", "").lower() == extension for e in types):
@@ -267,6 +303,11 @@ def is_picture(package: Package, name: str) -> bool:
     return package.type_of(name).lower().startswith("image/")
 
 
+# Parts that hold nothing a reader misses: Excel makes them again.
+_REMADE = re.compile(r"calcChain|printerSettings", re.I)
+_MAIN = {".docx": f"{{{W}}}document", ".pptx": f"{{{P}}}presentation", ".xlsx": f"{{{S}}}workbook"}
+
+
 def open_clean(source: Path, extension: str, report: Report) -> Package:
     """Open a file and keep only the parts that this program knows how to clean."""
     package = Package(source)
@@ -276,16 +317,17 @@ def open_clean(source: Path, extension: str, report: Report) -> Package:
                 raise Unsupported(f"this file holds {what}, which cannot be cleaned yet")
         if _REFUSED_TYPES.match(package.type_of(name)):
             raise Unsupported("this file holds a video or sound file, which cannot be cleaned yet")
+    allowed = ALLOWED_IN_WORKBOOKS if extension == ".xlsx" else ALLOWED
     unknown = 0
     for name in list(package.raw):
         kind = package.type_of(name)
-        if name not in package.raw or name == "[Content_Types].xml" or kind in ALLOWED or (is_picture(package, name) and "thumbnail" not in name.lower()):
+        if name not in package.raw or name == "[Content_Types].xml" or kind in allowed or (is_picture(package, name) and "thumbnail" not in name.lower()):
             continue
         package.remove_part(name)
         what = next((line for pattern, line in _GONE if pattern.search(name) or pattern.search(kind)), None)
         if what:
             report.add(report.hidden_parts, what)
-        else:
+        elif not _REMADE.search(name):
             unknown += 1
     if unknown:
         report.add(report.to_review, f"{unknown} parts of the file are of a kind nobody here knows how to clean. They were taken out: check that nothing you need is gone.")
@@ -294,6 +336,6 @@ def open_clean(source: Path, extension: str, report: Report) -> Package:
     if any(link_kind(rel) in _REFUSED_LINKS and rel.get("TargetMode") != "External" for _, _, rel in package.relationships()):
         raise Unsupported("this file holds a video or sound file, which cannot be cleaned yet")
     main = package.xml.get(package.main_part() or "")
-    if main is None or main.tag != {".docx": f"{{{W}}}document", ".pptx": f"{{{P}}}presentation"}[extension]:
+    if main is None or main.tag != _MAIN[extension]:
         raise Unsupported("the file does not match its extension, or its main part is written in a way that is not known")
     return package

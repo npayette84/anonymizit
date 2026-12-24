@@ -1,0 +1,9 @@
+# PERSON_1
+A1 Fournisseur: | B1 COMPANY_2
+A3 Poste | B3 Quantité | C3 Prix unitaire A | D3 Montant A | E3 Prix unitaire B | F3 Montant B | G3 Écart
+A4 Étagères en acier | B4 113 | C4 502 | D4 =B4*C4 -> 56726 | E4 494.33 | F4 =B4*E4 -> 55859.29 | G4 =F4-D4 -> -866.7099999999991
+A5 Lampes de travail | B5 141 | C5 305.25 | D5 =B5*C5 -> 43040.25 | E5 287.42 | F5 =B5*E5 -> 40526.22 | G5 =F5-D5 -> -2514.029999999999
+A6 Tables pliantes | B6 214 | C6 376.75 | D6 =B6*C6 -> 80624.5 | E6 381.41 | F6 =B6*E6 -> 81621.74 | G6 =F6-D6 -> 997.2400000000052
+A7 Boîtes de rangement | B7 91 | C7 367.5 | D7 =B7*C7 -> 33442.5 | E7 391.3 | F7 =B7*E7 -> 35608.3 | G7 =F7-D7 -> 2165.800000000003
+A8 Total | D8 =SUM(D4:D7) -> 213833.25 | F8 =SUM(F4:F7) -> 213615.55000000002 | G8 =F8-D8 -> -217.69999999998254
+A9 Taxes | C9 0.14975 | D9 =D8*$C9 -> 32021.5291875 | F9 =F8*$C9 -> 31988.9286125 | G9 =F9-D9 -> -32.60057500000039

@@ -1,0 +1,788 @@
+"""Every way that was found once to read a name or a real number in the result of a workbook. All data is invented."""
+
+import datetime
+import random
+import re
+import time
+import zipfile
+
+import openpyxl
+import pytest
+import xlsxwriter
+
+from anonymizit import Settings, anonymize
+from anonymizit.errors import Unsupported
+from anonymizit.finders import Finder
+from anonymizit.sheets.functions import _place, wildcard
+
+MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+X14 = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+XM = "http://schemas.microsoft.com/office/excel/2006/main"
+SHEET = "xl/worksheets/sheet1.xml"
+BASE = [["Item", "Amount"], ["a", 5100], ["b", 6200], ["c", 7300]]
+KNOWN = {"known_names": ["Quill Demo Ltd. | Quill Demo | Quill", "Boreal Freight Demo Inc. | Boreal Freight | Boreal"]}
+
+
+def parts(path):
+    with zipfile.ZipFile(path) as z:
+        return {n: z.read(n) for n in z.namelist()}
+
+
+class Out:
+    def __init__(self, path, report):
+        self.path, self.report, self.parts = path, report.as_text(), parts(path)
+        raw = [d.decode("utf-8", "ignore") for n, d in self.parts.items() if "theme" not in n]
+        self.text = "\n".join(raw + [re.sub(r"<[^>]+>", "", t) for t in raw])
+
+    def grid(self):
+        sheet = openpyxl.load_workbook(self.path, data_only=True).worksheets[0]
+        return [[c.value for c in row] for row in sheet.iter_rows()]
+
+
+@pytest.fixture
+def go(tmp_path):
+    def run(rows, more=None, inject=None, **options):
+        path = tmp_path / "in.xlsx"
+        book = xlsxwriter.Workbook(path, {"in_memory": True})
+        book.set_properties({"created": datetime.datetime(2025, 1, 2)})  # the same file, so the same shifts, every time
+        sheet = book.add_worksheet("Sheet1")
+        for r, row in enumerate(rows):
+            for c, value in enumerate(row):
+                if isinstance(value, tuple):
+                    sheet.write_formula(r, c, value[0], None, value[1])
+                elif isinstance(value, str) and value.startswith("="):
+                    sheet.write_formula(r, c, value, None, "")
+                elif value is not None:
+                    sheet.write(r, c, value)
+        if more:
+            more(book, sheet)
+        book.close()
+        if inject:
+            held = parts(path)
+            inject(held)
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                for name, data in held.items():
+                    z.writestr(name, data)
+        result = anonymize(path, tmp_path / "out.xlsx", find_names=False, ocr=False, **options)
+        return Out(result.output, result.report)
+
+    return run
+
+
+def swap(old, new, name=SHEET):
+    def change(held):
+        assert old.encode() in held[name]
+        held[name] = held[name].replace(old.encode(), new.encode(), 1)
+
+    return change
+
+
+def add_part(held, name, data, kind, owner, link=None):
+    held[name] = data.encode()
+    types = "[Content_Types].xml"
+    held[types] = held[types].replace(b"</Types>", f'<Override PartName="/{name}" ContentType="{kind}"/></Types>'.encode())
+    if link:
+        folder, base = owner.rsplit("/", 1)
+        rels = f"{folder}/_rels/{base}.rels"
+        empty = b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+        held[rels] = held.get(rels, empty).replace(b"</Relationships>", f'<Relationship Id="rId990" Type="{OFFICE}/{link}" Target="/{name}"/></Relationships>'.encode())
+
+
+def said(out, word):
+    """The report has a line for a person to look at, with this word in it."""
+    look = out.report.split("## Look at these")[-1].split("## Hidden")[0] if "## Look at these" in out.report else ""
+    return re.search(word, look, re.I)
+
+
+# --- names --------------------------------------------------------------------------------------------------
+
+
+def test_lambda_call_keeps_a_listed_name(go):
+    def more(book, sheet):
+        book.define_name("Boreal_Rate", "=_xlfn.LAMBDA(_xlpm.x,_xlpm.x*2)")
+        sheet.write_formula("D1", "=Boreal_Rate(B2)", None, 10200)
+
+    assert "Boreal" not in go(BASE, more, **KNOWN).text
+
+
+@pytest.mark.parametrize("formula", ["=QuillPrice(B2)", "=_xll.QUILL_PRICE(B2)"])
+def test_add_in_function_keeps_a_listed_name(go, formula):
+    assert not re.search("quill", go([*BASE, ["d", (formula, 5)]], **KNOWN).text, re.I)
+
+
+def _summit(book, sheet):
+    sheet.insert_textbox("D2", "Report for Summit Power")
+    book.add_worksheet("Summit Power 2024")
+
+
+CLIENTS = [["Client", "Amount"], ["Summit Power", 5100], ["Zentrix", 6100]]
+
+
+def test_client_of_ordinary_words_stays_outside_its_column(go):
+    assert "Summit Power" not in go(CLIENTS, _summit).text
+
+
+def test_report_holds_that_client(go):
+    def more(book, sheet):
+        book.add_worksheet("Summit Power 2024").write(0, 0, "Notes of Summit Power on price")
+
+    assert "Summit Power" not in go(CLIENTS, more).report
+
+
+def test_header_with_a_font_code_inside_the_name(go):
+    header = '&amp;C&amp;"Arial,Bold"Quill &amp;"Arial,Regular"Demo Ltd.'
+    out = go(BASE, inject=swap("</sheetData>", f"</sheetData><headerFooter><oddHeader>{header}</oddHeader></headerFooter>"), known_names=["Quill Demo Ltd."])
+    assert "Quill" not in out.text
+
+
+def test_custom_sort_list(go):
+    sort = '</sheetData><sortState ref="A2:B4"><sortCondition ref="A2:A4" customList="Quill Demo,Other"/></sortState>'
+    assert "Quill" not in go(BASE, inject=swap("</sheetData>", sort), **KNOWN).text
+
+
+def _table(book, sheet):
+    sheet.add_table(0, 0, 3, 1, {"name": "Sales", "columns": [{"header": "Item"}, {"header": "Amount"}]})
+
+
+def test_cell_style_names_in_a_table(go):
+    def inject(held):
+        name = next(n for n in held if n.startswith("xl/tables/"))
+        held[name] = held[name].replace(b"<table ", b'<table headerRowCellStyle="Quill Demo" ', 1).replace(b"<tableColumn ", b'<tableColumn dataCellStyle="Quill Demo" ', 1)
+        held["xl/styles.xml"] = held["xl/styles.xml"].replace(b"</cellStyles>", b'<cellStyle name="Quill Demo" xfId="0"/></cellStyles>')
+
+    assert "Quill" not in go(BASE, _table, inject, **KNOWN).text
+
+
+def test_number_format_with_escaped_letters(go):
+    out = go(BASE, lambda book, sheet: sheet.write(1, 1, 5100, book.add_format({"num_format": r"0\ \Q\u\i\l\l"})), **KNOWN)
+    assert "Quill" not in out.text.replace("\\", "")
+
+
+def test_strings_of_unknown_metadata(go):
+    data = f'<metadata xmlns="{MAIN}"><metadataTypes count="1"><metadataType name="XLDAPR"/></metadataTypes><metadataStrings><s v="Quill Demo"/></metadataStrings></metadata>'
+    assert "Quill" not in go(BASE, inject=lambda held: add_part(held, "xl/metadata.xml", data, f"{TYPE}.sheetMetadata+xml", "xl/workbook.xml", "sheetMetadata"), **KNOWN).text
+
+
+@pytest.mark.parametrize("old,new", [('<row r="2"', '<row note="Quill Demo" r="2"'), ("<worksheet ", '<worksheet xmlns:quilldemo="http://quill-demo.example/quill" ')])
+def test_unknown_attributes_and_namespaces(go, old, new):
+    assert not re.search("quill", go(BASE, inject=swap(old, new), **KNOWN).text, re.I)
+
+
+# --- parts and cells that are never read ------------------------------------------------------------------------
+
+LOST = f'<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1"><v>648123</v></c><c r="B1" t="inlineStr"><is><t>odile.vasseur</t></is></c></row></sheetData></worksheet>'
+
+
+@pytest.mark.parametrize("link", [None, "worksheet"])
+def test_a_sheet_that_the_workbook_does_not_list(go, link):
+    assert "648123" not in go(BASE, inject=lambda held: add_part(held, "xl/worksheets/sheet9.xml", LOST, f"{TYPE}.worksheet+xml", "xl/workbook.xml", link)).text
+
+
+def test_second_part_with_shared_strings(go):
+    data = f'<sst xmlns="{MAIN}"><si><t>648 123 $</t></si></sst>'
+    assert "648 123" not in go(BASE, inject=lambda held: add_part(held, "xl/sharedStrings2.xml", data, f"{TYPE}.sharedStrings+xml", "xl/workbook.xml", "sharedStrings")).text
+
+
+def test_table_part_whose_link_has_other_capitals(go):
+    """Excel does not look at capitals in the names of parts. Here the link is dropped and the part stays, unread."""
+
+    def inject(held):
+        name = next(n for n in held if n.startswith("xl/tables/"))
+        held["xl/tables/Table1.xml"] = held.pop(name).replace(b'name="Item"', b'name="648 123 $"')
+
+    assert "648 123" not in go(BASE, _table, inject).text
+
+
+@pytest.mark.parametrize("cell", ['<c r="B2"><v>5100</v><v>648123</v></c>', '<c r="B2"><v>5100</v><is><t>648123</t></is></c>', '<c r="B2"><v>648123</v></c><c r="B2"><v>5100</v></c>', '<c r="B2" t="b"><v>648123</v></c>'])
+def test_second_content_of_a_cell(go, cell):
+    assert "648123" not in go(BASE, inject=swap('<c r="B2"><v>5100</v></c>', cell)).text
+
+
+# --- amounts that stay without a word in the report -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "formula,saved",
+    [
+        ("=520000+498123", 1018123), ("=498123*1.05", 523029.15), ("=ROUND(498123/12,2)", 41510.25), ("=-498123", -498123), ("=IFERROR(498123,0)", 498123),
+        ("=IFERROR(B2*498123,0)", 2540427300), ('=SUMIF(B2:B4,">498123")', 0), ("=PMT(0.05/12,60,-498123)", 9400.18), ("=SUM({498123,5})", 498128),
+    ],
+)
+def test_amount_typed_into_a_formula(go, formula, saved):
+    out = go([*BASE, ["d", (formula, saved)]])
+    assert "498123" not in out.text or said(out, "amount")
+
+
+def test_axis_of_a_sparkline(go):
+    inside = f'<x14:sparklineGroups xmlns:xm="{XM}"><x14:sparklineGroup manualMax="648123" maxAxisType="custom"><x14:sparklines><x14:sparkline><xm:f>Sheet1!B2:B4</xm:f><xm:sqref>C2</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups>'
+    out = go(BASE, inject=swap("</worksheet>", f'<extLst><ext uri="{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}" xmlns:x14="{X14}">{inside}</ext></extLst></worksheet>'))
+    assert "648123" not in out.text or said(out, "amount")
+
+
+def test_limit_inside_a_number_format(go):
+    out = go(BASE, lambda book, sheet: sheet.write(1, 1, 5100, book.add_format({"num_format": '[>=648123]0.0,"K";0'})))
+    assert "648123" not in out.text or said(out, "amount")
+
+
+def test_list_of_amounts_to_choose_from(go):
+    out = go(BASE, lambda book, sheet: sheet.data_validation("D1", {"validate": "list", "source": ["648123", "748123"]}))
+    assert "648123" not in out.text or said(out, "amount")
+
+
+def test_error_bars_of_a_chart(go):
+    def more(book, sheet):
+        chart = book.add_chart({"type": "line"})
+        chart.add_series({"values": "=Sheet1!$B$2:$B$4", "y_error_bars": {"type": "fixed", "value": 648123}})
+        sheet.insert_chart("D2", chart)
+
+    assert "648123" not in go(BASE, more).text
+
+
+CHART = '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>648123</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>'
+WATERFALL = '<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chart><cx:plotArea><cx:axis id="1"><cx:valScaling max="648123"/></cx:axis></cx:plotArea></cx:chart></cx:chartSpace>'
+
+
+@pytest.mark.parametrize("name,data,kind", [("chart9", CHART, "application/vnd.openxmlformats-officedocument.drawingml.chart+xml"), ("chartEx9", WATERFALL, "application/vnd.ms-office.chartex+xml")])
+def test_chart_copy_without_a_formula_and_axis_of_a_new_chart(go, name, data, kind):
+    assert "648123" not in go(BASE, inject=lambda held: add_part(held, f"xl/charts/{name}.xml", data, kind, SHEET, "chart")).text
+
+
+def test_difference_to_a_typed_zero_is_the_real_amount(go):
+    out = go([["Item", "Budget", "Actual", "Variance"], ["a", 0, 13007, "=C2-B2"], ["b", 9005, 9105, "=C3-B3"], ["c", 7105, 7005, "=C4-C4"]])
+    assert "13007" not in out.text or said(out, "real numbers")
+
+
+# --- getting the real numbers back ------------------------------------------------------------------------------------
+
+
+def test_a_typed_total_gives_the_shift(go):
+    real = [52137, 88412, 61903, 71255, 93418]
+    now = [row[1] for row in go([["Cost", "Amount"], *([f"c{i}", v] for i, v in enumerate(real)), ["Total", sum(real)]]).grid()[1:]]
+    shift = (sum(now[:5]) - now[5]) / 4
+    assert round(now[0] - shift) != real[0]
+
+
+def test_a_typed_variance_gives_the_shift(go):
+    out = go([["Cost", "Budget", "Actual", "Variance"], ["a", 58162, 46963, -11199], ["b", 119279, 146093, 26814], ["c", 221394, 197139, -24255]])
+    _, budget, actual, variance = out.grid()[2]
+    assert budget - (variance - (actual - budget)) != 119279
+
+
+def test_a_typed_percentage_and_a_kept_gap_give_the_amount(go):
+    rows = [["Cost", "Budget", "Actual", "Variance", "Var %"], ["a", 648123, 698123, "=C2-B2", None], ["b", 9000, 9100, "=C3-B3", None]]
+    out = go(rows, lambda book, sheet: sheet.write(1, 4, 50000 / 648123, book.add_format({"num_format": "0.0%"})))
+    row = out.grid()[1]
+    assert round(row[3] / row[4]) != 648123
+
+
+def test_round_numbers_do_not_show_how_far_they_moved(go):
+    real = [50000, 60000, 65000, 70000, 80000, 90000, 100000]
+    now = [row[1] for row in go([["Item", "Salary"], *([f"i{i}", v] for i, v in enumerate(real))]).grid()[1:]]
+    assert len({b - a for a, b in zip(real, now)}) == 1 and now[0] != real[0]
+    assert (now[0] - real[0]) % 1000 == 0  # an odd shift on round numbers would be easy to take off again
+
+
+# --- formulas, gaps and time -------------------------------------------------------------------------------------------
+
+
+def test_a_gap_written_as_a_sum_stays_or_is_reported(go):
+    out = go([["Item", "Budget", "Actual", "Variance"], ["a", 13007, 12000, ("=SUM(B2,-C2)", 1007)], ["b", 9005, 8505, ("=B3+(-C3)", 500)]])
+    now = out.grid()
+    assert (now[1][3], now[2][3]) == (1007, 500) or said(out, "Differences")
+
+
+def test_indirect_to_a_renamed_table(go):
+    def more(book, sheet):
+        sheet.add_table(0, 0, 3, 1, {"name": "BorealSales", "columns": [{"header": "Item"}, {"header": "Amount"}]})
+        sheet.write_formula("D1", '=SUM(INDIRECT("BorealSales[Amount]"))', None, 18600)
+
+    out = go(BASE, more, **KNOWN)
+    assert out.grid()[0][3] != "#REF!" or said(out, "Sheet1!D1")
+
+
+def test_a_short_text_in_a_formula_does_not_stop_the_clock(go):
+    start = time.process_time()
+    go([*BASE, ["d", ('=IF(B1="' + "m" * 24 + '!",1,0)', 0)]])
+    assert time.process_time() - start < 15
+
+
+def test_few_sums_over_a_long_range(go):
+    start = time.process_time()
+    go([["Client", "Amount", "Sum"], *([f"c{i}", 1000 + i, f"=SUMPRODUCT((A$2:A$65536=A{i + 2})*B$2:B$65536)"] for i in range(5))])
+    assert time.process_time() - start < 40
+
+
+def test_one_small_file_with_a_huge_array_formula(go):
+    with pytest.raises(Unsupported, match="too many cells"):
+        go(BASE, inject=swap("</sheetData>", '<row r="9"><c r="D9"><f t="array" ref="D9:D1000009">B2</f></c></row></sheetData>'))
+
+
+# --- what a second reader found --------------------------------------------------------------------------------------------
+
+SALES = [481230, 512870, 390410, 610233, 455120]
+
+
+def _line(xs, ys):
+    """The slope of a straight line through these points."""
+    x, y = sum(xs) / len(xs), sum(ys) / len(ys)
+    return sum((a - x) * (b - y) for a, b in zip(xs, ys)) / sum((a - x) ** 2 for a in xs)
+
+
+def test_a_typed_commission_does_not_give_the_sales_away(go):
+    rates = [0.05, 0.07, 0.04, 0.06, 0.05]
+    rows = [["Seller", "Sales", "Rate", "Commission"], *([f"s{i}", sale, rate, round(sale * rate, 2)] for i, (sale, rate) in enumerate(zip(SALES, rates)))]
+    now = go(rows).grid()[1:]
+    shift = -_line([row[2] for row in now], [row[3] - row[2] * row[1] for row in now])
+    assert abs(now[0][1] - shift - SALES[0]) > 1000
+
+
+def test_a_typed_share_of_the_total_moves_with_it(go):
+    rows = [["Region", "Sales", "Share of total"], *([f"r{i}", sale, round(sale / sum(SALES), 4)] for i, sale in enumerate(SALES)), ["Total", sum(SALES), None]]
+    now = go(rows).grid()[1:]
+    assert now[0][1] != SALES[0] and abs(now[0][2] - now[0][1] / now[-1][1]) < 0.0001 and now[-1][1] == sum(row[1] for row in now[:-1])
+
+
+def test_a_typed_total_above_its_parts(go):
+    now = [row[1] for row in go([["Cost", "Amount"], ["Total costs", sum(SALES)], *([f"c{i}", v] for i, v in enumerate(SALES))]).grid()[1:]]
+    assert now[0] == sum(now[1:]) and now[1] != SALES[0]
+
+
+def test_a_raise_of_the_same_part_for_everybody(go):
+    pay = [92767, 50312, 41809, 38718, 32597, 82637]
+    rows = [["Who", "Current salary", "New salary"], *([f"p{i}", v, round(v * 1.03)] for i, v in enumerate(pay))]
+    now = go(rows).grid()[1:]
+    assert all(abs((row[2] - row[1]) / 0.03 - v) > 1000 for row, v in zip(now, pay)) and all(row[2] > row[1] for row in now)
+    worked = go([["Who", "Salary", "New", "Increase"], *([f"p{i}", v, round(v * 1.03), f"=C{i + 2}-B{i + 2}"] for i, v in enumerate(pay))])
+    assert said(worked, "same share of every amount")
+
+
+def test_a_variance_in_front_of_its_two_sides(go):
+    now = go([["Item", "Variance", "Budget", "Actual"], ["a", 11199, 46963, 58162], ["b", 26814, 119279, 146093], ["c", 24255, 197139, 221394]]).grid()[1:]
+    assert [row[1] for row in now] == [11199, 26814, 24255] == [row[3] - row[2] for row in now] and now[0][2] != 46963
+
+
+def test_a_chart_and_a_list_from_another_workbook(go):
+    def more(book, sheet):
+        chart = book.add_chart({"type": "line"})
+        chart.add_series({"values": "=Sheet1!$B$2:$B$4", "name": "=Sheet1!$B$1"})
+        sheet.insert_chart("D2", chart)
+        sheet.data_validation("D1", {"validate": "list", "source": "=Sheet1!$A$2:$A$4"})
+
+    def inject(held):
+        name = "xl/charts/chart1.xml"
+        held[name] = held[name].replace(b"Sheet1!$B$2:$B$4", b"'[Harbo budget.xlsx]Vexa'!$B$2:$B$4")
+        held[SHEET] = held[SHEET].replace(b"Sheet1!$A$2:$A$4", b"'[1]Harbo rates'!$A$1:$A$4")
+
+    assert "Harbo" not in go(BASE, more, inject).text
+
+
+def test_words_that_could_be_names_outside_the_cells_are_reported(go):
+    def more(book, sheet):
+        sheet.data_validation("D1", {"validate": "list", "source": ["Silver Lake", "Harbour Gate"]})
+        sheet.write_formula("D2", '=IF(B2>0,"Stone Bridge Mill","")', None, "Stone Bridge Mill")
+
+    assert said(go(BASE, more), "could be names, in formulas")
+
+
+def test_the_first_letters_of_a_removed_name_are_reported(go):
+    assert said(go([["Client", "Amount"], ["Zentrix Corp", 5100], ["Quill Demo", 6100], [None, ('=IF(LEFT(A2,5)="Zentr",1,0)', 1)]]), "part of a name")
+
+
+@pytest.mark.parametrize("code", ['"648123 $"', '0" of 648 123 $"'])
+def test_amount_written_into_a_number_format(go, code):
+    out = go(BASE, lambda book, sheet: sheet.write(1, 1, 5100, book.add_format({"num_format": code})))
+    assert "648123" not in out.text.replace(" ", "")
+
+
+def test_format_of_the_numbers_in_a_chart(go):
+    def more(book, sheet):
+        chart = book.add_chart({"type": "line"})
+        chart.add_series({"values": "=Sheet1!$B$2:$B$4", "data_labels": {"value": True, "num_format": '[>=648123]0.0,"K";0" for Harbo"'}})
+        sheet.insert_chart("D2", chart)
+
+    assert not re.search("648123|Harbo", go(BASE, more).text)
+
+
+@pytest.mark.parametrize("formula,saved", [("=100000+498123", 598123), ("=B2+1000000", 1005100), ("=B2+2000", 7100), ("=IF(B3>1000000,1,2)", 2)])
+def test_round_amounts_in_formulas(go, formula, saved):
+    out = go([*BASE, ["d", (formula, saved)]])
+    assert not re.search(r"<f>[^<]*(?:100000|1000000|2000)\b", out.parts[SHEET].decode()) or said(out, "amount")
+
+
+def test_a_limit_that_is_also_an_account_number(go):
+    out = go([["Account no", "Spent", "Flag"], [50000, 48123, ('=IF(B2>50000,"Over","OK")', "OK")], [61234, 52123, ('=IF(B3>50000,"Over","OK")', "Over")]])
+    assert "B2>50000" in out.parts[SHEET].decode().replace("&gt;", ">") and "<v>50000</v>" not in out.text
+
+
+def test_days_and_percentages_in_formulas_stay_like_those_in_the_cells(go):
+    out = go([*BASE, ["d", ('=COUNTIF(A2:A5,"<3/15/2024")', 0)], ["e", ('=VALUE("12%")', 0.12)], ["f", ('=SUMIF(A2:A5,">=2024-02-15",B2:B5)', 7)]])
+    assert not re.search("DATE_|PERCENT_", out.text) and out.grid()[6][1] is None
+
+
+def test_a_name_that_stood_for_another_file(go):
+    def inject(held):
+        held["xl/workbook.xml"] = held["xl/workbook.xml"].replace(b"Sheet1!$A$2:$B$4", b"[1]Rates!$A$1:$B$9")
+
+    out = go([*BASE, ["d", ('=VLOOKUP("b",Rates,2,FALSE)', 6200)]], lambda book, sheet: book.define_name("Rates", "=Sheet1!$A$2:$B$4"), inject)
+    assert "Rates" not in out.text and isinstance(out.grid()[4][1], int | float)
+
+
+@pytest.mark.parametrize("name", ["Zentrix", "Sales_Zentrix", "ZentrixTotal"])
+def test_a_customer_in_the_name_of_a_range(go, name):
+    out = go([["Client", "Amount"], ["Zentrix", 5100], ["Quillon", 6100]], lambda book, sheet: book.define_name(name, "=Sheet1!$B$2"))
+    assert "entrix" not in out.text
+
+
+def test_a_shared_formula_of_typed_numbers(go):
+    def inject(held):
+        held[SHEET] = held[SHEET].replace(b"<f>1200+300</f>", b'<f t="shared" ref="B5:B6" si="0">1200+300</f>').replace(b"<f>1200+300+0</f>", b'<f t="shared" si="0"/>')
+
+    out = go([*BASE, ["d", ("=1200+300", 1500)], ["e", ("=1200+300+0", 1500)]], inject=inject)
+    assert "1200" not in out.parts[SHEET].decode()
+
+
+def test_a_long_list_and_a_short_title(go):
+    names = [f"Ox{chr(97 + i)}" for i in range(26)] + [f"Ub{chr(97 + i)}" for i in range(20)]
+
+    def more(book, sheet):
+        sheet.data_validation("D1", {"validate": "list", "source": names})
+        sheet.data_validation("D2", {"validate": "any", "input_title": "Ask Oxa, Oxb, Oxc or Oxd first"})
+
+    text = go(BASE, more, known_names=names).parts[SHEET].decode()
+    assert all(len(found) <= 257 for found in re.findall(r"<formula1>(.*?)</formula1>", text)) and len(re.search(r'promptTitle="([^"]*)"', text)[1]) <= 32
+
+
+def test_a_listed_name_of_two_letters(go):
+    assert not re.search(r"\bTD\b", go([["Item", "Amount"], ["Paid to TD", 5100], ["Rent", 700]], known_names=["TD"]).text)
+
+
+def test_two_spellings_of_one_word_stay_two(go):
+    out = go([*BASE, ["d", ('=IF(A2="YES",1,0)', 0)], ["e", ('=IF(A2="Yes",1,0)', 0)]])
+    assert '"YES"' in out.parts[SHEET].decode() and '"Yes"' in out.parts[SHEET].decode()
+
+
+def test_a_day_of_birth_moves_and_other_days_stay(go):
+    def more(book, sheet):
+        day = book.add_format({"num_format": "yyyy-mm-dd"})
+        for row, (born, hired) in enumerate([(29221, 45000), (31415, 45100)], 1):
+            sheet.write(row, 1, born, day)
+            sheet.write(row, 2, hired, day)
+
+    now = go([["Employee", "Date of birth", "Hired"], ["Zentrix"], ["Quillon"]], more).parts[SHEET].decode()
+    assert "29221" not in now and "31415" not in now and "45000" in now and "45100" in now
+
+
+def test_many_codes_do_not_take_minutes(go):
+    start = time.process_time()
+    go([["Item", "Amount"], *([f"p{1000 + i}", 1000 + i * 7] for i in range(1000))])
+    assert time.process_time() - start < 40
+
+
+# --- and what was still open after that ---------------------------------------------------------------------------------------
+
+
+def _moved_apart(real, now):
+    """Not one shift for all, which a reader can solve."""
+    return len({round(b - a, 2) for a, b in zip(real, now)}) > 1
+
+
+def test_sums_by_a_text_that_ends_in_a_year(go):
+    rows = [["Phase", "Cost"], ["Phase 2024", 5100], ["Phase 2025", 4870], ["Phase 2024", 7300], ["Phase 2024", 12000, "=SUMIF(A2:A4,A5,B2:B4)", "=B5-C5"]]
+    out = go([["Phase", "Cost", "Spent", "Variance"], *rows[1:]])
+    assert out.grid()[4][3] == -400
+
+
+def test_small_numbers_that_add_up(go):
+    real = [[12, 15, 11, 14, 52], [21, 18, 24, 19, 82], [8, 9, 7, 11, 35]]
+    now = [row[1:] for row in go([["Product (M$)", "Q1", "Q2", "Q3", "Q4", "Full year"], *([f"p{i}", *row] for i, row in enumerate(real))]).grid()[1:]]
+    assert all(sum(row[:4]) == row[4] for row in now) and now != real
+
+
+@pytest.mark.parametrize("formula,shown", [('=SWITCH(A2,50000,"Cash",61234,"Rent","?")', "Cash"), ('=IF(OR(A3={61234,61235}),"Rent","?")', "Rent")])
+def test_account_numbers_in_a_list_inside_a_formula(go, formula, shown):
+    out = go([["Account no", "Spent", "Name"], [50000, 48123, (formula, shown)], [61234, 52123]])
+    assert out.grid()[1][2] == shown and not re.search("50000|61234", out.parts[SHEET].decode())
+
+
+def test_a_typed_rate_that_fits_by_chance_stays(go):
+    rows = [["Hours", "Price", "Discount rate", "Net"], *([h, p, 0.1, f"=A{i}*B{i}*(1-C{i})"] for i, (h, p) in enumerate([(8, 80), (5, 95), (7, 140), (6, 75)], 2))]
+    assert [row[2] for row in go(rows).grid()[1:]] == [0.1] * 4
+
+
+def test_two_tables_below_each_other(go):
+    second = [455120, 612870, 390410]
+    rows = [["Item", "Amount"], ["a", 481230], ["b", 512870], ["c", 390410], ["Total", "=SUM(B2:B4)"], [], ["Item", "Amount"], *([f"d{i}", v] for i, v in enumerate(second)), ["Total", sum(second)]]
+    now = [row[1] for row in go(rows).grid()[7:]]
+    assert sum(now[:3]) == now[3] and now[0] != second[0]
+
+
+@pytest.mark.parametrize("off", [1, -2])
+def test_a_typed_total_of_rounded_numbers(go, off):
+    real = [481, 513, 390, 610, 455]
+    now = [row[1] for row in go([["Cost", "Amount"], *([f"c{i}", v] for i, v in enumerate(real)), ["Total costs", sum(real) + off]]).grid()[1:]]
+    assert now[5] - sum(now[:5]) == off and now[0] != real[0]
+
+
+@pytest.mark.parametrize("bonus", [False, True])
+def test_a_raise_with_one_promotion_or_a_bonus_between(go, bonus):
+    pay = [92767, 50312, 41809, 38718, 32597, 82637]
+    new = [round(v * (1.1 if i == 2 else 1.03)) for i, v in enumerate(pay)]
+    middle = [[4000 + 137 * i] for i in range(6)] if bonus else [[]] * 6
+    now = go([["Who", "Current salary", *(["Bonus"] if bonus else []), "New salary"], *([f"p{i}", a, *m, b] for i, (a, m, b) in enumerate(zip(pay, middle, new)))]).grid()[1:]
+    assert _moved_apart([pay[0], new[0]], [now[0][1], now[0][-1]])
+
+
+def test_steady_growth(go):
+    real = [812345, 877333, 947519, 1023321]
+    assert _moved_apart(real, go([["Year", "2021 a", "2022 a", "2023 a", "2024 a"], ["Revenue", *real]]).grid()[1][1:])
+
+
+def test_typed_shares_without_a_total_and_in_hundreds(go):
+    whole = sum(SALES)
+    now = go([["Region", "Sales", "Share"], *([f"r{i}", v, round(v / whole, 4)] for i, v in enumerate(SALES))]).grid()[1:]
+    assert abs(now[0][2] - now[0][1] / sum(row[1] for row in now)) < 0.0001
+    now = go([["Region", "Sales", "Share %"], *([f"r{i}", v, round(100 * v / whole, 1)] for i, v in enumerate(SALES)), ["Total", whole, 100]]).grid()[1:]
+    assert abs(now[0][2] - 100 * now[0][1] / now[-1][1]) < 0.1 and now[0][1] != SALES[0]
+
+
+def test_a_commission_with_its_rate_typed_as_5(go):
+    rates = [5, 7, 4, 6, 5]
+    now = go([["Seller", "Sales", "Rate %", "Commission"], *([f"s{i}", v, r, round(v * r / 100, 2)] for i, (v, r) in enumerate(zip(SALES, rates)))]).grid()[1:]
+    assert all(abs(row[3] - row[1] * row[2] / 100) < 0.01 for row in now) and now[0][1] != SALES[0]
+
+
+@pytest.mark.parametrize("two", [False, True])
+def test_a_bank_statement_with_typed_balances(go, two):
+    changes = [-1234.5, 8200, -310.25, -4477.1, 6150, -95.4]
+    balance, rows = 50000, [["Text", *(["Money out", "Money in"] if two else ["Amount"]), "Balance"], ["Opening", *([None, None] if two else [None]), 50000]]
+    for i, change in enumerate(changes):
+        balance = round(balance + change, 2)
+        rows.append([f"x{i}", *([-change if change < 0 else None, change if change > 0 else None] if two else [change]), balance])
+    now = [row[-1] for row in go(rows).grid()[1:]]
+    assert all(abs((b - a) - change) > 0.02 for a, b, change in zip(now, now[1:], changes))
+
+
+def test_a_name_from_another_file_in_rules_lists_and_names(go):
+    def more(book, sheet):
+        book.define_name("Harbo_rates", "=Sheet1!$A$2:$A$4")
+        book.define_name("Second", "=OFFSET(Harbo_rates,1,0)")
+        sheet.data_validation("D1", {"validate": "list", "source": "=Harbo_rates"})
+        sheet.conditional_format("B2:B4", {"type": "formula", "criteria": "=B2>MAX(Harbo_rates)", "format": book.add_format({"bold": True})})
+
+    def inject(held):
+        held["xl/workbook.xml"] = held["xl/workbook.xml"].replace(b">Sheet1!$A$2:$A$4<", b">[1]Rates!$A$1:$A$4<")
+
+    assert "Harbo" not in go(BASE, more, inject).text
+
+
+def test_a_new_kind_of_chart_from_another_workbook(go):
+    chart = WATERFALL.replace("<cx:chart>", "<cx:chartData><cx:data id=\"0\"><cx:strDim type=\"cat\"><cx:f>'[Harbo budget.xlsx]Vexa'!$A$2:$A$4</cx:f></cx:strDim></cx:data></cx:chartData><cx:chart>")
+    assert "Harbo" not in go(BASE, inject=lambda held: add_part(held, "xl/charts/chartEx9.xml", chart, "application/vnd.ms-office.chartex+xml", SHEET, "chart")).text
+
+
+@pytest.mark.parametrize("head", ["D.O.B.", "Née le", "Né(e) le", "Birth", "Date de naiss."])
+def test_days_of_birth_under_other_heads(go, head):
+    def more(book, sheet):
+        day = book.add_format({"num_format": "yyyy-mm-dd"})
+        other = book.add_worksheet("Two")
+        other.write(0, 0, head)
+        for place in (sheet, other):
+            place.write(1, 1 if place is sheet else 0, 29221, day)
+
+    out = go([["Employee", head], ["Zentrix"]], more)
+    first, second = (re.search(r"<v>(\d{5})</v>", out.parts[f"xl/worksheets/sheet{n}.xml"].decode())[1] for n in (1, 2))
+    assert first == second != "29221"
+
+
+def test_the_report_does_not_call_a_year_an_amount(go):
+    out = go([*BASE, ["d", ('=SUMIF(A2:A4,"FY2024",B2:B4)', 0)], ["e", ('=COUNTIF(A2:A4,">=2024-01-01")', 0)]])
+    assert not said(out, "Amounts typed into formulas")
+
+
+def test_equal_rows_are_one_chance_and_not_six(go):
+    now = go([["Name", "Hours per day", "Days", "Hourly rate", "Pay"], *([f"p{i}", 8, 20, 40, f"=B{i}*C{i}*D{i}"] for i in range(2, 8))]).grid()[1:]
+    assert all(row[3] != 40 and row[4] != 6400 for row in now)
+
+
+def test_a_typed_amount_is_exactly_its_quantity_times_its_price(go):
+    lines = [["Desk", 120, 125, 15000, 15000], ["Bolt", 1600, 31.25, 50000, 46500], ["Sofa", 96, 250, 24000, 12000]]
+    now = go([["Item", "Qty", "Unit price", "Amount", "Paid", "Balance due"], *([*line, f"=D{i}-E{i}"] for i, line in enumerate(lines, 2))]).grid()[1:]
+    assert [row[5] for row in now] == [0, 3500, 12000]
+    assert all(abs(row[1] * row[2] - row[3]) < 0.01 for row in now)
+
+
+def test_a_birthday_party_is_no_year_of_birth(go):
+    now = go([["Item", "Budget", "Actual", "Variance"], ["Rent", 9005, 8900, "=C2-B2"], ["Birthday parties", 2000, 1950, "=C3-B3"], ["Travel", 7105, 7005, "=C4-B4"]]).grid()[1:]
+    assert [row[3] for row in now] == [-105, -50, -100]
+
+
+def test_a_subtotal_of_two_single_cells_is_a_total(go):
+    now = [row[1] for row in go([["Item", "Amount"], ["a", 1207], ["b", 3308], ["Subtotal", "=B2+B3"], ["c", 2203], ["d", 2904], ["Subtotal", 5107], ["Total", 9622]]).grid()[1:]]
+    assert now[3] + now[4] == now[5] and now[2] + now[5] == now[6] and now[3] != 2203
+
+
+@pytest.mark.parametrize("growth", [0.2404, 0.24])
+@pytest.mark.parametrize("rows", [1, 2, 4])
+def test_equal_rows_with_a_growth_that_somebody_typed(go, growth, rows):
+    now = go([["Client", "Sales A", "Sales B", "Growth %"], *([f"c{i}", 5012, 6217, growth] for i in range(rows))]).grid()[1:]
+    assert all(abs(row[3] - (row[2] - row[1]) / row[1]) < 0.006 and row[3] != growth for row in now)
+
+
+def test_equal_rows_with_a_commission(go):
+    now = go([["Seller", "Sales", "Rate %", "Commission"], *([f"s{i}", 25012, 5, 1250.6] for i in range(4))]).grid()[1:]
+    assert all(abs(row[1] * row[2] / 100 - row[3]) < 0.01 and row[1] != 25012 for row in now)
+
+
+@pytest.mark.parametrize("head", ["DOB", "Naissance", "Année naissance", "Birthday", "Birthdate"])
+def test_a_column_with_only_the_year_of_birth(go, head):
+    real = [1985, 1972, 1990]
+    now = [row[1] for row in go([["Name", head, "Salary"], *([f"p{i}", year, 50123 + 731 * i] for i, year in enumerate(real))]).grid()[1:]]
+    assert all(a != b for a, b in zip(now, real))
+
+
+def test_a_typed_amount_that_was_rounded_down_to_hundreds(go):
+    go([["Item", "Qty", "Unit price", "Amount"], ["Desk", 602, 25, 15000], ["Sofa", 96, 250, 24000]])
+
+
+# --- account numbers in quotes, and cells that a what-if table fills -----------------------------------------------------------
+
+ACCOUNTS = [["Account no", "Amount"], [50000, 1200], [61234, 3400], [61234, 950], [72345, 800]]
+
+
+@pytest.mark.parametrize("condition,shown", [("61234", 2), ("=61234", 2), ("<>61234", 2)])
+def test_an_account_number_in_quotes(go, condition, shown):
+    out = go([*ACCOUNTS, [None, None, (f'=COUNTIF(A2:A5,"{condition}")', shown), ('=IF(TEXT(A3,"0")="61234","Rent","?")', "Rent")]])
+    assert out.grid()[5][2:] == [shown, "Rent"] and "61234" not in out.text
+
+
+def test_a_limit_in_quotes_stays(go):
+    out = go([["Item", "Amount"], ["a", 1200], ["b", 61234], ["c", 72345], [None, None, ('=COUNTIF(B2:B4,"<61234")', 1)]])
+    assert '"&lt;61234"' in out.parts[SHEET].decode()
+
+
+def test_account_numbers_to_choose_from(go):
+    assert "61234" not in go(ACCOUNTS, lambda book, sheet: sheet.data_validation("D1", {"validate": "list", "source": ["50000", "61234"]})).text
+
+
+def test_account_numbers_in_a_filter(go):
+    def more(book, sheet):
+        sheet.autofilter("A1:B5")
+        sheet.filter_column_list("A", ["61234"])
+
+    assert "61234" not in go(ACCOUNTS, more).text
+
+
+def test_a_what_if_table_that_is_too_large_is_refused(go):
+    def table(area):
+        return lambda held: held.update({SHEET: re.sub(rb'(<c r="B2"[^>]*>)<v>', rb'\1<f t="dataTable" ref="' + area.encode() + rb'" dt2D="1" dtr="1" r1="D1" r2="D2"/><v>', held[SHEET])})
+
+    with pytest.raises(Unsupported):
+        go(BASE, inject=table("B2:B200002"))
+    assert go(BASE, inject=table("B2:B4"))
+
+
+# --- files made to keep it busy forever -------------------------------------------------------------------------------------
+
+
+def test_wildcards_find_what_a_slow_search_finds():
+    chance = random.Random(4)
+    for _ in range(4000):
+        pattern = "".join(chance.choice("aab*?") for _ in range(chance.randint(0, 6)))
+        text = "".join(chance.choice("aab") for _ in range(chance.randint(0, 9)))
+        slow = "".join({"*": ".*?", "?": "."}.get(c, c) for c in pattern)
+        assert bool(wildcard(pattern).fullmatch(text)) == bool(re.fullmatch(slow, text)), (pattern, text)
+        found = re.search(slow, text)
+        assert _place(pattern, text, 0) == (found.start() if found else None), (pattern, text)
+
+
+def test_a_condition_with_many_stars_ends(go):
+    start = time.process_time()
+    stars = "*a" * 60 + "*b"
+    out = go([["a" * 30_000, f'=COUNTIF(A1:A3,"{stars}")', f'=ISNUMBER(SEARCH("{stars}",A1))'], ["b"]])
+    assert out.grid()[0][1:] == [0, False] and time.process_time() - start < 20
+
+
+def test_a_long_chain_of_names_ends(go):
+    names = "".join(f"<definedName name=\"chain_{i}\">chain_{i + 1}</definedName>" for i in range(6000)) + "<definedName name=\"chain_6000\">[1]Rates!$A$1</definedName>"
+    start = time.process_time()
+    out = go(BASE, lambda book, sheet: book.define_name("Mine", "=Sheet1!$A$2"), swap("<definedNames>", f"<definedNames>{names}", "xl/workbook.xml"))
+    assert "chain_" not in out.text and "Mine" in out.text and time.process_time() - start < 20
+
+
+def test_an_account_number_that_is_a_text_in_one_cell(go):
+    out = go([["Account no", "Amount"], [50000, 1200], [61234, 3400], ["61234", 950], [72345, 800], [None, None, ('=IF(A4="61234",1,0)', 1), ('=COUNTIF(A2:A5,"61234")', 2), ('=IF(A3=61234,1,0)', 1)]])
+    assert out.grid()[5][2:] == [1, 2, 1] and "61234" not in out.text
+
+
+@pytest.mark.parametrize(
+    "formula, shown",
+    [
+        ('=IF(EXACT(TEXT(A3,"0"),"61234"),"Rent","?")', "Rent"),
+        ('=IF(A3=VALUE("61234"),"Rent","?")', "Rent"),
+        ('=IF(ISNUMBER(SEARCH("61234",A3)),"Rent","?")', "Rent"),
+        ('=IF(TEXT(A3,"00000000")="00061234","Rent","?")', "Rent"),
+        ('=IF(A3=IF(B3>0,VALUE("61234"),0),"Rent","?")', "Rent"),
+        ('=IF(COUNTIF(A2:A5,IF(B3>5,"61234","72345"))>1,"Rent","?")', "Rent"),
+    ],
+)
+def test_an_account_number_in_quotes_in_any_function(go, formula, shown):
+    out = go([*ACCOUNTS, [None, None, (formula, shown)]])
+    assert out.grid()[5][2] == shown and "61234" not in out.text
+
+
+def test_many_codes_in_formulas_and_a_long_list_end(go):
+    start = time.process_time()
+    go([["Item", "Qty", "Price", "Amount", "x"], *([f"thing {i % 50}", 1 + i % 9, 12.5 + i * 37 % 800, f"=B{i + 2}*C{i + 2}", f'=IF(A{i + 2}="q{i}z",1,0)' if i < 700 else None] for i in range(4000))])
+    assert time.process_time() - start < 60
+
+
+@pytest.mark.parametrize("formula", ['=COUNTIF(A1:A9,"*"&REPT("a",15000)&"b*")', '=MATCH("*"&REPT("a",15000)&"b*",A1:A9,0)', '=SEARCH("*"&REPT("a",15000)&"b*",A1)', f'=COUNTIF(A1:A9,"*{"a" * 7000}b*")'])
+def test_a_condition_with_one_very_long_word_ends(go, formula):
+    start = time.process_time()
+    go([*(["a" * (32_000 - i)] for i in range(9)), [formula]])
+    assert time.process_time() - start < 20
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        '=IF(B2>VALUE("50000"),1,0)',
+        '=IF(B2>"50000",1,0)',
+        '=IF(VALUE( ("50000") )<=B2,1,0)',
+        '=B2-VALUE("50000")',
+        '=IF(B2>NUMBERVALUE("50000",".",","),1,0)',
+        '=IF(B2>IF(C1=1,VALUE("50000"),VALUE("80000")),1,0)',
+        '=MAX(B2,VALUE("50000"))',
+        '=IF(IFERROR(VALUE("50000"),0)*2<B2,1,0)',
+    ],
+)
+@pytest.mark.parametrize("as_text", [False, True])
+def test_a_limit_in_quotes_that_is_also_an_account_number(go, formula, as_text):
+    out = go([["Account no", "Amount"], [50000, 1200], [61234, 3400], *([["50000", 950]] if as_text else []), [None, None, (formula, 0)]])
+    assert '"50000"' in out.parts[SHEET].decode()
+
+
+def test_one_finder_for_two_workbooks(tmp_path):
+    settings = Settings(find_names=False, ocr=False)
+    finder = Finder(settings)
+    out = []
+    for n, name in enumerate(["Zentrix", "Quarvex"]):
+        path = tmp_path / f"{n}.xlsx"
+        book = xlsxwriter.Workbook(path)
+        sheet = book.add_worksheet()
+        for r, row in enumerate([["Client", "Amount"], [name, 5100], ["Mirelto", 6200]]):
+            sheet.write_row(r, 0, row)
+        sheet.write_formula("C2", '=IF(B2>1,"31,555.20","77,412.10")', None, "31,555.20")
+        sheet.insert_textbox("E2", f"Ask {name} first")
+        book.close()
+        anonymize(path, tmp_path / f"out{n}.xlsx", settings=settings, finder=finder)
+        out.append("".join(d.decode("utf-8", "ignore") for d in parts(tmp_path / f"out{n}.xlsx").values()))
+    assert "Zentrix" not in out[0] and "Quarvex" not in out[1]
+
+
+def test_a_formula_with_thousands_of_brackets_ends(go):
+    start = time.process_time()
+    go([*ACCOUNTS, [None, None, ("=" + "VALUE(" * 6000 + '"1"' + ',"1")' * 6000, 0)]])
+    assert time.process_time() - start < 15

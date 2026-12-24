@@ -9,6 +9,8 @@ class Block:
 
     text: str
     context: str = ""
+    # A cell of a workbook. It mostly holds a word or two, and the models take "Salaries" on its own for a name.
+    cell: bool = False
 
 
 @dataclass(frozen=True)

@@ -1,8 +1,8 @@
 # Anonymizit
 
-Anonymize Word, PowerPoint, PDF, scanned and text files, and videos, on your own computer. No account, no key, no cloud: once it is installed, it makes no network call.
+Anonymize Word, PowerPoint, Excel, PDF, scanned and text files, and videos, on your own computer. No account, no key, no cloud: once it is installed, it makes no network call.
 
-This is a part of a larger plan. Documents and videos work today. Spreadsheets and full voice replacement come later.
+This is a part of a larger plan. Documents, workbooks and videos work today. Full voice replacement comes later.
 
 ## What it does
 
@@ -10,6 +10,7 @@ This is a part of a larger plan. Documents and videos work today. Spreadsheets a
 |---|---|
 | Names of people, companies, places and products, emails, phones, addresses, ID and card numbers | Always replaced |
 | Job titles, amounts, percentages, dates, contract and file numbers, headcounts, any other number that could be traced | Replaced, unless you pass `--keep-details` |
+| Numbers in an Excel workbook | Moved. The gaps between them that the workbook compares, like budget against actual, stay exact, and so do the formulas |
 | Logos and other pictures | Always covered. A harmless picture can be kept after a person looks at it |
 | Author, comments, tracked changes, hidden text, attachments, links, GPS position and other hidden parts | Always removed |
 | QR codes and barcodes in pictures, scans, PDFs and videos | Always covered |
@@ -17,7 +18,7 @@ This is a part of a larger plan. Documents and videos work today. Spreadsheets a
 | Names, amounts and the rest of this list on the screen of a video | Covered, with the same labels as in documents |
 | The sound of a video | Taken out, or masked with `--voice mask` |
 
-Word, PowerPoint and text files get labels (`COMPANY_1`, `AMOUNT_3`). The same name gets the same label everywhere, also across files done in one command. In PDFs the text is deleted from the file and a black box with the label takes its place. Scanned pages get solid boxes.
+Word, PowerPoint, Excel and text files get labels (`COMPANY_1`, `AMOUNT_3`). The same name gets the same label everywhere, also across files done in one command. In PDFs the text is deleted from the file and a black box with the label takes its place. Scanned pages get solid boxes.
 
 A name on your list is also found in capitals, without its accents, with a space between all its letters, and when the end of a line cuts it in two.
 
@@ -48,6 +49,23 @@ anonymizit contract.docx -o out/contract-clean.docx --name "Boreal Freight Demo 
 3. **Look in the review folder.** `possible-names.txt` lists words that could still be names. Move the real ones to your list and run again. `pictures.html` shows the covered pictures with a code for each, for `--keep-picture CODE`. This folder shows originals, so keep it private and delete it afterwards.
 
 Several files at once go to a folder: `anonymizit *.pdf -o out/`. Results are named `document-1-anonymized.pdf`, because a file name can hold a name too. When a later file names somebody that an earlier one only calls by the surname, the earlier one is done again. A file that is already there and does not come from anonymizit is only replaced with `--overwrite`.
+
+### Workbooks
+
+```bash
+anonymizit budget.xlsx -o out/budget-clean.xlsx --name "Boreal Freight Demo Inc." --review private/
+```
+
+Names get labels, and each typed amount gets another amount in its place. The formulas stay as they are, so the file still works.
+
+- **What stays exact:** gaps that the workbook works out, like budget less actual, this year less last year, or what remains of a budget. Rules like `=IF(D5>5000,"Over","OK")` decide the same way wherever that is possible.
+- **What moves:** every other amount, and with it the totals, profits, balances and percentages.
+- **What stays real:** dates, years, percentages and rates that somebody typed, and quantities or prices that amounts are multiplied by. The report lists each place. Days of birth move.
+- **Results that somebody typed** instead of a formula, like totals, differences, shares, commissions and bank balances, are recognized and worked out anew, so they fit the new amounts.
+
+`--gaps all` also keeps the profits and balances. Then the real ones are in the file, and the report says so.
+
+A gap is a real number. Somebody who knows one real amount in a table can add the gaps to it and work out the others. And when a gap is the same share of every amount, like a raise of 3% for everybody, the gap alone gives the amounts away. The report warns about that.
 
 ### Videos
 
@@ -85,6 +103,7 @@ print(result.report.as_text())
 | `text`: `label`, `remove` or `box` | `--text` | `label` |
 | `keep_pictures` | `--keep-picture` | none |
 | `review_folder` | `--review` | none |
+| `gaps`: `compared` or `all` | `--gaps` | `compared` |
 | `voice`: `mute` or `mask` | `--voice` | `mute` |
 | `faces`: `blur` or `box` | `--faces` | `blur` |
 | `logos` | `--logo` | none |
@@ -111,6 +130,19 @@ Measured on invented English and French files, with one customer name on the lis
 
 The 141 were spread out: 80 of the 102 files had at least one. The missed company names were listed for review. Expect the first column on your own files, with job titles as the weakest spot. Real documents are messier than invented ones, so try some of yours before you rely on it.
 
+Workbooks were measured on invented files of 29 kinds, from pay lists and cap tables to loans and bids, in English and French, written by somebody who had not seen the code. The first column is again the honest one.
+
+| | 87 new files, first try | 87 more of the same kinds, after fixing what was missed |
+|---|---|---|
+| Files refused by mistake | 6 | 2 |
+| Gaps that stayed exact | 642 of 834 | 856 of 873 |
+| Gaps off by a cent or two, from rounding | 45 | 13 |
+| Names that stayed | 12 of 956 | 5 of 1,005 |
+| Amounts that stayed real | 16 of 1,987 | 18 of 2,042 |
+| Ordinary words replaced | 39 of 1,529 | 0 of 1,601 |
+
+Every gap that was not exact was named in the report. The results were worked out again with LibreOffice, not with Excel itself.
+
 Videos were measured on invented films, frame by frame: people who walk, turn and pass behind a post, video calls with names under the faces, and screen recordings that scroll. Each number counts one thing in one frame.
 
 | | 15 new films, first try | 15 more films, after fixing what was missed |
@@ -136,8 +168,21 @@ No tool finds everything. A person has to look at each result before it is share
 - **Hidden slides** stay in PowerPoint files. Their text is cleaned like the rest, and the report says how many there are.
 - **Codes:** QR codes and the usual barcodes are found. Rarer ones, like Data Matrix and Aztec, are not looked for.
 - **PDF:** digital signatures, handwriting on top of a page, bookmark actions and accessibility tags are dropped. A page that cannot be edited safely becomes a picture, and the report names it.
-- **Refused with a message:** password-protected files, macros, ActiveX, video or sound inside a document, XFA forms, text in letters it cannot read, Word and PowerPoint files with more than 40 MB of text inside, and other file types.
+- **Refused with a message:** password-protected files, macros, ActiveX, video or sound inside a document, XFA forms, text in letters it cannot read, Word, PowerPoint and Excel files with more than 40 MB of text inside, and other file types.
 - **Languages:** English and French only.
+
+### Limits of workbooks
+
+- **Taken out:** pivot tables, slicers, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed.
+- **Refused with a message:** `.xls`, `.xlsm`, `.xlsb`, OpenDocument and Numbers files, and workbooks with macros. Save them as `.xlsx` without macros first.
+- **Amounts inside formulas,** like `=B2+5000` or `=IF(C2>100000,...)`, stay, because formulas are not changed. So do amounts in rules for colours and in lists to choose from. The report says where.
+- **A price that a gap hangs on:** twelve counted at one price, less ten in the books at the same price, only stays exact when the price stays real. Then the quantities move instead, and the report lists the price.
+- **Typed results of another kind,** like hours × price less a discount, are not recognized. They move on their own, no longer fit, and a careful reader could use them to work out real amounts. Read tables without formulas with that in mind.
+- **Lists to choose from** that get longer than Excel allows (255 characters) with their labels are taken out.
+- **Results that cannot move:** when all the gaps around a result are exact, the result is the real one. The report lists these.
+- **Round numbers:** amounts in round thousands move by round thousands, so fewer shifts are possible. Do not share many cleaned versions of one workbook: together they say more than one.
+- **Labels in a sheet with one name to a cell** are found by the head of the column, like "Client" or "Fournisseur". Under a head nobody expects, a name of ordinary words can stay.
+- **Functions:** about 100 are worked out here. Cells with other functions are left empty until Excel opens the file, and the report counts them.
 
 ### Limits of videos
 
@@ -162,7 +207,7 @@ pytest
 
 `tests/constraints.txt` holds the exact versions the expected results were made with. Without the language models or LibreOffice, some tests are skipped, and pytest says so. The same tests run on GitHub for every pull request, on Linux, and on a Mac when GitHub has one free.
 
-**The test documents.** `tests/documents` holds files of every type that is read in its own way: contracts, slides, reports, scans, photos, notes and videos, in English and French, and a few with nothing to hide. For each one the tests check four things:
+**The test documents.** `tests/documents` holds files of every type that is read in its own way: contracts, slides, workbooks, reports, scans, photos, notes and videos, in English and French, and a few with nothing to hide. For each one the tests check four things:
 
 - **Accuracy:** nothing that was hidden before can be found in the result, and no ordinary sentence is touched that was left alone before.
 - **Same result every time:** a second run, in another process, gives the same file, byte for byte. The voice mask is the exception: it is random on purpose.
@@ -175,10 +220,11 @@ When a change makes a result different on purpose, run `python tests/documents.p
 
 ```bash
 python tests/measure.py unseen 20
+python tests/measure_sheets.py 5
 python tests/measure_video.py 0 4
 ```
 
-All test files are invented by `tests/corpus.py` and `tests/films.py`. The people in the films are drawn, so nobody real is in this repository.
+All test files are invented by `tests/corpus.py`, `tests/workbooks.py` and `tests/films.py`. The people in the films are drawn, so nobody real is in this repository.
 
 ## Licence
 

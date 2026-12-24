@@ -9,10 +9,29 @@ from pathlib import Path
 import numpy as np
 
 
+def grid(path: Path) -> str:
+    """The cells of a workbook, one row to a line. A formula stands beside what it shows."""
+    import openpyxl
+
+    typed, shown = openpyxl.load_workbook(path), openpyxl.load_workbook(path, data_only=True)
+    out = []
+    for sheet in typed.worksheets:
+        out.append(f"# {sheet.title}")
+        for row in sheet.iter_rows():
+            cells = []
+            for cell in row:
+                if cell.value is not None:
+                    value = shown[sheet.title][cell.coordinate].value
+                    cells.append(f"{cell.coordinate} {value if value == cell.value else f'{cell.value} -> {value}'}")
+            if cells:
+                out.append(" | ".join(cells))
+    return "\n".join(out)
+
+
 def read_all(path: Path) -> str:
     if path.suffix in {".txt", ".md"}:
         return path.read_text(encoding="utf-8")
-    if path.suffix in {".docx", ".pptx"}:
+    if path.suffix in {".docx", ".pptx", ".xlsx"}:
         out = []
         with zipfile.ZipFile(path) as z:
             for name in z.namelist():

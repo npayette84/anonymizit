@@ -35,6 +35,10 @@ def _engine(suffix: str):
         from .engines import office
 
         return office.run
+    if suffix == ".xlsx":
+        from .engines import sheet
+
+        return sheet.run
     if suffix == ".pdf":
         from .engines import pdf
 
@@ -51,6 +55,8 @@ def _engine(suffix: str):
         from .engines import video
 
         return video.run
+    if suffix in {".xls", ".xlsm", ".xlsb", ".xltx", ".xltm", ".ods", ".numbers"}:
+        raise Unsupported(f"{suffix} cannot be anonymized. Save the workbook as .xlsx, without macros, and try again")
     raise Unsupported(f"{suffix or 'files with no extension'} cannot be anonymized yet")
 
 

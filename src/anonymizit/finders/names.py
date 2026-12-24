@@ -183,6 +183,8 @@ def _tidy(text: str, start: int, end: int) -> tuple[int, int] | None:
 @lru_cache(maxsize=1)
 def _dictionary() -> frozenset[str]:
     """Ordinary English and French words, from the word lists that come with the language models."""
+    if not available():
+        return frozenset()
     analyzer, languages = _analyzer()
     words: set[str] = set()
     for lang in languages:
@@ -211,18 +213,18 @@ _CAPITAL_WORD = re.compile(r"(?<![\w@./-])[A-ZÀ-ÖØ-Þ][^\W\d_]+(?:[-'’][^\W
 _BETWEEN = re.compile(r"[ \u00a0](?:(?:de|du|des|la|le|van|von|der|den|di|da|el|al|&)[ \u00a0]){0,2}")
 
 
-def ordinary(word: str) -> bool:
-    """A word that stands in a dictionary, or is known to be no name."""
+def ordinary(word: str, unsure: bool = True) -> bool:
+    """A word that stands in a dictionary, or is known to be no name. unsure is the answer when no dictionary is installed."""
     word = word.casefold().replace("’", "'")
     word = re.sub(r"^(?:l|d|j|m|n|s|t|c|qu|lorsqu|puisqu|quoiqu|jusqu)'|n't$|'(?:ll|re|ve|s)$", "", word)
     if len(word) < 3 or word in _NOT_NAMES or word in _COUNTRIES or word in _LITTLE_WORDS:
         return True
     pieces = [p for p in word.split("-") if p]
     if len(pieces) > 1:
-        return all(ordinary(p) for p in pieces)
+        return all(ordinary(p, unsure) for p in pieces)
     listed = _dictionary()
     if not listed:
-        return True
+        return unsure
     return any(word.endswith(a) and word[: len(word) - len(a)] + b in listed for a, b in _ENDINGS)
 
 
