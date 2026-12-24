@@ -102,7 +102,7 @@ class _Names:
         self._at: dict[str, list[str]] = defaultdict(list)
         self._pieces: set[str] = set()  # 3M and TD are in too many words, so they only count between capitals and digits
         for known in finder.labels.originals.values():
-            # KPMG360 can have been taken for a course number, which is a reference.
+            # NKRT360 can have been taken for a course number, which is a reference.
             letters = squashed(known.value) if known.kind in NAME_KINDS or (known.kind == "REFERENCE" and courses.CODE.fullmatch(known.value)) else ""
             if len(letters) >= 4 and not letters.isdigit():
                 self._at[letters[:4]].append(letters)

@@ -204,7 +204,7 @@ No tool finds everything. A person has to look at each result before it is share
 
 - **Names made of ordinary words** ("Mistral Énergie", "Silver Lake") can be missed when they are not on your list. They show up in `possible-names.txt`.
 - **Pictures inside a scan:** marks in the top and bottom margins are covered. Logos and faces elsewhere in a scan or photo are not recognized yet, and the report says to look.
-- **Course numbers** like DRT1234 are references, not names. `--keep-details` leaves one only when a file of the same run calls it a course, as in "cours DRT 1234" or "Prerequisites: DRT 1234". Any other can be taken for a company, and then it goes, because "KPMG360" looks the same. So does "LOG 2010", written apart, because it looks like a year. In a list after "cours", only numbers with the same letters as the first one stay.
+- **Course numbers** like DRT1234 are references, not names. `--keep-details` leaves one only when a file of the same run calls it a course, as in "cours DRT 1234" or "Prerequisites: DRT 1234". Any other can be taken for a company, and then it goes, because "NKRT360" looks the same. So does "LOG 2010", written apart, because it looks like a year. In a list after "cours", only numbers with the same letters as the first one stay.
 - **What the text tells:** "the largest port on the East Coast" still points to somebody. Hiding the industry is planned and has no code yet.
 - **Labels keep patterns:** a reader can still see that one company appears ten times.
 - **How long a name was in a PDF:** boxes are rounded to half a letter size, and the rest of the line is set again around them, so many names fit. A line that was stretched to the margin therefore gets ordinary spaces and ends a little earlier.

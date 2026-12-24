@@ -77,37 +77,37 @@ def test_a_course_number_that_nothing_explains_gets_the_right_label():
 
 
 @models
-def test_the_short_name_of_a_company_like_kpmg360_goes_too():
+def test_the_short_name_of_a_company_like_nkrt360_goes_too():
     finder = Finder(Settings())
-    blocks = [Block("Le bail est signé par KPMG360 (« Sommet »)."), Block("Sommet paie le loyer. Les étudiants aussi.")]
+    blocks = [Block("Le bail est signé par NKRT360 (« Sommet »)."), Block("Sommet paie le loyer. Les étudiants aussi.")]
     finder.learn(blocks)
     assert finder.clean(blocks[1].text) == "COMPANY_1 paie le loyer. Les étudiants aussi."
 
 
 @models
 @pytest.mark.parametrize("text", [
-    "Le cours KPMG 2024 est offert.",
-    "The course of KPMG 1000 shares fell.",
-    "KPMG360 signed the lease with us.",
-    "Cours KPMG 130,50 $ à la clôture.\nLa banque KPMG 1000 a signé.",
-    "En cours\u00a0KPMG 1234 au dossier.\nKPMG 1234 a signé.",
-    "Le cours KPMG-2024 est offert.\nKPMG 500 a signé avec KPMG 2024.",
-    "Golf course KPMG 1234.\nKPMG 1234 paid us.",
-    "Le cours KPMG 1234 est offert.\nvoir KPMG_contrat.pdf",
-    "Prerequisites: KPMG 100, KPMG 200\nKPMG 500 signed the lease. So did KPMG.",
-    "In due course KPMG 1234 signed the lease.",
-    "KPMG 1234 a signé le bail avec nous.\nÀ payer : KPMG",
-    "En-cours : KPMG 1500, BMO 2200\nKPMG 1500 a payé sa facture hier.",
-    "Sous le sigle KPMG360, la firme offre des services.\nKPMG360 a signé le bail.",
-    "Frais de cours DRT 1234, KPMG 4242\nRemboursement sur KPMG 4242.",
-    "Le cours KPMG 1500 points a baissé.",
+    "Le cours NKRT 2024 est offert.",
+    "The course of NKRT 1000 shares fell.",
+    "NKRT360 signed the lease with us.",
+    "Cours NKRT 130,50 $ à la clôture.\nLa banque NKRT 1000 a signé.",
+    "En cours\u00a0NKRT 1234 au dossier.\nNKRT 1234 a signé.",
+    "Le cours NKRT-2024 est offert.\nNKRT 500 a signé avec NKRT 2024.",
+    "Golf course NKRT 1234.\nNKRT 1234 paid us.",
+    "Le cours NKRT 1234 est offert.\nvoir NKRT_contrat.pdf",
+    "Prerequisites: NKRT 100, NKRT 200\nNKRT 500 signed the lease. So did NKRT.",
+    "In due course NKRT 1234 signed the lease.",
+    "NKRT 1234 a signé le bail avec nous.\nÀ payer : NKRT",
+    "En-cours : NKRT 1500, BZK 2200\nNKRT 1500 a payé sa facture hier.",
+    "Sous le sigle NKRT360, la firme offre des services.\nNKRT360 a signé le bail.",
+    "Frais de cours DRT 1234, NKRT 4242\nRemboursement sur NKRT 4242.",
+    "Le cours NKRT 1500 points a baissé.",
 ])
 @pytest.mark.parametrize("details", [True, False])
 def test_a_company_before_a_number_still_goes(text, details):
     finder = Finder(Settings(hide_details=details))
     blocks = [Block(line) for line in text.split("\n")]
     finder.learn(blocks)
-    assert not any("KPMG" in finder.clean(block.text) for block in blocks)
+    assert not any("NKRT" in finder.clean(block.text) for block in blocks)
 
 
 @models

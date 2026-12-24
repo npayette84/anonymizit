@@ -174,7 +174,7 @@ def test_sa_and_co_are_words_too(text, expected):
         ("Préalables : DRT 1234, DRT 2345 et IFT1015", "Préalables : REFERENCE_1, REFERENCE_2 et REFERENCE_3"),
         ("Prerequisites: ACCT 301, MATH-140; BIOL2010", "Prerequisites: REFERENCE_1, REFERENCE_2; REFERENCE_3"),
         ("The standard is ISO 27001.", "The standard is ISO 27001."),
-        ("Le cours KPMG 2024 est offert.", "Le cours KPMG DATE_1 est offert."),
+        ("Le cours NKRT 2024 est offert.", "Le cours NKRT DATE_1 est offert."),
     ],
 )
 def test_course_numbers_are_references(text, expected):
@@ -199,10 +199,10 @@ def test_a_course_number_before_sa_stays_with_keep_details():
         ("Price co-signs the lease.", "Price"),
         ("Boucher sa voisine est venue.", "Boucher"),
         ("An Tran co-owns the house.", "An "),
-        ("Dans KPMG360, sa filiale est nommée.", "KPMG360"),
+        ("Dans NKRT360, sa filiale est nommée.", "NKRT360"),
         ("MTL514 Inc. signed the lease.", "MTL514"),
         ("Le cours MTL514 Inc. est offert.", "MTL514"),
-        ("Entreprises BMO360 a signé.", "BMO360"),
+        ("Entreprises BZK360 a signé.", "BZK360"),
     ],
 )
 @pytest.mark.parametrize("details", [True, False])
