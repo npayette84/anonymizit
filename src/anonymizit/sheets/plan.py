@@ -147,6 +147,7 @@ class Planner:
         self.labels = words.Labels(book)
         self.plan = Plan()
         self._movable: dict[Cell, bool] = {}
+        self._shared: set[Cell] | None = None
         self._looked_at: list[Cell] | None = None
         self._steps: dict[Cell, Fraction] = {}
         self._scales: dict[tuple[Cell, int], tuple[float, Fraction]] = {}
@@ -281,6 +282,13 @@ class Planner:
             follow = Follow(self.before, self.typed)
         return follow
 
+    def _on_both_sides(self) -> set[Cell]:
+        """The typed numbers that a gap has on its two sides."""
+        if self._shared is None:
+            gaps = [gap for cell in sorted(self.trees) for gap in self._gaps(cell) if gap.kind != RESULT and not gap.rule]
+            self._shared = set().union(*(self._reads(gap.left, gap.at) & self._reads(gap.right, gap.at) for gap in gaps))
+        return self._shared
+
     def _leave_other_side_of_quantities(self, gaps: list[Gap]) -> None:
         """Planned heads stay, because salaries are multiplied by them. Then the actual heads beside them stay too."""
         kept = set(self.plan.left_alone.get(QUANTITIES, ()))
@@ -342,10 +350,12 @@ class Planner:
         if len(clear) < len(found):
             return set().union(*(cells for cells in clear if self._is_quantity(cells)))
         moving = max(clear, key=self._moneylike)
-        # One price for twelve months: when the price stays, gaps between the months can stay too.
+        # One price for what was ordered and for what came: the gap between the two can only stay when the price does.
         used = [max(self._products[cell] for cell in cells) if len(cells) == 1 else 0 for cells in clear]
         if len(clear) == 2 and len(clear[0]) == len(clear[1]) == 1 and max(used) > 1 and min(used) < max(used):
-            moving = clear[used.index(min(used))]
+            shared, other = clear[used.index(max(used))], clear[used.index(min(used))]
+            if shared & self._on_both_sides() or not self._is_quantity(other):
+                moving = other
         return set().union(*(cells for cells in clear if cells is not moving)) - moving
 
     def _sources(self, node: Node | None, at: Position, follow: Follow) -> set[Cell] | None:

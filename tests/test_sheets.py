@@ -13,7 +13,9 @@ import xlsxwriter
 from measure_sheets import compare, worked_out
 
 from anonymizit import Unsupported, anonymize
+from anonymizit.finders import names
 
+needs_models = pytest.mark.skipif(not names.available(), reason="needs anonymizit[names] and the language models")
 OPTIONS = {"find_names": False, "ocr": False}
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -421,3 +423,51 @@ def test_an_empty_workbook(workbook):
     assert run(workbook([])).output.exists()
 
 
+
+
+# --- prices, and lists of names without a sentence around them -----------------------------------------------------
+
+
+def test_an_hourly_rate_moves_when_no_gap_hangs_on_it(workbook):
+    """Regular hours and overtime use the same rate. The hours stay, and the rate is still a rate in cents."""
+    rows = [["Matricule", "Regular hours", "OT hours", "Hourly rate", "Gross pay", "Previous pay", "Difference"]]
+    rows += [[f"E{n}", 80 - n, 4 + n, 31.75 + n, f"=B{n + 2}*D{n + 2}+C{n + 2}*D{n + 2}*1.5", 2700.4 + 7 * n, f"=E{n + 2}-F{n + 2}"] for n in range(4)]
+    source = workbook(rows)
+    shown, old = cells(run(source).output, shown=True), {f"G{n + 2}": (80 - n) * (31.75 + n) + (4 + n) * (31.75 + n) * 1.5 - 2700.4 - 7 * n for n in range(4)}
+    for n in range(4):
+        rate = shown[f"D{n + 2}"].value
+        assert rate != 31.75 + n and rate == round(rate, 2)
+        assert (shown[f"B{n + 2}"].value, shown[f"C{n + 2}"].value) == (80 - n, 4 + n)
+        assert shown[f"G{n + 2}"].value == pytest.approx(old[f"G{n + 2}"], abs=1e-6)
+
+
+def test_a_price_on_both_sides_of_a_gap_stays_and_the_report_says_so(workbook):
+    """What was counted less what the books say, at one price: the gap can only stay when the price does."""
+    result = run(workbook([["Item", "Book", "Counted", "Unit cost", "Book value", "Counted value", "Variance"], ["Bolts", 412, 409, 18.4, "=B2*D2", "=C2*D2", "=F2-E2"]]))
+    shown = cells(result.output, shown=True)
+    assert shown["D2"].value == 18.4 and shown["G2"].value == pytest.approx(-55.2)
+    assert "prices and rates" in result.report.as_text()
+
+
+@needs_models
+def test_a_list_of_vehicles_is_not_refused(workbook):
+    """Counting what is left must not find a name that nobody replaced: that refused the whole file."""
+    rows = [["Plaque", "Chauffeur", "Odomètre début", "Odomètre fin", "Distance km", "Litres", "Coût du carburant"]]
+    rows += [["RBZ 802", "Rachid Bouzidi", 35911, 38690, "=D2-C2", 317.2, 513.86], ["KCY 875", "Alexandre Rancourt", 82291, 86818, "=D3-C3", 535.3, 867.19], ["FBT 295", "Étienne Marcoux", 152345, 156652, "=D4-C4", 523.3, 847.75]]
+    text = everything(run(workbook(rows), find_names=True).output)
+    assert not [name for name in ("Bouzidi", "Rancourt", "Marcoux", "KCY 875") if name in text]
+
+
+@pytest.mark.parametrize("name", ["Résidences du Vallon", "Viaduc des Érables", "Osprey Point Marine", "Juniper Hollow Farms"])
+def test_names_made_of_ordinary_words(workbook, name):
+    text = everything(run(workbook([[f"{name} - bids"], ["Item", "Amount"], ["Paving", 5200.5], [f"Contact the site of {name} before Friday"]])).output)
+    assert name not in text
+
+
+def test_marie_eve(workbook):
+    assert "Marie" not in everything(run(workbook([["Notes"], ["Surintendant : Marie-Ève Lachance, chantier"]])).output)
+
+
+def test_lines_of_a_budget_are_no_company(workbook):
+    text = everything(run(workbook([["Item", "Amount"], ["Total Net Dairy", 5100.5], ["Tour CNC", 812.4]])).output)
+    assert "Total Net Dairy" in text and "Tour CNC" in text

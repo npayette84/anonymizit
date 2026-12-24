@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from .base import Span
+from .names import _NOT_NAMES
 
 # Words of workbooks that no dictionary has, or that a model takes for a company.
 ORDINARY = set(
@@ -25,6 +26,12 @@ _TRADE = re.compile(
     r"|Fondation|Fromagerie|Garage|Groupe|Hôtel|Immeubles|Imprimerie|Librairie|Logiciels|Menuiserie|Meubles|Pâtisserie|Papeterie|Pharmacie|Placements|Plomberie|Quincaillerie|Restaurant|Scierie|Télécom|Toitures?|Traiteur|Transports?|Vignoble)"
     rf"[ \u00a0]{_REST}"
 )
+# "Juniper Hollow Farms": in English it stands behind. Two ordinary words in front are no name to a model, so these trades say it.
+_TRADE_EN = re.compile(
+    rf"(?<!\w){_CAPITAL}(?:[ \u00a0]{_CAPITAL}){{1,3}}[ \u00a0](?:Farms?|Orchards|Vineyards?|Winery|Marine|Seafoods|Foods|Dairy|Bakery|Brewery|Brewing|Roasters|Couriers|Freight|Roofing|Plumbing|Paving|Masonry|Millwork|Builders|Holdings|Ventures|Outfitters)(?!\w)"
+)
+# "Résidences du Vallon", "Viaduc des Érables"
+_PROJECT = re.compile(rf"(?<!\w)(?:Résidences?|Viaduc|Pont|Domaine|Manoir|Complexe|Quartier|Jardins|Îlot|Condos|Villas?|Carrefour|Aréna|Barrage)[ \u00a0]{_REST}")
 # "Duluth plant", "Oakville office"
 _SITE = re.compile(rf"(?<!\w)(?P<v>{_CAPITAL}(?:[ \u00a0]{_CAPITAL})?)[ \u00a0](?:office|plant|branch|warehouse|store|site|location|campus|facility|clinic|shop|yard|depot|terminal)\b")
 _SITE_FR = re.compile(rf"(?<!\w)(?:[Uu]sine|[Bb]ureau|[Ss]uccursale|[Ee]ntrepôt|[Mm]agasin|[Cc]hantier|[Ss]ite|[Cc]linique) (?:de |d['’]|du )(?P<v>{_CAPITAL}(?:[ \u00a0]{_CAPITAL})?)")
@@ -34,6 +41,12 @@ _NO_SITE = set("the our main head new old home first second third north south ea
 
 def named(text: str) -> list[Span]:
     spans = [Span(m.start(), m.end(), "COMPANY", 58, m.group()) for m in _TRADE.finditer(text)]
+    spans += [Span(m.start(), m.end(), "NAME", 56, m.group()) for m in _PROJECT.finditer(text)]
+    for m in _TRADE_EN.finditer(text):
+        # "Total Dairy" and "Net Sales Dairy" are lines of a budget.
+        first = re.split(r"[ \u00a0]", m.group())[:-1]
+        if not any(word.casefold() in ORDINARY or word.casefold() in _NO_SITE or word.casefold() in _NOT_NAMES for word in first):
+            spans.append(Span(m.start(), m.end(), "COMPANY", 58, m.group()))
     for shape in (_SITE, _SITE_FR, _ADDRESS_CITY):
         for m in shape.finditer(text):
             if not any(word.casefold() in _NO_SITE or word.casefold() in ORDINARY for word in m["v"].split()):
