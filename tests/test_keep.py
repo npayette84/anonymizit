@@ -464,6 +464,29 @@ def test_the_first_code_after_the_end_of_a_heading(tmp_path, column):
     assert "E-4821" not in rows
 
 
+@pytest.mark.parametrize("keep, column", [
+    ({"numbers"}, ["Contract no.", None, "48213 ok"]), (KEEP.keys() - {"references"}, ["File no.", "48213 ok"]), ({"periods"}, ["Contract no.", None, "2023-2024"]),
+    (KEEP.keys() - {"amounts"}, ["Numéro de dossier médical à la clinique de Kapuskasing", "48213"]),
+])
+def test_a_heading_that_ended_still_hides(tmp_path, keep, column):
+    book = openpyxl.Workbook()
+    for value in column:
+        book.active.append(["x", value])
+    book.save(tmp_path / "in.xlsx")
+    rows = str(cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep=set(keep)).output))
+    assert "48213" not in rows and "2023" not in rows
+
+
+@pytest.mark.parametrize("head", ["Purchase order no.", "Work order #", "Original contract number", "Bon de commande no"])
+def test_a_longer_heading_over_orders(tmp_path, head):
+    book = openpyxl.Workbook()
+    for row in [["Item", head], ["x", "A-2024-311"], ["y", "A-2024-312"]]:
+        book.active.append(row)
+    book.save(tmp_path / "in.xlsx")
+    rows = str(cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references"}).output))
+    assert "A-2024-311" in rows and "A-2024-312" in rows
+
+
 def test_a_kept_name_does_not_reach_over_an_empty_line(tmp_path):
     (tmp_path / "in.txt").write_text("Present:\nAnna\n\nRoy\nPaul\n")
     out = anonymize(tmp_path / "in.txt", tmp_path / "out.txt", find_names=False, known_names=["person: Anna Tremblay", "person: Roy Martin"], keep_values=["Anna Roy"]).output.read_text()

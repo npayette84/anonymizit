@@ -212,7 +212,9 @@ class Texts:
             self._heads[sheet, column] = self._read_heads(sheet, column)
         heads = self._heads[sheet, column]
         head = heads[at - 1][1] if (at := bisect_left(heads, (row,))) else ""
-        near = " | ".join(text for text in (above if head else without_deals(above), left) if text)[:200]
+        if not head and "references" in self.settings.keep and not is_personal(above):
+            above = without_deals(above)
+        near = " | ".join(text for text in (above, left) if text)[:200]
         return f"{head} | {near}" if head else near
 
     def _read_heads(self, sheet: int, column: int) -> list[tuple[int, str]]:
