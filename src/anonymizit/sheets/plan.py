@@ -30,6 +30,7 @@ _MOST_TRIES, _WORK = 40, 25_000_000
 _MOST_RESULTS = 300
 _WIDE = 12  # columns between two that are compared
 _FEW = 12  # offers beside each other, and not a long list
+_MANY = 20_000  # cells behind one gap
 _ERRORS = (NotSteady, Unknown, Problem, NotReadable, ArithmeticError, ValueError, RecursionError)
 # The arguments that say which cell to take, or how many. A number typed for one of them is a choice, not an amount.
 _CHOOSES = {
@@ -147,6 +148,7 @@ class Planner:
         self.labels = words.Labels(book)
         self.plan = Plan()
         self._movable: dict[Cell, bool] = {}
+        self._shared: set[Cell] | None = None
         self._looked_at: list[Cell] | None = None
         self._steps: dict[Cell, Fraction] = {}
         self._scales: dict[tuple[Cell, int], tuple[float, Fraction]] = {}
@@ -260,13 +262,16 @@ class Planner:
         """Where two typed numbers are multiplied, only one of them may move. Otherwise no gap could stay."""
         follow = Follow(self.before, self.typed)
         self._products: Counter = Counter()
+        self._partners: dict[Cell, set[Cell]] = defaultdict(set)
+        self._may_move: dict[Cell, bool] = {}
         for node, at in self.trees.values():
             for part in tree_nodes(node):
                 if isinstance(part, Sum) and part.sign == "*":
-                    for side in (part.left, part.right):
-                        cells = self._sources(side, at, follow) or set()
-                        if len(cells) == 1:
-                            self._products[next(iter(cells))] += 1
+                    single = [next(iter(cells)) if len(cells) == 1 else None for cells in (self._sources(side, at, follow) or set() for side in (part.left, part.right))]
+                    self._products.update(cell for cell in single if cell)
+                    if all(single):
+                        self._partners[single[0]].add(single[1])
+                        self._partners[single[1]].add(single[0])
         for _ in range(4):
             factors: set[Cell] = set()
             for node, at in self.trees.values():
@@ -280,6 +285,25 @@ class Planner:
                 del self.typed[cell]
             follow = Follow(self.before, self.typed)
         return follow
+
+    def _shared_price_moves(self, price: Cell) -> bool:
+        """One answer for all products with this price. With two answers nothing would move in one of them, and its result would be the real one."""
+        if price not in self._may_move:
+            self._may_move[price] = all(self._is_quantity({cell}) for cell in self._partners[price]) and price not in self._on_both_sides()
+        return self._may_move[price]
+
+    def _on_both_sides(self) -> set[Cell]:
+        """The typed numbers that a gap has on its two sides. All of them, when a sheet is too large to say."""
+        if self._shared is None:
+            self._shared, looked_at = set(), 0
+            for gap in (gap for cell in sorted(self.trees) for gap in self._gaps(cell) if gap.kind != RESULT and not gap.rule):
+                left, right = (self._reads(side, gap.at, _MANY) for side in (gap.left, gap.right))
+                looked_at += len(left) + len(right)
+                if max(len(left), len(right)) >= _MANY or looked_at > 50 * _MANY:
+                    self._shared = set(self.typed)
+                    break
+                self._shared |= left & right
+        return self._shared
 
     def _leave_other_side_of_quantities(self, gaps: list[Gap]) -> None:
         """Planned heads stay, because salaries are multiplied by them. Then the actual heads beside them stay too."""
@@ -306,14 +330,14 @@ class Planner:
         few = sorted(cells)[:50]
         return any(self.typed.get(cell, 0.5) % 1 for cell in few) or sum(self._about(cell)[1] for cell in few) * 2 > len(few)
 
-    def _reads(self, side: tuple[Node, ...], at: Position) -> set[Cell]:
+    def _reads(self, side: tuple[Node, ...], at: Position, most: int = 2000) -> set[Cell]:
         """The typed numbers behind one side, those that stay included."""
         areas: list = []
         for node in side:
             self.before._areas(node, at, areas, 0)
         found: set[Cell] = set()
         waiting = [cell for area in areas for cell in self.book.cells(area)]
-        while waiting and len(found) < 2000:
+        while waiting and len(found) < most:
             cell = waiting.pop()
             if cell not in found:
                 found.add(cell)
@@ -342,10 +366,11 @@ class Planner:
         if len(clear) < len(found):
             return set().union(*(cells for cells in clear if self._is_quantity(cells)))
         moving = max(clear, key=self._moneylike)
-        # One price for twelve months: when the price stays, gaps between the months can stay too.
+        # One price for what was ordered and for what came: the gap between the two can only stay when the price does.
         used = [max(self._products[cell] for cell in cells) if len(cells) == 1 else 0 for cells in clear]
         if len(clear) == 2 and len(clear[0]) == len(clear[1]) == 1 and max(used) > 1 and min(used) < max(used):
-            moving = clear[used.index(min(used))]
+            shared, other = clear[used.index(max(used))], clear[used.index(min(used))]
+            moving = shared if self._shared_price_moves(next(iter(shared))) else other
         return set().union(*(cells for cells in clear if cells is not moving)) - moving
 
     def _sources(self, node: Node | None, at: Position, follow: Follow) -> set[Cell] | None:
@@ -784,9 +809,14 @@ class Planner:
     def _same_results(self) -> list[Cell]:
         shown = {gap.cell for gap in self.plan.gaps if gap.kind != RESULT and not gap.rule}
         found = []
-        for cell in self.trees:
-            if cell in shown or self.follow.state.get(cell, STILL) == STILL or self.shapes.get(cell) in {"percent", "date"}:
+        real = {cell for cell in self.plan.left_alone.get(QUANTITIES, ()) if self._about(cell)[1]}  # prices that stay
+        for cell in self.before.order():
+            if cell not in self.trees or cell in shown or self.shapes.get(cell) in {"percent", "date"}:
                 continue
+            if self.follow.state.get(cell, STILL) == STILL:
+                if not any(other in real for area in self.before.areas_read(cell) for other in self.book.cells(area)):
+                    continue
+                real.add(cell)
             (known, was), (still, now) = self.plan.before.known(cell), self.plan.after.known(cell)
             if known and still and was and _close(was, now) and abs(was) >= 1:
                 found.append(cell)

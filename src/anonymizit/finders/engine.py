@@ -246,8 +246,9 @@ class Finder:
             out.append(Span(span.start, span.end, span.kind, span.priority, span.value, label))
         return out
 
-    def numbers_left(self, text: str, context: str = "", cell: bool = False) -> int:
-        return patterns.numbers_left(text, self.spans(text, context, cell))
+    def numbers_left(self, text: str, context: str = "", cell: bool = False, found: list[Span] | None = None) -> int:
+        """found: what was replaced in this text, when that is known. Reading it again can find a name nobody replaced."""
+        return patterns.numbers_left(text, self.spans(text, context, cell) if found is None else found)
 
     def replacement(self, span: Span) -> str:
         if self.settings.text == "remove":
@@ -272,10 +273,10 @@ class Finder:
             text = text[: span.start] + self.replacement(span) + text[span.end :]
         return text
 
-    def maybe_names(self, text: str, context: str = "", cell: bool = False) -> list[str]:
+    def maybe_names(self, text: str, context: str = "", cell: bool = False, found: list[Span] | None = None) -> list[str]:
         """Capitalized words that stay in the text and could be a name nobody recognized."""
         rest = text
-        for s in self.spans(text, context, cell):
+        for s in self.spans(text, context, cell) if found is None else found:
             rest = rest[: s.start] + "\0" * (s.end - s.start) + rest[s.end :]
         out = []
         for m in _CAPITALS.finditer(rest):

@@ -118,7 +118,8 @@ jobs:
           test "$OTHERS" = "success success success"
           case "$MAC" in
             success) ;;
-            cancelled) echo "::warning::GitHub had no Mac free, so nothing ran on a Mac." ;;
+            # "abandoned" is what GitHub calls it when no Mac took the job within 15 minutes.
+            cancelled|abandoned) echo "::warning::GitHub had no Mac free, so nothing ran on a Mac." ;;
             *) exit 1 ;;
           esac
         env:

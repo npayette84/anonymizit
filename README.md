@@ -157,6 +157,8 @@ Workbooks were measured on invented files of 29 kinds, from pay lists and cap ta
 
 Every gap that was not exact was named in the report. The results were worked out again with LibreOffice, not with Excel itself.
 
+What both sets showed was fixed since, so neither is new any more: none of the 174 files is refused now, and no name on them is left.
+
 Videos were measured on invented films, frame by frame: people who walk, turn and pass behind a post, video calls with names under the faces, and screen recordings that scroll. Each number counts one thing in one frame.
 
 | | 15 new films, first try | 15 more films, after fixing what was missed |

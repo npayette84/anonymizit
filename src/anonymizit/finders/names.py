@@ -113,7 +113,7 @@ FIRST_NAMES = (
     "Lynn Madeleine Manon Marc Margaret Maria Marie Marilyn Mario Marion Marjorie Martin Martine Mary Mathieu Matthew Maude Maxime Megan Mélanie Melissa Michael Michel Michèle Michelle Mireille Mohamed Monique Myriam Nadia Nancy "
     "Natalie Nathalie Nathan Nicholas Nicolas Nicole Nina Noah Noémie Olivia Olivier Omar Oscar Pamela Pascal Patricia Patrick Paul Paula Peter Philip Philippe Pierre Priya Rachel Ralph Raphaël Raymond Rebecca Réjean René Richard "
     "Robert Roger Roland Ronald Roxanne Russell Ruth Ryan Sabrina Samantha Samuel Sandra Sara Sarah Scott Sean Sébastien Serge Sharon Simon Simone Sofia Sonia Sophie Stéphane Stéphanie Stephanie Stephen Steven Susan Suzanne "
-    "Sylvain Sylvie Teresa Theresa Thérèse Thierry Thomas Timothy Tracy Tristan Valérie Vanessa Véronique Victor Victoria Vincent Virginie Walter Wendy William Xavier Yann Yannick Yasmine Yves Yvon Zoé"
+    "Sylvain Sylvie Teresa Theresa Thérèse Thierry Thomas Timothy Tracy Tristan Valérie Vanessa Ève Véronique Victor Victoria Vincent Virginie Walter Wendy William Xavier Yann Yannick Yasmine Yves Yvon Zoé"
 ).split()
 _FIRST = "|".join(sorted(FIRST_NAMES, key=len, reverse=True))
 _CAP = r"[A-ZÀ-ÖØ-Þ][\w'’]+(?:-[A-ZÀ-ÖØ-Þ][\w'’]+)*"
