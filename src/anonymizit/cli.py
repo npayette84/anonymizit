@@ -11,7 +11,7 @@ from .errors import AnonymizitError
 from .finders import Finder
 from .labels import NAME_KINDS
 from .pipeline import VIDEOS, anonymize, result_suffix
-from .settings import FACE_MODES, GAP_MODES, TEXT_MODES, VOICE_MODES, Settings
+from .settings import FACE_MODES, GAP_MODES, MACRO_MODES, TEXT_MODES, VOICE_MODES, Settings
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -25,6 +25,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--keep-picture", action="append", default=[], metavar="CODE", help="keep a picture you reviewed, can be repeated")
     parser.add_argument("--review", type=Path, metavar="FOLDER", help="write thumbnails of covered pictures here. They are originals: keep them private")
     parser.add_argument("--gaps", choices=GAP_MODES, default="compared", help="workbooks: compared keeps gaps like budget against actual and lets profits move, all keeps the real profits too (default: compared)")
+    parser.add_argument("--macros", choices=MACRO_MODES, default="clean", help="workbooks with macros: clean keeps them without names, passwords and amounts, remove takes them out and writes .xlsx (default: clean)")
     video = parser.add_argument_group("video")
     video.add_argument("--voice", choices=VOICE_MODES, default="mute", help="mute takes the sound out, mask changes the voice, full is not built yet (default: mute)")
     video.add_argument("--faces", choices=FACE_MODES, default="blur", help="what goes over a face (default: blur)")
@@ -45,7 +46,7 @@ def _finder(args: argparse.Namespace) -> Finder:
         Settings(
             text=args.text, hide_details=not args.keep_details, known_names=known, keep_pictures=set(args.keep_picture),
             review_folder=args.review, find_names=False if args.no_models else "auto",
-            gaps=args.gaps, voice=args.voice, faces=args.faces, logos=args.logo, cover=args.cover, silence=args.silence,
+            gaps=args.gaps, macros=args.macros, voice=args.voice, faces=args.faces, logos=args.logo, cover=args.cover, silence=args.silence,
         )
     )
 
@@ -72,7 +73,7 @@ def _is_ours(output: Path) -> bool:
     except (OSError, UnicodeDecodeError):
         return False
     made_from = re.fullmatch(r"# Anonymization report \((\w+)\)", first)
-    return made_from is not None and result_suffix(Path(f"x.{made_from[1]}")) == output.suffix.lower()
+    return made_from is not None and output.suffix.lower() in {result_suffix(Path(f"x.{made_from[1]}"), macros) for macros in MACRO_MODES}
 
 
 def _jobs(args: argparse.Namespace) -> list[_Job]:
@@ -84,7 +85,7 @@ def _jobs(args: argparse.Namespace) -> list[_Job]:
     for number, source in enumerate(args.files, 1):
         kind = "video" if source.suffix.lower() in VIDEOS else "document"
         name = f"{kind}-{number}-anonymized" if many else f"{kind}-anonymized"
-        output = args.output if args.output and not into_folder else (args.output or source.parent) / (name + result_suffix(source))
+        output = args.output if args.output and not into_folder else (args.output or source.parent) / (name + result_suffix(source, args.macros))
         beside = [output, _report_of(output), _report_of(output).with_suffix(".json")]
         if sources & {path.resolve() for path in beside}:
             raise AnonymizitError(f"{output} or its report would replace one of the sources. Choose another place with -o")

@@ -25,7 +25,7 @@ from ..sheets.formula import Error, NotReadable, address, pieces
 from ..sheets.functions import FUNCTIONS
 from ..sheets.plan import RESULT, Plan, Planner, is_code, is_number
 from ..spelling import in_words
-from . import office
+from . import office, sheet_macros, vba_clean
 from . import office_hidden as hidden
 from .ooxml import Package, drop, local, open_clean
 from .sheet_charts import write_charts
@@ -357,8 +357,8 @@ def _is_setting(key: str, value: str) -> bool:
 
 def check(target: Path, finder: Finder, plan: Plan | None) -> None:
     """Open the result again, and look for what was found, and for typed numbers that should have moved."""
-    again = open_clean(target, ".xlsx", Report())
-    if set(again.raw) != set(Package(target).raw):
+    again = open_clean(target, target.suffix.lower(), Report())
+    if {*again.raw, *again.aside} != set(Package(target).raw):
         raise AnonymizitError("a part of the result cannot be read again. Nothing was written.")
     for part, text in [*_readable(again), *office.everything_readable(again, _is_sheet(again))]:
         where = "a sheet" if is_sheet_part(again, part) else "a drawing, a chart or another part of the file"
@@ -366,6 +366,8 @@ def check(target: Path, finder: Finder, plan: Plan | None) -> None:
         stop_on_leaks(contact_left(text.replace(hidden.DEAD_LINK, "")), where)
     for name in again.raw:
         stop_on_leaks(finder.leaks(name), "the name of a part")
+    for data in again.aside.values():  # nothing but the macros can be here
+        vba_clean.check(data, finder)
     if plan is not None:
         result = Reader(again).read()
         for (number, row, column), value in plan.new.items():
@@ -377,7 +379,7 @@ def _drawings(package: Package) -> list[str]:
     return [name for name in package.xml if not is_sheet_part(package, name) and not name.endswith(".rels") and name != "[Content_Types].xml"]
 
 
-def _clean_links_of_shapes(package: Package, texts: Texts) -> None:
+def _clean_links_of_shapes(package: Package, texts: Texts, macros: sheet_macros.WorkbookMacros | None) -> None:
     """A text box can show a cell, and a button can start a macro."""
     slicers = []
     for name in _drawings(package):
@@ -387,7 +389,7 @@ def _clean_links_of_shapes(package: Package, texts: Texts) -> None:
             if local(element) == "graphicData" and re.search(r"slicer|timeslicer", element.get("uri", "")):
                 slicers.append(element)
             if element.get("macro"):
-                element.set("macro", "")
+                element.set("macro", macros.button(element.get("macro")) if macros else "")
             if element.get("textlink"):
                 try:
                     element.set("textlink", texts.formula(element.get("textlink")))
@@ -408,7 +410,8 @@ def _seed(package: Package) -> bytes:
 
 
 def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:
-    package = open_clean(source, ".xlsx", report)
+    package = open_clean(source, source.suffix.lower(), report)
+    macros = sheet_macros.take(package, finder, settings, report)
     hidden.clean_properties(package, report)
     package.tidy()
     clean_structure(package, report)
@@ -424,9 +427,14 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     texts = Texts(workbook, finder, settings, report)
     shown = office.Texts(package, _is_sheet(package))
     texts.learn_names()
-    finder.learn([*texts.blocks(), *shown.blocks()])
+    finder.learn([*texts.blocks(), *shown.blocks(), *(macros.blocks() if macros else ())])
+    if macros:
+        macros.settle(texts)
+        texts.reserved = macros.reserved()
     texts.settle([block.text for block in shown.blocks()])
     texts.rename()
+    if macros:
+        macros.rename(texts)
 
     planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", _seed(package))
     codes = _codes(workbook, texts)
@@ -447,7 +455,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     outside = texts.outside()
     texts.clean_loose()
     write_formulas(workbook, texts)
-    _clean_links_of_shapes(package, texts)
+    _clean_links_of_shapes(package, texts, macros)
     result = Reader(package).read()
     values, empty = _write_results(result, doubted)
     office.change_text(shown, finder, settings, report)
@@ -458,6 +466,8 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
 
     _tell(workbook, planner, plan, values, texts, empty, codes, settings, report)
     _tell_outside(texts, outside, settings, report)
+    if macros:
+        macros.write(texts, workbook, plan)
     package.tidy()
     package.write(target)
     check(target, finder, plan)

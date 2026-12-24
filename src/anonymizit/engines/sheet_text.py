@@ -182,7 +182,8 @@ class Texts:
         self.long_lists = 0  # taken out, because their labels made them too long
         self.sheets: dict[str, str] = {}
         self.names: dict[str, str] = {}
-        self._taken: set[str] = set()
+        self.taken: set[str] = set()
+        self.reserved: set[str] = set()  # names in the macros, which no new name may be
         self.columns: dict[str, dict[str, str]] = {}
         self.heads: dict[tuple[int, int, int], str] = {}  # a head of a table has to read like the column of the table
 
@@ -196,11 +197,11 @@ class Texts:
             if not says_nothing(text):
                 for context in sorted(contexts):
                     yield Block(text, context, cell=True)
-        for text in [*(part.name for part in self.workbook.parts), *(in_words(name) or name for name in self._own_names()), *(text for _, text in self._loose())]:
+        for text in [*(part.name for part in self.workbook.parts), *(in_words(name) or name for name in self.own_names()), *(text for _, text in self._loose())]:
             if not says_nothing(text):
                 yield Block(text, cell=True)
 
-    def _own_names(self) -> list[str]:
+    def own_names(self) -> list[str]:
         root = self.package.xml[self.workbook.main]
         names = [name for e in root.iter(f"{MAIN}definedName") if not (name := e.get("name", "")).startswith("_xl")]
         return sorted({*names, *(table.name for _, table in self.workbook.tables)})
@@ -260,6 +261,10 @@ class Texts:
         value = text[start:end]
         return [Span(start, end, "NAME", 99, value, self.finder.labels.label("NAME", value))]
 
+    def holds(self, text: str) -> bool:
+        """Whether a cell reads like this."""
+        return text in self._contexts or text.casefold() in self._same
+
     def clean(self, text: str) -> str:
         if not text.strip():
             return text
@@ -300,15 +305,15 @@ class Texts:
         for number, part in enumerate(self.workbook.parts, 1):
             new = re.sub(r"[\[\]:*?/\\]", " ", self.clean(part.name)).strip().strip("'")[:31] or f"Sheet {number}"
             self.sheets[part.name.casefold()] = _one_of_a_kind(new, taken, 31, " ")
-        taken = {name.casefold() for name in self._own_names()}
-        for name in self._own_names():
+        taken = {name.casefold() for name in self.own_names()} | self.reserved
+        for name in self.own_names():
             if name.startswith("_xl"):
                 continue
             words = in_words(name) or name
             if not says_nothing(words) and (self.finder.spans(words, cell=True) or self.finder.known(name)):
                 taken.discard(name.casefold())
                 self.names[name.casefold()] = _one_of_a_kind("Name_1", taken, 200, "_", always=True)
-        self._taken = taken
+        self.taken = taken
         for _, table in self.workbook.tables:
             columns: dict[str, str] = {}
             used: set[str] = set()
@@ -381,9 +386,11 @@ class Texts:
         head, rest = text[:start], text[start:]
         if rest.casefold() in self.names:
             return head + self.names[rest.casefold()]
+        if "." in rest and any(part.casefold() in self.names for part in rest.split(".")):  # a function with the name of its module in front
+            return head + ".".join(self.names.get(part.casefold(), part) for part in rest.split("."))
         if not (self.finder.known(rest) or self.finder.known(in_words(rest) or rest)):
             return text
-        self.names[rest.casefold()] = _one_of_a_kind("Name_1", self._taken, 200, "_", always=True)
+        self.names[rest.casefold()] = _one_of_a_kind("Name_1", self.taken, 200, "_", always=True)
         return head + self.names[rest.casefold()]
 
     def _sheet_in_front(self, text: str, names: list[str]) -> str:
@@ -454,7 +461,7 @@ class Texts:
     def outside(self) -> list[str]:
         """Words that stand in no cell: messages, lists, rules, formulas, names of ranges and heads of tables. Read before anything is written."""
         found = [text for _, text in self._loose()]
-        found += [in_words(name) or name for name in self._own_names()]
+        found += [in_words(name) or name for name in self.own_names()]
         found += [column for _, table in self.workbook.tables for column in table.columns]
         for text in self._formulas():
             for piece in pieces(text):
