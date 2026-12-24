@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Set
 from decimal import Decimal
 
 from lxml import etree
@@ -36,10 +36,10 @@ _LONGEST_LIST = 257  # with its quotes
 _LONGEST = {"promptTitle": 32, "errorTitle": 32, "error": 225}
 _COUNTS = {"<", ">", "<=", ">=", "+", "-", "*", "/", "^", "%"}
 _LONGEST_NAME = 80
-_DAYS_LATE = re.compile(r"\d\d? ?(?:-|–|to|à) ?\d\d?|(?:0|1|31|61|91|121|181) ?(?:-|–|to|à) ?\d{2,3}(?: (?:days|jours|d|j))?|(?:over|plus de|>) ?\d{1,3}(?: (?:days|jours))?|\d{1,3} ?\+(?: (?:days|jours))?", re.I)
+_DAYS_LATE = re.compile(r"(?:0|1|31|61|91|121|181) ?(?:-|–|to|à) ?\d{2,3}(?: (?:days|jours|d|j))?|(?:over|plus de|>) ?\d{1,3}(?: (?:days|jours))?|\d{1,3} ?\+(?: (?:days|jours))?", re.I)
 _LABELLED = re.compile(r"(?P<head>[^:\n]{2,40}?)\s?:\s+(?P<v>[^\n]{2,80})")
 # What Excel itself calls things.
-_DEFAULT = re.compile(r"(?:sheet|feuil|feuille|table|tableau|chart|graph(?:ique)?|groupe?|column|colonne|name|print[ _]area|zone[ _]d[ _]impression|print[ _]titles)[ _]?\d{0,4}", re.I)
+_DEFAULT = re.compile(r"(?:sheet|feuil|feuille|table|tableau|chart|graph(?:ique)?|column|colonne|name|print[ _]area|zone[ _]d[ _]impression|print[ _]titles)[ _]?\d{0,4}", re.I)
 
 
 def looks_like_format(text: str) -> bool:
@@ -116,7 +116,7 @@ _OF_PIVOT = re.compile(r"(?:row|column) labels|grand total|total result|\((?:all
 
 
 def says_nothing(text: str) -> bool:
-    """"Client" and "Project manager" above a column, "31-60" above what is that many days late or years old, or "Sheet1"."""
+    """"Client" and "Project manager" above a column, "31-60" above what is that many days late, or "Sheet1"."""
     return bool(name_head(text) or _DAYS_LATE.fullmatch(text.strip()) or _DEFAULT.fullmatch(text.strip()) or _OF_PIVOT.fullmatch(text.strip()))
 
 
@@ -164,12 +164,13 @@ class Names:
 
 
 class Texts:
-    def __init__(self, workbook: Workbook, finder: Finder, settings: Settings, report: Report) -> None:
+    def __init__(self, workbook: Workbook, finder: Finder, settings: Settings, report: Report, captions: Set[str] = frozenset()) -> None:
         self.workbook, self.finder, self.settings, self.report = workbook, finder, settings, report
         self.package: Package = workbook.package
         self.labels = Labels(workbook.book)
         self.codes: dict[float, float] = {}  # numbers that name something, and their replacements
         self.named = Names(workbook).kinds
+        self.captions = captions - self.named.keys()  # what Excel calls the groups of a pivot table
         self._contexts: dict[str, set[str]] = defaultdict(set)
         self._known: dict[str, list[Span]] = {}
         self._shapes: dict[str, str] = {}  # "North*", and what it reads now
@@ -193,11 +194,15 @@ class Texts:
     def _context(self, sheet: int, row: int, column: int) -> str:
         return " | ".join(text for text in (self.labels.above((sheet, row, column)), self.labels.left((sheet, row, column))) if text)[:200]
 
+    def says_nothing(self, text: str) -> bool:
+        """For the text of a cell. "21-30" is a group where a pivot table says so, and a reference everywhere else."""
+        return text in self.captions or says_nothing(text)
+
     # --- reading everything first ------------------------------------------------------------------------------
 
     def blocks(self) -> Iterator[Block]:
         for text, contexts in self._contexts.items():
-            if not says_nothing(text):
+            if not self.says_nothing(text):
                 for context in sorted(contexts):
                     yield Block(text, context, cell=True)
         for text in [*(part.name for part in self.workbook.parts), *(in_words(name) or name for name in self._own_names()), *(text for _, text in self._loose())]:
@@ -224,7 +229,7 @@ class Texts:
 
     def spans(self, text: str) -> list[Span]:
         """What goes in a text. Of all the places it stands in, the one that hides most counts for all."""
-        if says_nothing(text):
+        if self.says_nothing(text):
             return []
         if text not in self._known:
             contexts = sorted(self._contexts.get(text, {""}))

@@ -7,7 +7,7 @@ import re
 from lxml import etree
 
 from ..report import Report
-from .ooxml import Package, R, S, local
+from .ooxml import Package, R, S, drop, local
 from .sheet_read import MAIN, by_kind, is_sheet_part
 
 X14 = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
@@ -113,6 +113,16 @@ def _drop_unread(package: Package) -> None:
     package.drop_unreachable()
 
 
+def _names_of_slicers(root) -> None:
+    """Excel gives each slicer a name of its own, with the head of its column in it. It stands for no cell, and the slicers go."""
+    for name in list(root.iterfind(f"{MAIN}definedNames/{MAIN}definedName")):
+        if re.match(r"Slicer_|NativeTimeline_", name.get("name", ""), re.I) and (name.text or "#").lstrip("= ").startswith("#"):
+            drop(name)
+    for names in root.findall(f"{MAIN}definedNames"):
+        if not len(names):
+            root.remove(names)
+
+
 def _use_of_metadata(root) -> None:
     """The one kind that stays says the same in every workbook, so it is written anew."""
     for child in list(root):
@@ -147,6 +157,8 @@ def clean_structure(package: Package, report: Report) -> None:
             _use_of_metadata(root)
             continue
         _keep_known(root)
+        if kind == "workbook":
+            _names_of_slicers(root)
         _extensions(root)
         for element in list(root.iter()):
             if not isinstance(element.tag, str):

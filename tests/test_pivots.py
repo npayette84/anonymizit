@@ -1,5 +1,6 @@
 """Pivot tables: they still work in the result, over the cleaned cells, and nothing that they remember gets through. All data is invented."""
 
+import datetime
 import re
 import shutil
 import subprocess
@@ -7,9 +8,13 @@ import time
 
 import openpyxl
 import pytest
-from pivot_files import MAIN, Made, Pivot, Shown, add_part, make, pack, parts, table_of, wrong_cells
+from pivot_files import MAIN, Made, Pivot, Shown, Wrong, add_part, make, pack, parts, table_of, wrong_cells
 
 from anonymizit import anonymize
+from anonymizit.sheets.book import Area
+from anonymizit.sheets.formula import Error
+from anonymizit.sheets.order import as_shown, labels_in_order
+from anonymizit.sheets.pivot import Budget, Cache, Data, Field, Line, NotKnown, Table
 
 CLIENTS = ["Zentrix Corp", "Quillfeather", "Odonata Ltd", "Marlow Glass"]
 TABLE = [["Client", "Region", "Year", "Sales", "Cost"], *([CLIENTS[i % 4], ("East", "West")[i // 3 % 2], 2023 + i % 3, 1000 + 137 * i, 500 + 61 * i] for i in range(16))]
@@ -188,8 +193,6 @@ def _dated(first=45300):
 
 
 def _month(number):
-    import datetime
-
     return MONTHS[(datetime.date(1899, 12, 30) + datetime.timedelta(days=number)).month]
 
 
@@ -204,6 +207,28 @@ def test_days_in_front_of_the_lines_stay_real(go):
     assert out.pivots and '<d v="2024-01-09T00:00:00"/>' in out.xml and out.shown("A5") == 45300 and out.shown("D4") == out.shown("B5")
 
 
+def _year(number):
+    return str((datetime.date(1899, 12, 30) + datetime.timedelta(days=number)).year)
+
+
+def test_years_of_lines_that_were_deleted_long_ago(go):
+    inside = '<rangePr groupBy="years" startDate="2017-01-01T00:00:00" endDate="2025-12-31T00:00:00"/>'
+    made = {"Years": Made("Day", ["<1/1/2017", *map(str, range(2017, 2026)), ">12/31/2025"], _year, inside)}
+    out = go(_dated(45200), Pivot(["Years"], [SALES], ["Client"], made=made), looks={0: "yyyy-mm-dd"})
+    assert out.pivots and '<s v="&lt;10/1/2023"/><s v="2023"/><s v="2024"/><s v="&gt;7/27/2024"/>' in out.xml and not re.search("2017|2018|2022|2025", out.xml)
+
+
+def test_a_date_in_months_quarters_and_years(go):
+    limits = 'startDate="2024-01-09T00:00:00" endDate="2024-11-04T00:00:00"/>'
+    quarters = ["<1/9/2024", "Qtr1", "Qtr2", "Qtr3", "Qtr4", ">11/4/2024"]
+    made = {
+        "Quarters": Made("Day", quarters, lambda day: quarters[(MONTHS.index(_month(day)) + 2) // 3], f'<rangePr groupBy="quarters" {limits}'),
+        "Years": Made("Day", ["<1/9/2024", "2024", ">11/4/2024"], _year, f'<rangePr groupBy="years" {limits}'), "Day": Made("Day", ["<1/9/2024", *MONTHS[1:-1], ">11/4/2024"], _month, f'<rangePr groupBy="months" {limits}'),
+    }
+    out = go(_dated(), Pivot(["Years", "Quarters", "Day"], [SALES], made=made), looks={0: "yyyy-mm-dd"}, change=swap(CACHE, '<fieldGroup base="0"><rangePr groupBy="months"', '<fieldGroup par="4" base="0"><rangePr groupBy="months"'), right=False)
+    assert out.pivots and re.findall(r"<fieldGroup [^>]*>", out.xml) == ['<fieldGroup par="4" base="0">', '<fieldGroup base="0">', '<fieldGroup base="0">']
+
+
 def _by_hours(captions, start):
     of = lambda hours: captions[(hours - start) // 10 + 1]  # noqa: E731
     return {"Hours": Made("Hours", captions, of, f'<rangePr startNum="{start}" endNum="{start + 39}" groupInterval="10"/>')}
@@ -216,11 +241,36 @@ def test_numbers_in_groups_of_the_same_size(go):
     assert out.pivots and '<rangePr startNum="21" endNum="60" groupInterval="10"/>' in out.xml and '<s v="&gt;60"/>' in out.xml
 
 
+def test_a_reference_that_reads_like_a_group(go):
+    """24-33 is a group in the cells of the pivot table. In a list of references it is one of them, and then both of them go."""
+    groups = _by_hours(["<24", "24-33", "34-43", "44-53", "54-63", ">63"], 24)
+    table = [["Hours", "Price", "Amount"], *([24 + 3 * i, 80 + 7 * i, (f"=A{i + 2}*B{i + 2}", (24 + 3 * i) * (80 + 7 * i))] for i in range(14))]
+    out = go(table, Pivot(["Hours"], [("Amount", "sum")], made=groups))
+    assert out.pivots and out.shown("A5") == "24-33" and not out.said("Numbers left in texts")
+    out = go(table, Pivot(["Hours"], [("Amount", "sum")], made=groups), beside={"H3": "Client", "I3": "Ref", "H4": "Quill", "I4": "24-33", "H5": "Marlow", "I5": "03-11"}, right=False)
+    assert not re.search("24-33|03-11", out.text)
+
+
+def test_references_and_customers_that_read_like_groups_in_a_pivot_table(go):
+    refs, clients = ["24-12", "75-13", "12-34"], ["Group 1", "Groupe 4", "Group1001"]
+    table = [["Client", "Ref", "Sales"], *([clients[i % 3], refs[i % 3], 1000 + 137 * i] for i in range(9))]
+    out = go(table, Pivot(["Ref"], [SALES]), Pivot(["Client"], [SALES], at=(3, 6)))
+    assert len(out.pivots) == 2 and not re.search(r"24-12|75-13|12-34|Groupe? ?\d", out.text)
+
+
 def test_groups_of_amounts_go_because_the_amounts_moved(go):
     captions = ["<4021", "4021-4030", "4031-4040", "4041-4050", "4051-4060", ">4061"]
     table = [["Hours", "Sales"], *([4021 + 3 * i, 1000 + 137 * i] for i in range(14))]
     out = go(table, Pivot(["Hours"], [SALES], made=_by_hours(captions, 4021)), right=False)
     assert not out.pivots and out.said("not the same ones any more") and out.shown("B9") == sum(row[1] for row in table_of(out.path)[1:])
+
+
+def test_names_of_groups_that_stay_without_their_pivot_table_are_reported(go):
+    captions = ["<21", "21-30", "31-40", "41-50", "51-60", ">61"]
+    table = [["Sales", "Cost"], *([21 + 3 * i, 1000 + 137 * i] for i in range(14))]
+    made = {"Sales": Made("Sales", captions, lambda n: captions[(n - 21) // 10 + 1], '<rangePr startNum="21" endNum="60" groupInterval="10"/>')}
+    out = go(table, Pivot(["Sales"], [("Cost", "sum")], made=made), right=False)
+    assert not out.pivots and out.shown("A5") == "21-30" and out.said("4 names of groups")
 
 
 def test_customers_that_somebody_put_together(go):
@@ -244,7 +294,16 @@ def test_a_calculated_field(go):
 
 def test_an_amount_in_a_calculated_field_is_reported(go):
     made = {"Above": Made("", of=lambda records: sum(r["Sales"] for r in records) - 648, formula="Sales-648")}
-    assert go(TABLE, Pivot(["Client"], [("Above", "sum")], made=made)).said("have an amount in their formula")
+    assert go(TABLE, Pivot(["Client"], [("Above", "sum")], made=made)).said("have a typed number in their formula")
+
+
+@pytest.mark.parametrize("formula,of,told", [
+    ("Sales-99*48", lambda sales: sales - 99 * 48, True), ("Sales*0.0725", lambda sales: sales * 0.0725, True), ("Sales-.0648E4", lambda sales: sales - 648, True), ("Sales*100+0*Sales", lambda sales: sales * 100, False),
+])
+def test_every_typed_number_in_a_calculated_field_is_reported(go, formula, of, told):
+    made = {"Above": Made("", of=lambda records: of(sum(r["Sales"] for r in records)), formula=formula)}
+    out = go(TABLE, Pivot(["Client"], [("Above", "sum")], made=made))
+    assert out.pivots and out.said("have a typed number in their formula") == told
 
 
 def test_a_calculated_field_over_a_column_with_a_name(go):
@@ -253,6 +312,180 @@ def test_a_calculated_field_over_a_column_with_a_name(go):
     out = go(table, Pivot(["Client"], [("Rest", "sum"), ("Quill sales", "sum")], made=made), options={"known_names": ["Quill"]}, right=False)
     assert out.pivots and "formula=\"'COMPANY_1 sales'-'Cost'\"" in out.xml and "Quill" not in out.text
     assert 'name="Sum of COMPANY_1 sales"' in out.xml and out.shown("C4") == "Sum of COMPANY_1 sales"
+
+
+# --- items of every kind ---------------------------------------------------------------------------------------------------
+
+
+def test_items_that_differ_only_by_capitals(go):
+    """Excel makes one line of them."""
+    table = [[(row[0].upper() if i % 5 == 3 else row[0]) if i else row[0], *row[1:]] for i, row in enumerate(TABLE)]
+    out = go(table, Pivot(["Client"], [SALES], ["Region"]))
+    assert out.pivots and out.xml.count("<s v=") == 6 and not re.search("Zentrix|Quillfeather|Marlow|Odonata", out.text, re.I)
+
+
+def test_items_with_a_line_break(go):
+    table = [[f"{row[0]}\nAttn: Odile Vasseur" if i and row[0] == "Marlow Glass" else f"Note {i % 2}\nblue" if i % 4 == 1 else row[0], *row[1:]] for i, row in enumerate(TABLE)]
+    out = go(table, Pivot(["Client"], [SALES]), options={"known_names": ["person: Odile Vasseur", "company: Marlow Glass"]})
+    assert out.pivots and "_x000a_" in out.xml and not re.search("Marlow|Odile", out.text)
+
+
+def test_items_that_are_errors_empty_or_true(go):
+    kinds = [Wrong("#N/A"), None, True, False, "Zentrix Corp", Wrong("#DIV/0!"), 2024]
+    table = [["State", "Region", "Sales"], *([kinds[i % 7], ("East", "West")[i % 2], 1000 + 137 * i] for i in range(16))]
+    out = go(table, Pivot(["State"], [SALES], ["Region"]), Pivot(["Region", "State"], [SALES], at=(3, 8), layout="tabular"))
+    assert len(out.pivots) == 2 and all(item in out.parts[CACHE].decode() for item in ('<e v="#N/A"/>', "<m/>", '<b v="1"/>', '<b v="0"/>', '<e v="#DIV/0!"/>', '<n v="2024"/>'))
+
+
+def test_a_pivot_table_over_another_pivot_table(go):
+    first = Pivot(["Client"], [SALES], ["Region"], layout="tabular")
+    simple = Pivot(["Client"], [SALES], layout="tabular", at=(3, 8))
+    second = Pivot(["Client"], [("Sum of Sales", "max")], over=simple, source='ref="I4:J9" sheet="Report"', at=(3, 12))
+    out = go(TABLE, first, simple, second, right=False)
+    now = [[out.shown(f"{c}{row}") for c in "IJ"] for row in range(5, 10)]
+    assert len(out.pivots) == 3 and out.xml.count("<worksheetSource") == 3 and 'ref="I4:J9" sheet="Report"' in out.xml
+    assert {out.shown(f"M{row}"): out.shown(f"N{row}") for row in range(5, 10)} == {name: value for name, value in now} and out.shown("N10") == out.shown("J9") == _all(table_of(out.path))
+
+
+def test_a_pivot_table_over_one_that_is_taken_out(go):
+    """The cells of the first one stay, so the second one can stay too."""
+    simple = Pivot(["Client"], [SALES], layout="tabular", at=(3, 8))
+    second = Pivot(["Client"], [("Sum of Sales", "max")], over=simple, source='ref="I4:J9" sheet="Report"', at=(3, 12))
+    out = go(TABLE, simple, second, change=swap(DEFINITION, 'fld="3"', 'fld="3" showDataAs="runTotal"'), right=False)
+    assert len(out.pivots) == 1 and out.said("Report!I4:J9") and out.shown("N10") == max(out.shown(f"J{row}") for row in range(5, 10)) and out.shown("N10") != _all(TABLE)
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_two_pivot_tables_with_one_cache(go, broken):
+    def change(held):
+        rels = "xl/pivotTables/_rels/pivotTable2.xml.rels"
+        held[rels] = held[rels].replace(b"Definition2", b"Definition1")
+        if broken:
+            held["xl/pivotTables/pivotTable2.xml"] = held["xl/pivotTables/pivotTable2.xml"].replace(b'fld="3"', b'fld="3" showDataAs="runTotal"')
+
+    first, second = Pivot(["Client"], [SALES], ["Region"], listed=["Year"]), Pivot(["Year"], [SALES, COST], at=(3, 8), listed=["Client", "Region"])
+    out = go(TABLE, first, second, change=change, right=not broken)
+    assert len(out.pivots) == 2 - broken and out.xml.count("<worksheetSource") == 1 and out.said("Report!I4:K8") == broken
+    assert out.shown("D10") == _all(table_of(out.path)) and (out.shown("J8") == out.shown("D10")) != broken
+
+
+# --- the order of the lines --------------------------------------------------------------------------------------------------
+
+
+def _sorting(how, by=None, name=DEFINITION, axis="axisRow"):
+    """The table sorts its items by their names, or by a data field."""
+    scope = f'<autoSortScope><pivotArea dataOnly="0" outline="0" fieldPosition="0"><references count="1"><reference field="4294967294" count="1" selected="0"><x v="{by}"/></reference></references></pivotArea></autoSortScope>'
+
+    def change(held):
+        text = held[name].decode()
+        start = text.index(f'axis="{axis}"')
+        end = text.index("</items>", start) + 8
+        inside = text[start:end].replace(f'axis="{axis}"', f'axis="{axis}" sortType="{how}"')
+        held[name] = (text[:start] + inside + ("" if by is None else scope) + text[end:]).encode()
+
+    return change
+
+
+def _items(xml):
+    return re.findall(r'<item (?:h="1" )?x="(\d+)"', re.search(r'axis="axisRow".*?</items>', xml)[0])
+
+
+def test_a_sorted_pivot_table_keeps_every_line_where_it_is(go):
+    """The new names have another order than the old ones, and the cell beside it reads the first line."""
+    out = go(TABLE, Pivot(["Client"], [SALES]), change=_sorting("ascending"))
+    assert out.pivots and "sortType" not in out.xml and out.said("do not sort by themselves")
+    out = go(TABLE, Pivot(["Client"], [SALES]), change=_sorting("descending", 0), right=False)
+    assert ("sortType" in out.xml) == (sorted(numbers := [out.shown(f"B{row}") for row in range(5, 9)], reverse=True) == numbers)
+
+
+def test_a_pivot_table_goes_on_sorting_when_the_order_is_the_same(go):
+    for table, how in ((TABLE, "ascending"), ([TABLE[0], *([["Ash", "Birch", "Cedar", "Oak"][i % 4], *row[1:]] for i, row in enumerate(TABLE[1:]))], "ascending")):
+        out = go(table, Pivot(["Year"], [SALES]), change=_sorting(how))
+        assert out.pivots and 'sortType="ascending"' in out.xml and not out.said("do not sort by themselves")
+
+
+@pytest.mark.parametrize("of_one_column", [False, True])
+def test_a_table_that_is_sorted_by_its_amounts(go, of_one_column):
+    """The largest customer comes first, and the format lists the items in the order of their names all the same."""
+    largest = sorted(CLIENTS, key=lambda name: -_by_client(TABLE, name))
+
+    def change(held):
+        text = held[DEFINITION].decode()
+        items = re.search(r"<items.*?</items>", text)[0]
+        listed = re.findall(r'<item x="\d+"/>', items)
+        by_name = [listed[largest.index(name)] for name in sorted(CLIENTS)]
+        text = text.replace("".join(listed), "".join(by_name))
+        rows = "".join(f'<i><x v="{sorted(CLIENTS).index(name)}"/></i>' for name in largest).replace(' v="0"', "")
+        held[DEFINITION] = re.sub(r'(<rowItems count="5">).*?(<i t="grand">)', lambda m: m[1] + rows + m[2], text).encode()
+        _sorting("descending", 0)(held)
+        if of_one_column:  # which nobody here works out, so the items are listed as they stand
+            held[DEFINITION] = held[DEFINITION].replace(b'<references count="1">', b'<references count="2"><reference field="1" count="1"><x v="0"/></reference>')
+
+    out = go(TABLE, Pivot(["Client"], [SALES], order={"Client": largest}), change=change)
+    numbers = [out.shown(f"B{row}") for row in range(5, 9)]
+    lines = re.search(r"<rowItems.*?</rowItems>", out.xml)[0]
+    keeps = numbers == sorted(numbers, reverse=True) and not of_one_column
+    assert out.pivots and ('sortType="descending"' in out.xml) == keeps != out.said("do not sort by themselves")
+    assert keeps or lines.startswith('<rowItems count="5"><i><x/></i><i><x v="1"/></i><i><x v="2"/></i><i><x v="3"/></i>')
+
+
+def test_lines_in_an_order_that_only_sorting_can_make(go):
+    """Each region has its customers in an order of its own. When the new amounts do not give that order, no list of items can."""
+    def change(held):
+        text = held[DEFINITION].decode()
+        assert '<i r="1"><x v="3"/></i>' in text
+        lines = re.search(r"<rowItems.*?</rowItems>", text)[0]
+        first, second = lines.split('<i><x v="1"/></i>')
+        turned = second.replace('<i r="1"><x/></i><i r="1"><x v="1"/></i>', '<i r="1"><x v="1"/></i><i r="1"><x/></i>')
+        assert turned != second
+        held[DEFINITION] = text.replace(lines, first + '<i><x v="1"/></i>' + turned).encode()
+        rows = [re.search(rf'<c r="A{row}"[^>]*>.*?</c><c r="B{row}"[^>]*>.*?</c>', held[REPORT].decode())[0] for row in (11, 12)]
+        a, b = (cells.replace(f'"A{old}"', f'"A{new}"').replace(f'"B{old}"', f'"B{new}"') for cells, old, new in zip(rows, (11, 12), (12, 11)))
+        held[REPORT] = held[REPORT].replace(rows[0].encode(), b"first").replace(rows[1].encode(), a.encode()).replace(b"first", b.encode())
+
+    out = go(TABLE, Pivot(["Region", "Client"], [SALES]), change=change, right=False)
+    assert not out.pivots and out.said("their lines would stand in another order") and out.shown("B15") == _all(table_of(out.path))
+
+
+def test_items_are_listed_so_that_the_lines_stay():
+    assert as_shown([1, 2, 3, 4], [[1, 3], [2, 4]]) == [1, 2, 3, 4], "nothing to do"
+    assert as_shown([1, 2, 3, 4, 5], [[4, 2], [2, 1]]) == [3, 4, 2, 1, 5]
+    with pytest.raises(NotKnown, match="another order"):
+        as_shown([1, 2], [[1, 2], [2, 1]])
+
+
+@pytest.mark.parametrize("labels,down,right", [
+    (["COMPANY_1", "COMPANY_10", "COMPANY_2"], False, True), (["COMPANY_2", "COMPANY_10", "COMPANY_1"], True, True), (["COMPANY_2", "COMPANY_1"], False, False),
+    ([3, 20, "Ash", "écru", "Oak", False, True, Error("#N/A"), None], False, True), (["Oak", "Ash", 20, 3], True, True), (["Oak", None], True, False), (["Ash", None, "Oak"], False, False),
+    (["Ash_1", "Ash 2"], False, False), (["Ash-tree", "Ashes"], False, False), (["Ash", "ash"], False, False), ([Error("#N/A"), Error("#REF!")], False, False), ([], False, True),
+])
+def test_only_an_order_that_every_program_agrees_on_counts(labels, down, right):
+    assert labels_in_order(labels, down) == right
+
+
+def test_a_name_that_somebody_gave_to_an_item_ends_the_sorting(go):
+    def change(held):
+        _sorting("ascending")(held)
+        held[DEFINITION] = held[DEFINITION].replace(b'<item x="0"/>', b'<item n="Ash" x="0"/>')
+        held["xl/sharedStrings.xml"] = held["xl/sharedStrings.xml"].replace(b"</sst>", b"<si><t>Ash</t></si></sst>")
+        found = re.findall(rb"<si>.*?</si>", held["xl/sharedStrings.xml"])
+        held[REPORT] = held[REPORT].replace(b"<v>%d</v>" % found.index(b"<si><t>Oak</t></si>"), b"<v>%d</v>" % (len(found) - 1))
+
+    table = [["Wood", *TABLE[0][1:]], *([["Oak", "Birch"][i % 2], *row[1:]] for i, row in enumerate(TABLE[1:]))]
+    out = go(table, Pivot(["Wood"], [SALES]), change=change, right=False)
+    assert out.pivots and "sortType" not in out.xml and out.said("do not sort by themselves") and 'n="Ash"' in out.xml
+
+
+def test_a_filter_that_says_nothing_of_itself(go):
+    """A line is missing, and without a total nothing else shows it. A refresh would bring it back."""
+    pivot = Pivot(["Client"], [SALES], hidden={"Client": ["Zentrix Corp"]}, grand=False)
+    assert not go(TABLE, pivot, change=swap(DEFINITION, ' h="1"', ""), right=False).pivots
+
+    def best(held):
+        held[DEFINITION] = held[DEFINITION].replace(b' h="1"', b"").replace(b'axis="axisRow"', b'axis="axisRow" autoShow="1" itemPageCount="3"')
+
+    out = go(TABLE, pivot, change=best, right=False)
+    assert out.pivots and out.xml.count('h="1"') == 1 and "autoShow" not in out.xml
 
 
 # --- formulas around a pivot table --------------------------------------------------------------------------------------
@@ -286,6 +519,14 @@ def test_getpivotdata_still_finds_its_cell(go):
     assert out.formula("H1") == f'=GETPIVOTDATA("Sales",$A$4,"Client","{now[1][0]}")'
     assert out.shown("H1") == _by_client(now, now[1][0]) and out.shown("H2") == _all(now) / 2 and out.shown("H3") == _by_client(now, now[2][0]) and out.shown("H4") == 0
     assert out.shown("H5") == sum(r[3] for r in now[1:] if r[:2] == now[1][:2]) and "GETPIVOTDATA" in out.formula("H4")
+
+
+@pytest.mark.parametrize("item", ["48257", '"48257"', "48000+257"])
+def test_getpivotdata_with_a_number_that_the_table_does_not_have(go, item):
+    table = [["Account no", "Region", "Year", "Sales"], *([440210 + 111 * i, *row[1:4]] for i, row in enumerate(TABLE[1:]))]
+    out = go(table, Pivot(["Account no"], [SALES]), beside={"H1": (f'=IFERROR(GETPIVOTDATA("Sales",$A$4,"Account no",{item}),0)', 0), "H2": ('=GETPIVOTDATA("Sales",$A$4)', _all(TABLE))})
+    assert out.pivots and "257" not in str(out.formula("H1")) and out.shown("H1") == 0 and out.said("What they showed is now a typed value")
+    assert out.formula("H2") == '=GETPIVOTDATA("Sales",$A$4)' and out.shown("H2") == out.shown("B21")
 
 
 def test_getpivotdata_of_a_stale_pivot_table_becomes_a_number(go):
@@ -375,6 +616,13 @@ def test_slicers_go_and_the_pivot_table_stays(go):
 
     out = go(TABLE, Pivot(["Client"], [SALES]), change=change)
     assert out.pivots and "slicer" not in " ".join(out.parts).casefold() and "Odile" not in out.text
+
+
+@pytest.mark.parametrize("name", ["Slicer_Harbo_Demo", "NativeTimeline_Harbo"])
+def test_the_names_that_excel_gives_to_slicers(go, name):
+    change = swap("xl/workbook.xml", "<calcPr", f'<definedNames><definedName name="{name}">#N/A</definedName><definedName name="Slicer_count">Data!$A$1</definedName></definedNames><calcPr')
+    out = go(TABLE, Pivot(["Client"], [SALES]), change=change)
+    assert out.pivots and "Harbo" not in out.text and '<definedName name="Slicer_count">Data!$A$1</definedName>' in out.parts["xl/workbook.xml"].decode()
 
 
 def test_a_slicer_for_a_field_that_nobody_sees(go):
@@ -497,6 +745,15 @@ def test_words_of_excel_itself_are_not_reported_as_names(go):
     assert out.pivots and not out.said("could be names")
 
 
+def test_a_workbook_that_says_nothing_about_calculation(go):
+    def change(held):
+        held["xl/workbook.xml"] = re.sub(rb"<calcPr[^>]*/>", b"", held["xl/workbook.xml"])
+
+    out = go(TABLE, Pivot(["Client"], [SALES]), change=change)
+    found = re.findall(r"<(\w+)", out.parts["xl/workbook.xml"].decode())
+    assert out.pivots and found.index("sheets") < found.index("calcPr") < found.index("pivotCaches")
+
+
 def test_a_result_can_be_cleaned_again(go, tmp_path):
     out = go(TABLE, Pivot(["Client"], [SALES], ["Region"]))
     again = anonymize(out.path, tmp_path / "again.xlsx", find_names=False, ocr=False)
@@ -524,6 +781,31 @@ def test_many_fields_over_many_lines_do_not_take_hours(go):
     start = time.process_time()
     go(table, Pivot(names[:6], [("Sales", "count")], names[6:]), right=False)
     assert time.process_time() - start < 60
+
+
+def test_many_calculated_fields_over_many_lines(go):
+    """A small file. Each cell needs one of its fields, and not a new list of all of them."""
+    fields, last = 3_000, 150_000
+    made = {f"F{i}": Made("", of=lambda records: 2 * sum(r["Sales"] for r in records), formula="Sales*2") for i in range(fields)}
+
+    def change(held):
+        rows = f'<row r="{last}"><c r="B{last}"><v>0</v></c></row></sheetData>'.encode()
+        held["xl/worksheets/sheet1.xml"] = held["xl/worksheets/sheet1.xml"].replace(b"</sheetData>", rows)
+        held[CACHE] = held[CACHE].replace(b'ref="A1:E17"', f'ref="A1:E{last}"'.encode())
+
+    start = time.process_time()
+    go(TABLE, Pivot([], [("F7", "sum"), ("F8", "sum"), SALES], made=made), change=change, right=False)
+    assert time.process_time() - start < 60
+
+
+def test_a_long_formula_in_every_cell_is_counted():
+    """The work for each cell goes into the budget, and not only the cells that its formula reads."""
+    area = Area(0, 1, 1, 3, 1)
+    budget = Budget()
+    cache = Cache([Field("Sales", 1), Field("Long", formula="Sales" + "+1" * 90)], area, 3, lambda r, c: 5, False, budget)
+    table = Table(cache, 0, 1, 1, 1, 0, [], [], [Line("data", ())] * 700, [Line("data", ())] * 100, [Data("Long", 1, "sum")])
+    with pytest.raises(NotKnown, match="too large"):
+        table.cells(lambda r, c: None)
 
 
 @pytest.mark.parametrize("name,old,new", [
@@ -573,11 +855,14 @@ def test_libreoffice_refreshes_the_result_to_the_same_numbers(tmp_path):
     pivots = {
         "simple": [Pivot(["Client"], [SALES], ["Region"])], "several": [Pivot(["Region", "Client"], [SALES, COST], ["Year"])], "tabular": [Pivot(["Region", "Client"], [SALES], layout="tabular")],
         "filtered": [Pivot(["Client"], [SALES], pages={"Region": None}, hidden={"Region": ["West"], "Client": ["Zentrix Corp"]}, at=(6, 0))], "share": [Pivot(["Client"], [SALES], ["Region"], share="percentOfCol")],
-        "two": [Pivot(["Client"], [("Sales", "max"), ("Cost", "min")]), Pivot(["Year"], [("Sales", "count")], at=(3, 9))],
+        "two": [Pivot(["Client"], [("Sales", "max"), ("Cost", "min")]), Pivot(["Year"], [("Sales", "count")], at=(3, 9))], "by name": [Pivot(["Client"], [SALES])], "by amount": [Pivot(["Client"], [SALES])], "by year": [Pivot(["Year"], [SALES])],
     }
+    sorting = {"by name": _sorting("ascending"), "by amount": _sorting("descending", 0), "by year": _sorting("ascending")}
+    first = _by_client(TABLE, "Marlow Glass"), sum(row[3] for row in TABLE[1:] if row[2] == 2023)  # beside a sorted table, a cell reads its first line
+    beside = {name: {"H1": ("=B5*2", 2 * first[name == "by year"])} for name in sorting}
     results = []
     for name, some in pivots.items():
-        result = anonymize(make(tmp_path / f"{name}.xlsx", TABLE, *some), tmp_path / f"{name}-out.xlsx", find_names=False, ocr=False).output
+        result = anonymize(make(tmp_path / f"{name}.xlsx", TABLE, *some, change=sorting.get(name), beside=beside.get(name)), tmp_path / f"{name}-out.xlsx", find_names=False, ocr=False).output
         held = parts(result)
         assert len([part for part in held if part.startswith("xl/pivotTables/p")]) == len(some)
         results.append(result)
@@ -585,6 +870,7 @@ def test_libreoffice_refreshes_the_result_to_the_same_numbers(tmp_path):
     for result in results:  # the numbers in the cells are taken away, so only a refresh can bring them back
         held = parts(result)
         held[REPORT] = re.sub(rb"<c r=\"\w+\"(?: s=\"\d+\")?><v>[^<]*</v></c>", b"", held[REPORT])
+        held[REPORT] = re.sub(rb"</f><v>[^<]*</v>", b"</f>", held[REPORT])
         pack(result, held)
     assert [_numbers(path) for path in _through_libreoffice(tmp_path, *results)] == wanted
 

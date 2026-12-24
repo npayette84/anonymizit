@@ -30,6 +30,7 @@ STALE = "what they show does not follow from their data. Refresh them in Excel, 
 LARGE = "they are too large"
 SOURCE = "a formula in their source cannot be worked out here"
 UNSEEN = "a slicer or a filter that nobody sees chose what they show"
+MOVED = "their lines would stand in another order after the next refresh, now that names and numbers changed"
 ALIKE = "their items or names are not the same ones any more, now that names and numbers changed"
 
 AGGREGATES = {"sum": "SUM", "count": "COUNTA", "average": "AVERAGE", "max": "MAX", "min": "MIN", "product": "PRODUCT", "countNums": "COUNT", "stdDev": "STDEV", "stdDevp": "STDEVP", "var": "VAR", "varp": "VARP"}
@@ -148,6 +149,7 @@ class Field:
     items: list[object] = field(default_factory=list)  # the values in it, each once
     dates: bool = False
     base: int | None = None  # the field whose items are put together here
+    parent: int | None = None  # the field with the largest groups of this one
     group: Grouping | None = None
     formula: str | None = None  # a calculated field
 
@@ -165,6 +167,17 @@ class Cache:
         self.read = read
         self._places: dict[tuple[int, bool], list[int]] = {}
         self._first: dict[int, dict[int, int]] = {}
+        self._words: dict[int, list[tuple[str, int | None]]] = {}
+        self._names: dict[str, int] | None = None
+
+    def words(self, field: int) -> list[tuple[str, int | None]]:
+        """The formula of a calculated field in pieces. It is asked for with every cell, and read once."""
+        if self._names is None:
+            self.budget.spend("steps", len(self.fields))
+            self._names = {one.name.casefold(): i for i, one in enumerate(self.fields)}
+        if field not in self._words:
+            self._words[field] = formula_words(self.fields[field].formula, self.fields, self._names)
+        return self._words[field]
 
     def value(self, line: int, field: int) -> object:
         column = self.fields[field].column
@@ -258,6 +271,9 @@ class Table:
     names: dict[int, str] = field(default_factory=dict)  # fields that somebody gave another name here
     captions: dict[tuple[int, int], str] = field(default_factory=dict)  # and items
     hidden: dict[int, set[int]] = field(default_factory=dict)
+    closed: set[tuple[int, int]] = field(default_factory=set)  # items whose lines below are folded away
+    order: dict[int, list[int]] = field(default_factory=dict)  # the items of each field from first to last
+    sorts: dict[int, tuple[str, int]] = field(default_factory=dict)  # up or down, and by the name (0) or by a data field (1 and more)
     pages: dict[int, int | None] = field(default_factory=dict)  # filters above the table, and the one item that is chosen
     page_area: tuple[int, int, int, int] = (0, 0, -1, -1)
     missing: str = ""  # what stands in an empty cell
@@ -284,7 +300,7 @@ class Table:
         cache = self.cache
         axes = [[f for f in fields if f != VALUES] for fields in (self.row_fields, self.column_fields)]
         depths = [sorted({len(line.key) for line in lines} | {0}) for lines in (self.rows, self.columns)]
-        cache.budget.spend("steps", len(cache.lines) * (len(depths[0]) * len(depths[1]) + len(self.hidden) + len(self.pages)))
+        cache.budget.spend("steps", len(cache.lines) * (len(depths[0]) * len(depths[1]) + len(self.hidden) + len(self.pages) + 1))
         places = [[cache.places(f) for f in fields] for fields in axes]
         kept = [(cache.places(f), hidden) for f, hidden in self.hidden.items() if hidden]
         chosen = [(cache.places(f), item) for f, item in self.pages.items() if item is not None]
@@ -293,11 +309,22 @@ class Table:
         for i, line in enumerate(cache.lines):
             if any(items[i] in hidden for items, hidden in kept) or any(items[i] != item for items, item in chosen):
                 continue
+            if any(self._deepest(fields, items, i) not in some for fields, items, some in zip(axes, places, wanted)):
+                raise NotKnown(STALE)  # a refresh would add a line
             keys = [[key for depth in found if (key := tuple(items[i] for items in columns[:depth])) in some] for columns, found, some in zip(places, depths, wanted)]
             for row in keys[0]:
                 for column in keys[1]:
                     out.setdefault((row, column), []).append(line)
         return out
+
+    def _deepest(self, fields: list[int], places: list[list[int]], line: int) -> tuple[int, ...]:
+        """The innermost row, or column, that has to show this line of the source."""
+        key: tuple[int, ...] = ()
+        for f, items in zip(fields, places):
+            key += (items[line],)
+            if (f, items[line]) in self.closed:
+                break
+        return key
 
     def _columns_of(self, data: Data) -> list[int]:
         """The columns of the source that a data field reads."""
@@ -306,7 +333,7 @@ class Table:
             if one.column is None:
                 raise NotKnown(KIND)
             return [one.column]
-        return [self.cache.fields[f].column for f in sorted({f for _, f in formula_words(one.formula, self.cache.fields) if f is not None})]
+        return [self.cache.fields[f].column for f in sorted({f for _, f in self.cache.words(data.field) if f is not None})]
 
     def _worked_out(self, data: Data, lines: list[int], kind: str) -> str:
         """The formula for these lines of the source."""
@@ -319,14 +346,17 @@ class Table:
 
         if one.formula is None:
             return f"{SUBTOTALS.get(kind) or AGGREGATES[data.function]}({places(one.column)})"
+        words = self.cache.words(data.field)
+        self.cache.budget.spend("steps", len(words))
         # A calculated field works with the sums of the other fields, whatever its own function is.
-        return "(" + "".join(word if f is None else f"SUM({places(self.cache.fields[f].column)})" for word, f in formula_words(one.formula, self.cache.fields)) + ")"
+        return "(" + "".join(word if f is None else f"SUM({places(self.cache.fields[f].column)})" for word, f in words) + ")"
 
     def cells(self, shown: Callable[[int, int], object]) -> dict[tuple[int, int], Shown]:
         """What each cell with a number should show. The saved numbers are only asked for what an empty cell looks like."""
         by_key = self._lines_by_key()
-        self.cache.budget.spend("steps", len(self.cache.lines) * len(set(self.data)))
-        filled = {data: {line for line in self.cache.lines if any(self.cache.read(line, column) is not None for column in self._columns_of(data))} for data in set(self.data)}
+        read = {data: self._columns_of(data) for data in self.data}
+        self.cache.budget.spend("steps", len(self.cache.lines) * sum(1 + len(columns) for columns in read.values()))
+        filled = {data: {line for line in self.cache.lines if any(self.cache.read(line, column) is not None for column in columns)} for data, columns in read.items()}
         out = self._labels(shown)
         grid = [(self.top + self.row_start + i, row) for i, row in enumerate(self.rows)], [(self.left + self.column_start + i, column) for i, column in enumerate(self.columns)]
         nothing = [{at for at, line in lines if line.kind == "blank" or (line.kind == "data" and len(line.items) < len(fields))} for lines, fields in zip(grid, (self.row_fields, self.column_fields))]
@@ -412,7 +442,11 @@ class Table:
                 return None
             if self.pages.get(fields[0]) != places[0]:
                 items[fields[0]] = places[0]
-        return self._by_items().get((named[0], frozenset(items.items())))
+        return self.cell_of(named[0], frozenset(items.items()))
+
+    def cell_of(self, data: int, items: frozenset) -> tuple[int, int] | None:
+        """The cell with the total of these items."""
+        return self._by_items().get((data, items))
 
     def _called(self, number: int) -> set[str]:
         return {self.cache.fields[number].name.casefold().strip(), self.names.get(number, self.cache.fields[number].name).casefold().strip()}
@@ -448,9 +482,8 @@ def _runs(lines: Iterable[int]) -> list[tuple[int, int]]:
     return [(a, b) for a, b in out]
 
 
-def formula_words(formula: str, fields: list[Field]) -> list[tuple[str, int | None]]:
+def formula_words(formula: str, fields: list[Field], names: dict[str, int]) -> list[tuple[str, int | None]]:
     """The formula of a calculated field in pieces, each with the number of the field that it names."""
-    names = {one.name.casefold(): i for i, one in enumerate(fields)}
     out: list[tuple[str, int | None]] = []
     at, formula = 0, formula.strip().removeprefix("=")
     while at < len(formula):

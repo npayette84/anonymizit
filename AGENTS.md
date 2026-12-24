@@ -18,7 +18,7 @@ If you cannot do a step, such as resolving a thread or merging, say which one an
   - `sheet_pivots.py` takes the pivot tables out, turns their cells into formulas over the source while the numbers move, and writes new ones from the cleaned cells.
 - `src/anonymizit/sheets/`: the numbers of a workbook. It knows nothing about files.
   - `formula.py` reads a formula, `book.py` and `functions.py` work it out, `follow.py` says by how much a cell moves when a typed number moves.
-  - `pivot.py` says which lines of its source each cell of a pivot table stands for.
+  - `pivot.py` says which lines of its source each cell of a pivot table stands for. `order.py` keeps its lines where they are when Excel sorts it again.
   - `infer.py` finds totals and differences that somebody typed. `plan.py` picks the gaps that stay and the numbers that move, and `shifts.py` solves that with fractions.
 - `src/anonymizit/finders/`: what has to go. `engine.py` reads the whole document before it answers. `cells.py` is for the cells of a workbook, where no sentence helps. `gliner.py` asks the GLiNER model, which `download.py` fetches.
 - `src/anonymizit/spelling.py`: finds a known name that is written another way. `codes.py`: QR codes and barcodes.

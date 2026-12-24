@@ -32,7 +32,7 @@ from .ooxml import Package, drop, local, open_clean
 from .sheet_charts import write_charts
 from .sheet_hidden import SETTING, WORDS, clean_structure
 from .sheet_read import MAIN, Reader, Workbook, is_sheet_part
-from .sheet_text import Texts, formula_places, looks_like_format, says_nothing, write_formulas, write_texts
+from .sheet_text import Texts, formula_places, looks_like_format, write_formulas, write_texts
 
 _SHOWN = 8  # places that the report names before it only counts
 _AMOUNT = 100  # a number in a formula that is as large as this can be an amount
@@ -425,7 +425,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     if workbook.turned:
         report.add(report.to_review, f"{workbook.turned} formulas read another file, or are written in a way that is not known. What they showed is now a typed value.")
 
-    texts = Texts(workbook, finder, settings, report)
+    texts = Texts(workbook, finder, settings, report, pivots.captions())
     shown = office.Texts(package, _is_sheet(package))
     texts.learn_names()
     finder.learn([*texts.blocks(), *shown.blocks(), *(Block(word, cell=True) for word in pivots.words())])
@@ -492,7 +492,7 @@ def _tell(workbook: Workbook, planner: Planner, plan: Plan, values: Values, text
     names, numbers = Counter(), Counter()
     for part, sheet in zip(workbook.parts, workbook.book.sheets):
         for value in dict.fromkeys(v for v in sheet.values.values() if isinstance(v, str) and v.strip()):
-            if value not in texts.named and value not in usual and not says_nothing(value):
+            if value not in texts.named and value not in usual and not texts.says_nothing(value):
                 found = texts.spans(value)
                 names[texts.sheet(part.name)] += len(texts.finder.maybe_names(value, found=found))
                 numbers[texts.sheet(part.name)] += texts.finder.numbers_left(value, found=found) if settings.hide_details else 0

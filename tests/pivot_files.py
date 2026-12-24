@@ -24,6 +24,10 @@ CAPTION = {"sum": "Sum", "count": "Count", "average": "Average", "max": "Max", "
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
+class Wrong(str):
+    """A cell with an error in it, like #N/A."""
+
+
 @dataclass
 class Made:
     """A field that Excel makes out of another one: groups of its values, or a formula over the sums of some fields."""
@@ -52,6 +56,9 @@ class Pivot:
     made: dict[str, Made] = field(default_factory=dict)
     days: list[str] = field(default_factory=list)  # fields with dates in them
     order: dict[str, list] = field(default_factory=dict)  # of the items, where it is not that of the alphabet
+    grand: bool = True  # with a line for all of them
+    listed: list[str] = field(default_factory=list)  # fields that another table with the same cache shows
+    over: Pivot | None = None  # the pivot table whose cells are the source of this one
 
 
 def _place(row: int, column: int) -> str:
@@ -68,7 +75,20 @@ def _said(key: str, value: object) -> str:
 
 
 def _order(value: object) -> tuple:
-    return (value is None, isinstance(value, str), str(value).casefold() if isinstance(value, str) else value or 0)
+    """Numbers, texts, FALSE and TRUE, errors, empty cells."""
+    kind = 4 if value is None else 3 if isinstance(value, Wrong) else 1 if isinstance(value, str) else 2 if isinstance(value, bool) else 0
+    return kind, value.casefold() if isinstance(value, str) else value or 0
+
+
+def _said_item(value: object) -> str:
+    """An item in the list of a field."""
+    if value is None:
+        return "<m/>"
+    if isinstance(value, bool):
+        return f'<b v="{int(value)}"/>'
+    if isinstance(value, str):
+        return f'<{"e" if isinstance(value, Wrong) else "s"} v="{escape(value).replace(chr(10), "_x000a_")}"/>'
+    return f'<n v="{value}"/>'
 
 
 class Shown:
@@ -77,6 +97,10 @@ class Shown:
     def __init__(self, pivot: Pivot, table: list[list], sheet: str) -> None:
         self.pivot, self.heads, self.sheet, self.height = pivot, table[0], sheet, len(table)
         self.records = [dict(zip(self.heads, row)) for row in table[1:]]
+        for f in self.heads:  # Excel makes one item of Quill and QUILL, and calls it like the first of them
+            first: dict[str, str] = {}
+            for one in self.records:
+                one[f] = first.setdefault(one[f].casefold(), one[f]) if isinstance(one[f], str) else one[f]
         self.columns = list(self.heads)
         self.values = {f: list(dict.fromkeys(r[f] for r in self.records)) for f in self.heads}
         self.heads = self.heads + [f for f in pivot.made if f not in self.heads]
@@ -84,7 +108,7 @@ class Shown:
             for r, value in [(r, r[made.base]) for r in self.records] if made.captions else ():
                 r[name] = made.of(value)
         axes = [*pivot.rows, *pivot.columns, *pivot.pages]
-        self.shared = {f: pivot.made[f].captions if f in pivot.made else list(dict.fromkeys([r[f] for r in self.records])) + pivot.old.get(f, []) for f in axes}
+        self.shared = {f: pivot.made[f].captions if f in pivot.made else list(dict.fromkeys([r[f] for r in self.records])) + pivot.old.get(f, []) for f in [*axes, *pivot.listed]}
         self.items = {f: pivot.order.get(f) or (self.shared[f] if f in pivot.made else sorted(self.shared[f], key=_order)) for f in axes}
         self.visible = [r for r in self.records if all(r[f] not in items for f, items in pivot.hidden.items()) and all(item is None or r[f] == item for f, item in pivot.pages.items())]
         self.data = [(f, function, *(name or [f"{CAPTION[function]} of {f}"])) for f, function, *name in pivot.data]
@@ -114,7 +138,7 @@ class Shown:
 
         if fields:
             walk(())
-            found += [("grand", (), d) for d in range(wide)]
+            found += [("grand", (), d) for d in range(wide)] if self.pivot.grand else []
         else:
             found += [("data", (), d) for d in range(wide)]
         return found
@@ -187,8 +211,8 @@ class Shown:
 
     def _items(self, f: str) -> str:
         values = self.values[f] if f in self.pivot.made else self.shared[f]
-        numbers = [v for v in values if isinstance(v, int | float)]
-        out = "".join("<m/>" if v is None else f'<s v="{escape(v)}"/>' if isinstance(v, str) else f'<n v="{v}"/>' for v in values)
+        numbers = [v for v in values if isinstance(v, int | float) and not isinstance(v, bool)]
+        out = "".join(map(_said_item, values))
         said = f' containsSemiMixedTypes="0" containsString="0" containsNumber="1" minValue="{min(numbers)}" maxValue="{max(numbers)}"' if len(numbers) == len(values) else ""
         return f'<sharedItems{said} count="{len(values)}">{out}</sharedItems>'
 
@@ -243,7 +267,7 @@ class Shown:
         for f in self.heads:
             axis = "axisRow" if f in p.rows else "axisCol" if f in p.columns else "axisPage" if f in p.pages else ""
             named = _said("name", escape(p.names.get(f, "")))
-            if not axis:
+            if not axis:  # not even an item of a field that only another table shows
                 fields += f'<pivotField{_said("dataField", any(d[0] == f for d in self.data))}{named}{loose} showAll="0"/>'
                 continue
             items = "".join(f'<item{_said("h", v in p.hidden.get(f, []))}{_said("m", v in p.old.get(f, []))} x="{self.shared[f].index(v)}"/>' for v in self.items[f])
@@ -308,6 +332,23 @@ def pack(path: Path, held: dict[str, bytes]) -> Path:
     return path
 
 
+def _put(sheet, row: int, column: int, value: object, look=None) -> None:
+    if isinstance(value, Wrong):
+        sheet.write_formula(row, column, "=NA()", look, value)  # only the error is left of it, see make
+    elif isinstance(value, tuple):
+        sheet.write_formula(row, column, value[0], look, value[1])
+    elif isinstance(value, bool):
+        sheet.write_boolean(row, column, value, look)
+    else:
+        sheet.write(row, column, value, look)
+
+
+def _grid(one: Shown) -> list[list]:
+    """The cells of a pivot table as the source of another one."""
+    (top, left), (bottom, right) = min(one.cells), max(one.cells)
+    return [[one.cells.get((r, c)) for c in range(left, right + 1)] for r in range(top, bottom + 1)]
+
+
 def make(path: Path, table: list[list], *pivots: Pivot, beside: dict[str, object] | None = None, more=None, change=None, sheet: str = "Data", looks: dict[int, str] | None = None) -> Path:
     """The table on one sheet and the pivot tables on the next one. beside holds other cells of that one. A formula comes as (text, result). looks holds the number format of a column."""
     book = xlsxwriter.Workbook(path, {"in_memory": True})
@@ -317,18 +358,18 @@ def make(path: Path, table: list[list], *pivots: Pivot, beside: dict[str, object
     for r, row in enumerate(table):
         for c, value in enumerate(row):
             if value is not None:
-                data.write_formula(r, c, value[0], formats.get(c), value[1]) if isinstance(value, tuple) else data.write(r, c, value, formats.get(c) if r else None)
+                _put(data, r, c, value, formats.get(c) if r or isinstance(value, tuple) else None)
     table = [[value[1] if isinstance(value, tuple) else value for value in row] for row in table]
-    shown = [Shown(pivot, table, sheet) for pivot in pivots]
+    shown = [Shown(pivot, _grid(Shown(pivot.over, table, sheet)) if pivot.over else table, sheet) for pivot in pivots]
     for one in shown:
         for (r, c), value in one.cells.items():
-            front.write(r, c, value)
+            _put(front, r, c, value)
     for place, value in (beside or {}).items():
         front.write_formula(place, value[0], None, value[1]) if isinstance(value, tuple) else front.write(place, value)
     if more:
         more(book, data, front)
     book.close()
-    held = parts(path)
+    held = {name: data.replace(b"<f>NA()</f>", b"") for name, data in parts(path).items()}
     caches = ""
     for n, one in enumerate(shown, 1):
         cache, link = f"xl/pivotCache/pivotCacheDefinition{n}.xml", None

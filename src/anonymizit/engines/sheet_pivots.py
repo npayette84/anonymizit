@@ -5,6 +5,7 @@ written from the cleaned source. So the names and amounts that a pivot table rem
 from __future__ import annotations
 
 import datetime
+import functools
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterator
@@ -18,8 +19,9 @@ from ..report import Report
 from ..sheets.book import Area, At, Book, Cell, Formula, Problem, Unknown, Values, text
 from ..sheets.formula import MAX_COLUMN, MAX_ROW, Error, Name, NotReadable, address, column_letters, pieces, quote_sheet, read, read_range
 from ..sheets.functions import FUNCTIONS
+from ..sheets.order import amounts_of, as_shown, labels_in_order, labels_of, runs, values_in_order
 from ..sheets.pivot import (
-    AGGREGATES, ALIKE, ELSEWHERE, KIND, LARGE, SHARES, SOURCE, STALE, SUBTOTALS, UNSEEN, VALUES, MOST_CELLS, MOST_LEVELS, Budget, Cache, Data, Field, Grouping, Line, NotKnown, Shown, Table, day_of, finite, formula_words, is_number, key_of, lines_from_labels,
+    AGGREGATES, ALIKE, ELSEWHERE, KIND, LARGE, SHARES, SOURCE, STALE, SUBTOTALS, UNSEEN, VALUES, MOST_CELLS, MOST_LEVELS, Budget, Cache, Data, Field, Grouping, Line, NotKnown, Shown, Table, day_of, finite, is_number, key_of, lines_from_labels,
 )
 from .ooxml import TYPES, Package, R, S, link_kind, local
 from .sheet_read import MAIN, Reader, Workbook, asks_a_pivot, decoded
@@ -32,7 +34,9 @@ _ERRORS = (NotKnown, NotReadable, Problem, Unknown, ValueError, KeyError, IndexE
 _LEAST = {"createdVersion": "6", "refreshedVersion": "6", "minRefreshableVersion": "3"}
 _MOST_ITEMS = 200_000  # that one line of a table can point to
 _MOST_TABLES = 200
-_AMOUNT = 100  # a number in a formula that is as large as this can be an amount
+_SAY_NOTHING = {0, 1, 100}  # numbers in the formula of a calculated field that need no word in the report
+# What Excel itself calls groups. A longer number could be an amount, so it is looked at like any other text.
+_GROUPS = {"range": re.compile(r"\d\d?-\d\d?"), "list": re.compile(r"groupe?\d{0,4}", re.I)}
 
 # Settings that are yes, no or a number. Everything else in a pivot table is written anew or goes.
 _OF_TABLE = set(
@@ -87,6 +91,7 @@ class _Old:
     cells: dict[tuple[int, int], Shown] = field(default_factory=dict)
     seen: set[str] = field(default_factory=set)  # every text in it that a reader sees
     new: Table | None = None
+    place: dict[int, dict[int, int]] = field(default_factory=dict)  # for each field and old item, the new one
 
 
 @dataclass
@@ -105,7 +110,9 @@ class Pivots:
         self.gone: dict[str, list[tuple[int, int, int, int, int]]] = defaultdict(list)  # why, and where they stood
         self.asked: dict[Cell, _Asked] = {}
         self.filtered = 0  # tables whose filters became a choice of items
-        self.amounts = 0  # calculated fields with an amount in them
+        self.amounts = 0  # calculated fields with a typed number in them
+        self.unsorted = 0  # tables that do not sort by themselves any more
+        self.left: set[str] = set()  # names of groups that stay in the cells of a table that is taken out
         self._caches: dict[int, Cache | Exception] = {}
         targets = {(owner, link_kind(rel)): package.resolve(owner, rel.get("Target", "")) for _, owner, rel in package.relationships() if link_kind(rel) == "pivotCacheDefinition"}
         found = {}
@@ -258,7 +265,7 @@ class Pivots:
             raise NotKnown(KIND)
         if len(table.rows) * len(table.columns) > MOST_CELLS or (row_start + column_start) * (len(table.rows) + len(table.columns)) > MOST_CELLS:
             raise NotKnown(LARGE)
-        if _each(root, "filters/filter"):
+        if _each(root, "filters/filter") or any(_on(e, "autoShow") for e in fields):
             self._filters_to_choices(table)
         return table
 
@@ -342,6 +349,8 @@ class Pivots:
         if group.get("base") is not None:
             base = _whole(group, "base", count)
             one.base = base if not _on(element, "databaseField", True) else None
+        if group.get("par") is not None:
+            one.parent = _whole(group, "par", count)
         ranges, listed = group.find(f"{MAIN}rangePr"), group.find(f"{MAIN}discretePr")
         captions = [e.get("v", "") for e in _each(group, "groupItems/s")]
         if ranges is None and listed is None:
@@ -395,6 +404,8 @@ class Pivots:
                     table.captions[number, place] = item.get("n")
                 if _on(item, "h"):
                     table.hidden.setdefault(number, set()).add(place)
+                if not _on(item, "sd", True):
+                    table.closed.add((number, place))
             if len(set(order)) != len(order):
                 raise NotKnown(KIND)
             self._items[number] = order
@@ -456,7 +467,10 @@ class Pivots:
             written = self.workbook.parts[cell[0]].cells[cell[1:]].find(f"{MAIN}f")
             group = (cell[0], written.get("si")) if written is not None and written.get("t") == "shared" else cell
             try:
-                self.asked[cell] = _Asked([self._answer(call, At(*cell, formula.moved), values) for call in _calls(formula.text)[1::2]], group)
+                calls = _calls(formula.text)[1::2]
+                self.asked[cell] = _Asked([self._answer(call, At(*cell, formula.moved), values) for call in calls], group)
+                if any(place is None and _has_number(call) for call, (_, place) in zip(calls, self.asked[cell].calls)):
+                    raise NotKnown(STALE)  # an account or an amount that the table does not have. Nothing else would say that it stands here
                 book.sheets[cell[0]].formulas[cell[1:]] = replace(formula, text=self._with_places(formula.text, self.asked[cell]))
             except _ERRORS:
                 wrong.add(group)
@@ -494,6 +508,23 @@ class Pivots:
         return "".join(whole)
 
     # --- names ------------------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _captions(table: Table) -> set[str]:
+        """The groups of a table that Excel named itself: 21-30, or Group1."""
+        groups = [group for f in table.on_axis() if (group := table.cache.fields[f].group) and group.by in _GROUPS]
+        return {caption for group in groups for caption in group.captions if _GROUPS[group.by].fullmatch(caption)}
+
+    def captions(self) -> set[str]:
+        """Those groups that stand in the cells of their own tables only. Anywhere else, 21-30 can be a reference."""
+        found: set[str] = set()
+        own: set[Cell] = set()
+        sheets = self.workbook.book.sheets
+        for old in self._good():
+            captions = self._captions(old.table)
+            found |= captions
+            own |= {(old.sheet, *place) for place in self._spots(old.table) if captions and sheets[old.sheet].values.get(place) in captions}
+        return found - {value for i, sheet in enumerate(sheets) for place, value in sheet.values.items() if isinstance(value, str) and value in found and (i, *place) not in own}
 
     def words(self) -> list[str]:
         """The texts that can go into the result and may stand in no cell as they are. Every other one is dropped, or is a cell too."""
@@ -554,13 +585,15 @@ class Pivots:
                 continue
             for old in olds:
                 try:
-                    old.new = self._cleaned_table(old, cache, new_place)
+                    old.new = self._cleaned_table(old, cache, new_place, now)
                 except _ERRORS as error:
                     self._give_up_late(old, str(error) if isinstance(error, NotKnown) else ALIKE)
             olds = [old for old in olds if old.new]
             if not olds:
                 continue
             written += 1
+            self.amounts += sum(_has_typed_number(one) for one in cache.fields)
+            self.unsorted += sum(self._stopped_sorting(old) for old in olds)
             part = _add(package, f"xl/pivotCache/pivotCacheDefinition{written}.xml", self._write_cache(olds, cache, source), "pivotCacheDefinition")
             _list_in_workbook(package, result.main, written, _link(package, result.main, part, "pivotCacheDefinition"))
             for old in olds:
@@ -575,6 +608,7 @@ class Pivots:
         """The numbers in its cells are right, so they stay."""
         table = old.table
         old.new = None
+        self.left |= self._captions(table) & self.texts.captions
         self.gone[why].append((old.sheet, table.top, table.left, table.bottom, table.right))
 
     @staticmethod
@@ -592,7 +626,7 @@ class Pivots:
         taken: set[str] = set()
         seen = set().union(*(one.seen for one in olds))
         names = [_one_of_a_kind(self._made_name(old, i, seen) if head is None else text(head), taken, 255, "") for i, head in enumerate(heads)]
-        new = Cache([Field(name, f.column) for name, f in zip(names, old.fields)], old.area, old.lines[-1] if len(old.lines) else 0, lambda r, c: now((old.area.sheet, r, c)), old.starts_1904, Budget())
+        new = Cache([Field(name, f.column, parent=f.parent) for name, f in zip(names, old.fields)], old.area, old.lines[-1] if len(old.lines) else 0, lambda r, c: now((old.area.sheet, r, c)), old.starts_1904, Budget())
         new.lines = old.lines
         place: dict[int, dict[int, int]] = {}
         for f in used:
@@ -641,16 +675,28 @@ class Pivots:
             captions = [self.texts.clean(group.captions[item]) if group.captions[item] in seen else f"Group{i + 1}" for item, i in order.items()]
             new.fields[f].group = Grouping("list", captions, members)
         else:
-            order = {item: item for item in range(len(group.captions))}
             if any(old.value(line, base) != new.value(line, base) for line in old.lines):
                 raise NotKnown(ALIKE)  # the numbers moved, and are in other groups now
             start, end = self._ends(group, [v for line in old.lines if is_number(v := old.value(line, base))])
-            new.fields[f].group = replace(group, start=start, end=end)
-            usual = new.fields[f].group.usual
-            new.fields[f].group.captions = [self.texts.clean(caption) if caption in seen and group.by != "years" else usual(i, old.starts_1904) for i, caption in enumerate(group.captions)]
-        if len({caption.casefold() for caption in new.fields[f].group.captions}) != len(order) or new.places(f) != [order[item] for item in shown]:
+            now = new.fields[f].group = replace(group, start=start, end=end)
+            order = {item: item for item in range(len(group.captions))}
+            if group.by == "years":
+                order = self._cleaned_years(group, now, old.starts_1904)
+            else:
+                now.captions = [self.texts.clean(caption) if caption in seen else now.usual(i, old.starts_1904) for i, caption in enumerate(group.captions)]
+        captions = new.fields[f].group.captions
+        if len({caption.casefold() for caption in captions}) != len(captions) or new.places(f) != [order[item] for item in shown]:
             raise NotKnown(ALIKE)
         place[f] = order
+
+    @staticmethod
+    def _cleaned_years(old: Grouping, new: Grouping, starts_1904: bool) -> dict[int, int]:
+        """The years from the first day to the last one. The old list can go back to lines that were deleted long ago."""
+        years = _years(new.start, new.end, new.automatic[1], starts_1904)
+        new.captions = ["", *years, ""]
+        new.captions = [new.usual(0, starts_1904), *years, new.usual(len(years) + 1, starts_1904)]
+        place = {year: i for i, year in enumerate(years, 1)}
+        return {0: 0, len(old.captions) - 1: len(years) + 1} | {i: place[caption] for i, caption in enumerate(old.captions) if caption in place}
 
     @staticmethod
     def _ends(group: Grouping, numbers: list[float]) -> tuple[float, float]:
@@ -666,6 +712,7 @@ class Pivots:
     def _made_name(self, cache: Cache, number: int, seen: set[str]) -> str:
         """The name of a field that is no column. When it stands nowhere in the table, only a usual one can stay."""
         name = cache.fields[number].name
+        self.budget.spend("steps", len(seen))
         if any(name in shown for shown in seen) or plain(name) in _LEVELS_SAID:
             return self.texts.clean(name)
         return f"Field{number + 1}"
@@ -678,11 +725,9 @@ class Pivots:
 
     def _cleaned_formula(self, old: Cache, new: Cache, f: int) -> None:
         if old.fields[f].formula is not None:
-            words = formula_words(old.fields[f].formula, old.fields)
-            self.amounts += any(g is None and word[0].isdigit() and float(word) >= _AMOUNT for word, g in words)
-            new.fields[f].formula = "".join(word if g is None else "'" + new.fields[g].name.replace("'", "''") + "'" for word, g in words)
+            new.fields[f].formula = "".join(word if g is None else "'" + new.fields[g].name.replace("'", "''") + "'" for word, g in old.words(f))
 
-    def _cleaned_table(self, old: _Old, cache: Cache, place: dict[int, dict[int, int]]) -> Table:
+    def _cleaned_table(self, old: _Old, cache: Cache, place: dict[int, dict[int, int]], now: Callable[[Cell], object]) -> Table:
         table = old.table
         axes = set(table.on_axis())
         if any(f not in axes and items & set(table.cache.places(f)) for f, items in table.hidden.items()):
@@ -706,8 +751,44 @@ class Pivots:
         new = replace(
             table, cache=cache, rows=[line(one) for one in table.rows], columns=[line(one) for one in table.columns], data=data, names=names, captions=captions, hidden=hidden,
             pages={f: None if item is None else place[f][item] for f, item in table.pages.items()}, missing=self._caption(old, "missingCaption") or "",
+            order={}, sorts={}, closed=set(),
         )
+        old.place = place
+        self._put_in_order(old, new, now)
         return new
+
+    def _put_in_order(self, old: _Old, new: Table, now: Callable[[Cell], object]) -> None:
+        """Every line stays where it is when Excel refreshes the table. It only goes on sorting when it would sort them the same way."""
+        shown = {**runs(new.rows), **runs(new.columns)}
+        size = sum(len(line.items) for line in [*new.rows, *new.columns])
+        if any(a >= b for run in shown.get(VALUES, ()) for a, b in zip(run, run[1:])):
+            raise NotKnown(KIND)
+        fields = _each(old.root, "pivotFields/pivotField")
+        for number in new.on_axis():
+            places = {place: old.place[number][place] for item in _each(fields[number], "items/item") if item.get("t", "data") == "data" and (place := int(item.get("x"))) in old.place[number]}
+            listed = list(places.values())
+            how, by = fields[number].get("sortType"), _sorted_by(fields[number], len(new.data))
+            self.budget.spend("steps", size if by else 0)
+            if how in {"ascending", "descending"} and by is not False and self._sorts_the_same(old, new, number, by, places, how == "descending", now):
+                new.order[number], new.sorts[number] = listed, (how, by)
+                if by:
+                    continue
+            new.order[number] = as_shown(listed, shown.get(number, []))
+            if new.order[number] != listed:
+                new.sorts.pop(number, None)
+
+    @staticmethod
+    def _sorts_the_same(old: _Old, new: Table, number: int, by: int, places: dict[int, int], down: bool, now: Callable[[Cell], object]) -> bool:
+        if by:
+            cells = amounts_of(new, number, by - 1)
+            return bool(cells) and all(values_in_order([None if cell is None else now((new.sheet, *cell)) for cell in run], down) for run in cells)
+        labels, before = labels_of(new, number, list(places.values())), labels_of(old.table, number, list(places))
+        return labels is not None and (labels_in_order(labels, down) or (new.cache.fields[number].group is None and labels == before))
+
+    @staticmethod
+    def _stopped_sorting(old: _Old) -> bool:
+        fields = _each(old.root, "pivotFields/pivotField")
+        return any(fields[f].get("sortType") in {"ascending", "descending"} and f not in old.new.sorts for f in old.new.on_axis())
 
     def _caption(self, old: _Old, key: str, element=None) -> str | None:
         """A caption stays when a reader sees it, and then it reads like the cell does. The others are leftovers."""
@@ -737,7 +818,7 @@ class Pivots:
         root = etree.Element(f"{MAIN}pivotCacheDefinition", {"saveData": "0", "refreshOnLoad": "1", **_LEAST}, nsmap={None: S, "r": R})
         etree.SubElement(etree.SubElement(root, f"{MAIN}cacheSource", type="worksheet"), f"{MAIN}worksheetSource", source)
         fields = etree.SubElement(root, f"{MAIN}cacheFields", count=str(len(cache.fields)))
-        parents = {one.base: i for i, one in reversed(list(enumerate(cache.fields))) if one.base is not None and one.group}
+        parents = _parents(cache.fields)
         for number, one in enumerate(cache.fields):
             element = etree.SubElement(fields, f"{MAIN}cacheField", name=_encoded(one.name), numFmtId="14" if one.dates else "0")
             if one.column is None:
@@ -854,32 +935,35 @@ class Pivots:
             element.set("axis", axes[number])
             if (caption := self._caption(old, "subtotalCaption", was)) is not None:
                 element.set("subtotalCaption", caption)
-            best = _sorted_by(was, len(table.data))
-            if was.get("sortType") in {"ascending", "descending"} and best is not False:
-                element.set("sortType", was.get("sortType"))
-            listed = etree.SubElement(element, f"{MAIN}items")
-            places[number] = {}
-            gone = _old_places(old, number)
-            for item in _each(was, "items/item"):
-                if item.get("t", "data") != "data":
-                    etree.SubElement(listed, f"{MAIN}item", t=item.get("t"))
-                    continue
-                now = gone.get(int(item.get("x")))
-                if now is None:
-                    continue  # nothing in the source has it any more
-                places[number][now] = len(listed)
-                new = etree.SubElement(listed, f"{MAIN}item", {**_settings(item, _OF_ITEM), "x": str(now)})
-                new.attrib.pop("h", None)
-                if now in table.hidden.get(number, ()):
-                    new.set("h", "1")
-                if (number, now) in table.captions:
-                    new.set("n", table.captions[number, now])
-            listed.set("count", str(len(listed)))
+            how, best = table.sorts.get(number, (None, 0))
+            if how:
+                element.set("sortType", how)
+            places[number] = self._write_choices(etree.SubElement(element, f"{MAIN}items"), old, number, was)
             if best:
                 element.append(_sort_by(best - 1))
             if any(e.get("fillDownLabels") in {"1", "true"} for e in was.iter(f"{{{X14}}}pivotField")):
                 extension = etree.SubElement(etree.SubElement(element, f"{MAIN}extLst"), f"{MAIN}ext", uri="{2946ED86-A175-432a-8AC1-64E0C546D7DE}", nsmap={"x14": X14})
                 etree.SubElement(extension, f"{{{X14}}}pivotField", fillDownLabels="1")
+        return places
+
+    @staticmethod
+    def _write_choices(listed, old: _Old, number: int, was) -> dict[int, int]:
+        """The items of a field. Those that nothing in the source has any more are left out. Returns the place of each."""
+        table, places = old.new, {}
+        items = _each(was, "items/item")
+        olds = {old.place[number].get(int(item.get("x"))): item for item in items if item.get("t", "data") == "data"}
+        for now in table.order[number]:
+            places[now] = len(listed)
+            new = etree.SubElement(listed, f"{MAIN}item", {**_settings(olds[now], _OF_ITEM), "x": str(now)})
+            new.attrib.pop("h", None)
+            if now in table.hidden.get(number, ()):
+                new.set("h", "1")
+            if (number, now) in table.captions:
+                new.set("n", table.captions[number, now])
+        for item in items:  # the subtotals stand after them
+            if item.get("t", "data") != "data":
+                etree.SubElement(listed, f"{MAIN}item", t=item.get("t"))
+        listed.set("count", str(len(listed)))
         return places
 
     @staticmethod
@@ -933,11 +1017,15 @@ class Pivots:
             report.add(report.to_review, f"Pivot tables that were taken out, because {why}: {shown}. Their cells are still there.")
         if tables:
             report.checked.append(f"{tables} pivot tables were built again from the cleaned cells, and what they show was worked out again")
-            report.add(report.limits, "Pivot tables are refreshed when Excel opens the file. Then their items can stand in another order.")
+            report.add(report.limits, "Pivot tables are refreshed when Excel opens the file. The cells show the same numbers before and after.")
+        if self.unsorted:
+            report.add(report.to_review, f"{self.unsorted} pivot tables do not sort by themselves any more. The new names and numbers would give another order, and formulas and charts beside them would read other lines.")
+        if self.left:
+            report.add(report.to_review, f"{len(self.left)} names of groups, like 21-30, stay in the cells of pivot tables that were taken out. Check that none says too much.")
         if self.filtered and tables:
             report.add(report.to_review, f"Filters with a limit or a word in them, in {self.filtered} pivot tables, are now a plain choice of the same items.")
         if self.amounts:
-            report.add(report.to_review, f"{self.amounts} calculated fields of pivot tables have an amount in their formula, and it stays.")
+            report.add(report.to_review, f"{self.amounts} calculated fields of pivot tables have a typed number in their formula, and it stays.")
         if self.dead:
             report.add(report.to_review, f"{self.dead} formulas with GETPIVOTDATA became the number that they show.")
 
@@ -1035,10 +1123,32 @@ def _shared_formulas(workbook: Workbook) -> dict[tuple[int, str | None], str]:
     return found
 
 
-def _old_places(old: _Old, field_: int) -> dict[int, int]:
-    """For each old item its new one."""
-    was, now = old.table.cache, old.new.cache
-    return dict(zip(was.places(field_), now.places(field_))) if was.fields[field_].group is None or was.fields[field_].group.by == "list" else {i: i for i in range(len(was.items(field_)))}
+def _has_number(call: str) -> bool:
+    return any(piece.kind in {"number", "string"} and re.search(r"\d", piece.text) for piece in pieces(call))
+
+
+def _has_typed_number(one: Field) -> bool:
+    """Sales-4825, but also Sales-99*50 and Sales*.0725. The names of fields stand between quotes."""
+    without_names = re.sub(r"'(?:[^']|'')*'", " ", one.formula or "")
+    return any(float(number) not in _SAY_NOTHING for number in re.findall(r"(?<![\w.])(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", without_names))
+
+
+def _years(start: float, end: float, automatic: bool, starts_1904: bool) -> list[str]:
+    """An end that comes from the source is the day after its last one."""
+    return [str(year) for year in range(day_of(start, starts_1904).year, day_of(end - automatic, starts_1904).year + 1)]
+
+
+def _parents(fields: list[Field]) -> dict[int, int]:
+    """For each field with groups above it, the largest ones. For dates, those are the years."""
+    made: dict[int, list[int]] = defaultdict(list)
+    for i, one in enumerate(fields):
+        if one.base is not None and one.group:
+            made[one.base].append(i)
+    out = {base: groups[-1] for base, groups in made.items()}
+    for i, one in enumerate(fields):
+        if one.parent != i and one.parent in made.get(i if one.base is None else one.base, ()):
+            out[i] = one.parent
+    return out
 
 
 def _sorted_by(element, count: int) -> int | bool | None:
@@ -1094,12 +1204,15 @@ def _link(package: Package, owner: str, target: str, kind: str) -> str:
     return f"rId{number}"
 
 
+_BEFORE_CACHES = set("workbookPr workbookProtection bookViews sheets functionGroups externalReferences definedNames calcPr oleSize customWorkbookViews".split())
+
+
 def _list_in_workbook(package: Package, main: str, number: int, link: str) -> None:
     root = package.xml[main]
     listed = root.find(f"{MAIN}pivotCaches")
     if listed is None:
         listed = etree.Element(f"{MAIN}pivotCaches")
-        root.find(f"{MAIN}calcPr").addnext(listed)
+        [e for e in root if local(e) in _BEFORE_CACHES][-1].addnext(listed)
     etree.SubElement(listed, f"{MAIN}pivotCache", {"cacheId": str(number), f"{{{R}}}id": link})
 
 
@@ -1143,15 +1256,51 @@ def check(package: Package) -> None:
                 raise AnonymizitError("a pivot table of the result holds something that was not meant. Nothing was written.")
     for _, root in _parts(package, "pivotCacheDefinition"):
         area = Pivots._area(root.find(f"{MAIN}cacheSource/{MAIN}worksheetSource"), workbook, values)
-        columns = iter(range(area.column1, area.column2 + 1))
-        for one in _each(root, "cacheFields/cacheField"):
-            if one.get("databaseField") == "0":
-                continue
-            column = next(columns)
-            shared = one.find(f"{MAIN}sharedItems")
-            dates = any(local(e) == "d" for e in shared)
-            there = {key_of(_as_item(values.cell(cell)), dates) for cell in workbook.book.cells(Area(area.sheet, area.row1 + 1, column, area.row2, column))} | {key_of(None, dates)} if len(shared) else set()
-            items = [_item(e, workbook.book.starts_1904) for e in shared]
-            ends = [finite(shared.get(key)) for key in ("minValue", "maxValue") if shared.get(key)]
-            if {key_of(item, dates) for item in [*items, *([] if dates else ends)]} - there:
-                raise AnonymizitError("a pivot table of the result remembers something that is not in its source. Nothing was written.")
+        fields, columns = _each(root, "cacheFields/cacheField"), iter(range(area.column1, area.column2 + 1))
+        column_of = [None if one.get("databaseField") == "0" else next(columns) for one in fields]
+
+        @functools.cache
+        def there(number: int, area: Area = area, column_of: list = column_of) -> list:
+            """The values of a field in the source."""
+            column = column_of[number]
+            return [_as_item(values.cell(cell)) for cell in workbook.book.cells(Area(area.sheet, area.row1 + 1, column, area.row2, column))]
+
+        if any(_remembers(one, fields, there, number, workbook.book.starts_1904) for number, one in enumerate(fields)):
+            raise AnonymizitError("a pivot table of the result remembers something that is not in its source. Nothing was written.")
+
+
+def _remembers(one, fields: list, there: Callable[[int], list], number: int, starts_1904: bool) -> bool:
+    """Whether a field holds an item, a limit or a group that no line of the source has."""
+    shared, group = one.find(f"{MAIN}sharedItems"), one.find(f"{MAIN}fieldGroup")
+    if shared is not None and len(shared):
+        dates = any(local(e) == "d" for e in shared)
+        known = {key_of(value, dates) for value in there(number)} | {key_of(None, dates)}
+        items = [_item(e, starts_1904) for e in shared]
+        ends = [finite(shared.get(key)) for key in ("minValue", "maxValue") if shared.get(key)]
+        if {key_of(item, dates) for item in [*items, *([] if dates else ends)]} - known:
+            return True
+    if group is None or group.find(f"{MAIN}groupItems") is None:
+        return False
+    base = _whole(group, "base", len(fields))
+    captions = [e.get("v", "") for e in _each(group, "groupItems/s")]
+    ranges = group.find(f"{MAIN}rangePr")
+    if ranges is None:  # each group has a member, and each member is in the source, as seen above
+        members = [_whole(e, "v", len(captions)) for e in _each(group, "discretePr/x")]
+        return set(members) != set(range(len(captions))) or len(members) != len(fields[base].find(f"{MAIN}sharedItems"))
+    return _remembers_a_range(ranges, captions, [value for value in there(base) if is_number(value)], starts_1904)
+
+
+def _remembers_a_range(ranges, captions: list[str], numbers: list[float], starts_1904: bool) -> bool:
+    """The first and the last number or day, and the years between them, where they come from the source."""
+    automatic = _on(ranges, "autoStart", True), _on(ranges, "autoEnd", True)
+    if not numbers:
+        return True
+    if ranges.get("startNum") is not None:
+        ends = finite(ranges.get("startNum")), finite(ranges.get("endNum"))
+        real = min(numbers), max(numbers)
+    else:
+        ends = _day(ranges.get("startDate"), starts_1904), _day(ranges.get("endDate"), starts_1904)
+        real = float(int(min(numbers))), float(int(max(numbers)) + 1)
+    if any(usual and abs(a - b) > 1e-9 * max(1, abs(b)) for usual, a, b in zip(automatic, ends, real)):
+        return True
+    return ranges.get("groupBy") == "years" and captions[1:-1] != _years(*ends, automatic[1], starts_1904)
