@@ -33,7 +33,7 @@ HEADER_CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3
 _LOOK = re.compile(r"(?:[#0?.,%$€£ ()/:;_*+ymdhsYMDHS-]|AM/PM)+")
 _SIGN = re.compile(r"<=|>=|<>|[=<>]")
 _NUMBER = re.compile(r"[\s\d.,-]*")
-_AMOUNT_AS_TEXT = re.compile(r"(?P<a>\s*[$€£]?\s?-?)(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?|\d+\.\d+)(?P<z>\s*[$€£]?\s*)", re.ASCII)
+AMOUNT_AS_TEXT = re.compile(r"(?P<a>\s*[$€£]?\s?-?)(?P<n>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?|\d+\.\d+)(?P<z>\s*[$€£]?\s*)", re.ASCII)
 _A_CODE = re.compile(r"\s*(?P<letters>[A-Za-z]{0,5})[-/.]?\d[\w/.-]*\s*")  # C-2024-311
 _LONGEST_LIST = 257  # with its quotes
 _LONGEST = {"promptTitle": 32, "errorTitle": 32, "error": 225}
@@ -291,9 +291,9 @@ class Texts:
         if text not in self._known:
             contexts = sorted(self._contexts.get(text, {""}))
             # "5,100" typed as a text: a formula can count with it like with any other number of a cell. Not when it stands under "SIN".
-            a_number = not self.settings.hides("cell-numbers") and _AMOUNT_AS_TEXT.fullmatch(text) and (not self.settings.hide_details or not any(map(is_personal, contexts)))
+            a_number = not self.settings.hides("cell-numbers") and AMOUNT_AS_TEXT.fullmatch(text) and (not self.settings.hide_details or not any(map(is_personal, contexts)))
             but = frozenset({"AMOUNT", "NUMBER"} if a_number else ())
-            numbers_go = self.settings.hides("cell-numbers") and bool(_AMOUNT_AS_TEXT.fullmatch(text))  # as in every other cell
+            numbers_go = self.settings.hides("cell-numbers") and bool(AMOUNT_AS_TEXT.fullmatch(text))  # as in every other cell
             found = max((self.finder.spans(text, context, cell=True, but=but, numbers_go=numbers_go) for context in contexts), key=lambda spans: sum(s.end - s.start for s in spans))
             kind = self.named.get(text)
             if kind and (kind != "JOB_TITLE" or self.settings.hides("job-titles")) and not self.finder.keeps(text):
@@ -358,7 +358,7 @@ class Texts:
     def move_numbers(self, chance) -> None:
         """"5,100" in a cell of texts: formulas can still count with it, so it becomes another number and not a label."""
         for text in list(self._contexts):
-            shape = _AMOUNT_AS_TEXT.fullmatch(text)
+            shape = AMOUNT_AS_TEXT.fullmatch(text)
             if shape and not self._code(text) and any(s.kind in {"AMOUNT", "NUMBER"} for s in self.spans(text)):
                 digits = shape["n"].replace(",", "")
                 value = Decimal(digits) * Decimal(repr(round(chance.choice((chance.uniform(0.55, 0.95), chance.uniform(1.05, 1.6))), 3)))

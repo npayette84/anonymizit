@@ -92,7 +92,7 @@ class Finder:
         self._answers: dict[str, list[Span]] = {}  # what GLiNER found in each text
         # Exact values that stay. Not a part of something longer: "Phase 2" is not in "Phase 2.5", nor "demo.ca" in an address.
         values = "|".join(r"\s+".join(map(re.escape, value.split())) for value in sorted(settings.keep_values, key=len, reverse=True))
-        self._stays = re.compile(rf"(?<!\w)(?<!\w[-./\\,@:])(?<![^\WldcjmnstuLDCJMNSTU]['’])(?:{values})(?!\w|[-./\\,@:]\w)") if values else None
+        self._stays = re.compile(rf"(?<!\w)(?<!\w[-./\\,@])(?<!\d:)(?<![^\WldcjmnstuLDCJMNSTU]['’])(?:{values})(?!\w|[-./\\,@:]\w)") if values else None
         self._kept: dict[Block, list[Span]] = {}
         self.stayed: set[tuple[str, str]] = set()  # which setting, and what it left. The report only says how many
         self._shown: tuple[int, str, str] = (0, "", "")  # the same as one text, for shown_anyway
@@ -191,6 +191,10 @@ class Finder:
     def where_kept(self, text: str) -> list[tuple[int, int]]:
         """The places of the values that somebody chose to keep."""
         return [m.span() for m in self._stays.finditer(text)] if self._stays else []
+
+    def where_details_stay(self, text: str) -> list[tuple[int, int]]:
+        """The places of the amounts, dates and so on that stay because their kind was chosen."""
+        return [(span.start, span.end) for span in self._details_kept(text)]
 
     def _without_kept(self, text: str, spans: list[Span]) -> list[Span]:
         """A finding inside a value that stays is none. One that reaches out of it, like "Marie Roy" for "Marie", goes as a whole."""

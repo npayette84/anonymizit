@@ -508,6 +508,24 @@ def test_a_kept_amount_in_a_macro():
     assert '"$5,000"' in text and "5,100" not in text
 
 
+@pytest.mark.parametrize("keep, stays, goes", [
+    ({"amounts"}, ["$5,000 / $6,100"], ["$7,000", "7,250 / 8,250", "514 555 0142"]), ({"amounts", "cell-numbers"}, ["$5,000 / $6,100", "$7,000"], ["7,250 / 8,250", "514 555 0142"]),
+    ({"references"}, [], ["$5,000 / $6,100", "$7,000", "514 555 0142"]),
+])
+def test_amounts_kept_in_a_macro(keep, stays, goes):
+    settings = Settings(find_names=False, keep=keep)
+    code = "Sub Update()\n" + "".join(f'    MsgBox "{text}"\n' for text in stays + goes) + "End Sub\n"
+    data = vba_clean.clean_project(vba.write(vba.Project(1252, 1, "VBAProject", "", [], [vba.Module("Module1", vba.MODULE, code)])), Finder(settings), settings, Report())
+    text = vba.read(data).modules[0].code
+    assert all(f'"{value}"' in text for value in stays) and not any(f'"{value}"' in text for value in goes)
+
+
+def test_a_kept_value_right_after_its_label(tmp_path):
+    (tmp_path / "in.txt").write_text("Email:paul@quill.example\nAt 10:4500 and Email:anna@quill.example\n")
+    out = anonymize(tmp_path / "in.txt", tmp_path / "out.txt", find_names=False, keep_values=["paul@quill.example", "4500"]).output.read_text()
+    assert "Email:paul@quill.example" in out and "anna" not in out and "4500" not in out
+
+
 def test_a_part_of_a_kept_name_inside_a_word_of_a_macro():
     settings = Settings(find_names=False, keep_values=["Boreal Inc."])
     code = 'Sub Update()\n    MsgBox "Boreal Inc. paid"\n    x = "xborealx"\n    x = "myborealtotal"\n    myborealtotal = 2\nEnd Sub\n'

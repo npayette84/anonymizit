@@ -26,7 +26,7 @@ from ..sheets.words import DAY
 from ..spelling import fold, in_words, squashed
 from . import vba, vba_code, vba_forms, vba_order, vba_secrets
 from . import vba_about as about
-from .sheet_text import HEADER_CODES, says_nothing
+from .sheet_text import AMOUNT_AS_TEXT, HEADER_CODES, says_nothing
 from .vba_code import Around, Statement, Token
 from .vba_words import ENVIRONMENT, FOLDERS, KNOWN_FILES, LANGUAGE, PROGRAMS_INSIDE, is_constant, is_program_word
 
@@ -690,7 +690,10 @@ class Macros:
             return text
         if not any(c.isalpha() for c in text):  # "520,000.50" and "4500 1234 5678 9010"
             new = Outside.word(self.outside, text)
-            digits = sum(c.isdigit() for c in text) - sum(c.isdigit() for place in self.finder.where_kept(text) for c in text[slice(*place)])
+            stays = self.finder.where_kept(text)
+            if not (self.settings.hides("cell-numbers") and AMOUNT_AS_TEXT.fullmatch(text)):  # a number alone is treated like one in a cell
+                stays += self.finder.where_details_stay(text)
+            digits = sum(c.isdigit() and not any(start <= at < end for start, end in stays) for at, c in enumerate(text))
             many = new == text and digits >= 3 and (self.settings.hides("amounts", "numbers") or (self.settings.hide_details and digits > 6))
             return self._hide("NUMBER", text, "moved") if many else new
         new = about.FILE_INSIDE.sub(lambda m: m[0] if m[0].casefold() in KNOWN_FILES else self._folder(m[0]), text)
