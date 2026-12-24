@@ -27,7 +27,7 @@ from PIL import Image
 import anonymizit
 from anonymizit import Unsupported, anonymize
 from anonymizit.cli import main
-from anonymizit.engines import xls, xls_read
+from anonymizit.engines import cfb, xls, xls_copy, xls_read
 from anonymizit.sheets.formula import pieces, unquote_sheet
 
 OPTIONS = {"find_names": False, "ocr": False}
@@ -306,7 +306,7 @@ def test_a_picture_in_another_file_is_not_opened(tmp_path, to_xls, monkeypatch):
     monkeypatch.setattr(xls, "_convert", lambda data, folder: seen.append(data) or convert(data, folder))
     result = run(source)
     before, after = (xls.Container(data).read("workbook") for data in (source.read_bytes(), seen[0]))
-    assert len(seen) == 1 and before.count(b"\5\xc1") > after.count(b"\5\xc1") == 0 and len(seen[0]) == source.stat().st_size
+    assert len(seen) == 1 and before.count(b"\5\xc1") > after.count(b"\5\xc1") == 0
     assert says(result, "1 pictures stand in other files") and not holds(result.output, "private")
 
 
@@ -319,59 +319,217 @@ def settings(*pairs, version=3, more=NAME):
     return struct.pack("<HHI", len(pairs) << 4 | version, 0xF00B, len(listed + more)) + listed + more
 
 
-def cut(drawing, *kinds, at=(13, 40)):
-    ends = [0, *at, len(drawing)]
-    return b"".join(RECORD(kind, drawing[a:b]) for kind, a, b in zip(kinds, ends, ends[1:]))
+LINK = (0xC105, len(NAME))
+TEXT = lambda letters, looks: (0x1B6, struct.pack("<10xHH4x", letters, looks))  # noqa: E731
+MORE, OBJECT, CHART, END = 0x3C, (0x5D, bytes(26)), (old.BOF, struct.pack("<HH12x", 0x600, 0x20)), (old.EOF, b"")
+FOR_CHART = (0x5D, struct.pack("<HHHH18x", 0x15, 0x12, 5, 1))
+BLOCK, BLOCK_END, VIEW, VIEW_END = (0x1033, b""), (0x1034, b""), (0x1AA, bytes(64)), (0x1AB, b"\1\0")
 
 
-LINK, CHART = (0xC105, len(NAME)), RECORD(old.BOF, bytes(16)) + RECORD(0xEC, bytes(400)) + RECORD(old.EOF, b"")
+def hides(size=None):
+    """A part that says everything behind it is only its own content."""
+    return struct.pack("<HHI", 0, 0xF011, len(settings((0x0181, 7), LINK)) if size is None else size)
+
+
+def in_a_sheet(*rows, pictures=()):
+    """A whole workbook with these records in its sheet. Those without a kind are drawings."""
+    rows = [row if isinstance(row, tuple) else (0xEC, row) for row in rows]
+    return old.stream_by_hand(rows=rows, before_sheet=[(0xEB, one) for one in pictures])
+
+
+def around(*between, last=0xEC, at=20, first=()):
+    """A list of settings that is cut, with other records between its halves."""
+    listed = settings((0x0181, 7), LINK)
+    return in_a_sheet(*first, (0xEC, listed[:at]), *between, (last, listed[at:]))
+
+
 LINKED = {
-    "in one piece": RECORD(0xEC, settings(LINK)),
-    "in three pieces": cut(settings((0x0181, 7), LINK), 0xEC, 0x3C, 0x3C),
-    "in pieces of a selection": cut(settings((0x0181, 7), LINK), 0xEC, 0xED, 0xEC),
-    "behind an object": cut(settings((0x0181, 7), LINK), 0xEC, 0xEC, 0xEC).replace(RECORD(0xEC, b"")[:2], RECORD(0x5D, b"") + b"\x3c\0", 2),
-    "around a chart": RECORD(0xEC, settings((0x0181, 7), LINK)[:20]) + CHART + RECORD(0xEC, settings((0x0181, 7), LINK)[20:]),
-    "in a chart": RECORD(old.BOF, bytes(16)) + RECORD(0xEC, settings(LINK)) + RECORD(old.EOF, b""),
-    "another version": RECORD(0xEC, settings(LINK, version=0)),
-    "behind a wrong length": RECORD(0xEC, settings((0x8145, 0xFFFFFF), LINK)),
-    "in the background": RECORD(0xEC, settings((0xC187, len(NAME)))),
-    "for all shapes": RECORD(0xEB, struct.pack("<HHI", 15, 0xF000, 0) + settings(LINK)),
+    "in one piece": in_a_sheet(settings(LINK)),
+    "in two pieces": around(last=MORE),
+    "in pieces that cut the number": around(at=15),
+    "in pieces of a selection": around(last=0xED),
+    "behind an object": around(OBJECT, last=MORE),
+    "behind an old picture": around(OBJECT, (0x7F, struct.pack("<HHI", 9, 1, 3) + b"a"), (MORE, b"bc"), last=MORE),
+    "behind an empty text": around(TEXT(0, 0), last=MORE),
+    "behind a text": around(TEXT(3, 16), (MORE, b"\0abc"), (MORE, bytes(16)), last=MORE),
+    "behind a text without looks": around(TEXT(3, 0), (MORE, b"\0abc"), last=MORE),
+    "around a chart": around(FOR_CHART, CHART, (0xEC, settings((0x0181, 7), more=b"")), END, last=MORE),
+    "around a part of an older version": around((0x409, bytes(6)), END),
+    "around a part of the oldest version": around((0x09, bytes(4)), END),
+    "in a chart": in_a_sheet(CHART, settings(LINK), END),
+    "in the look of a chart": in_a_sheet(CHART, (0x1066, settings((0x0181, 7), LINK)[:20]), (0x1066, settings((0x0181, 7), LINK)[20:]), END),
+    "behind a wrong length": in_a_sheet(settings((0x8145, 0xFFFFFF), LINK)),
+    "with a number for no reason": in_a_sheet(settings(LINK, version=0)),
+    "in the background": in_a_sheet(settings((0xC187, len(NAME)))),
+    # What LibreOffice passes over must not hide what follows.
+    "behind the view of a person": around(first=[VIEW, hides(), VIEW_END]),
+    "behind the rest of an object": around(first=[OBJECT, (MORE, hides())]),
+    "behind the rest of an old picture": around(first=[(0x7F, bytes(8)), (MORE, hides())]),
+    "behind the rest of a text": around(first=[TEXT(0, 0), (MORE, hides())]),
+    "behind a selection": around(first=[(0xED, hides())]),
+    "in a block of a chart": in_a_sheet(CHART, BLOCK, hides(len(settings(LINK))), BLOCK_END, settings(LINK), END),
+    "behind the rest of another chart": around(first=[CHART, END, (MORE, hides())]),
+    "behind empty records": around(*[(0, b"")] * 7),
 }
 
 
 @pytest.mark.parametrize("where", LINKED)
 def test_no_setting_that_names_the_file_of_a_picture_is_left(where):
-    clean, count = xls_read.without_links(LINKED[where])
-    changed = [n for n, (a, b) in enumerate(zip(LINKED[where], clean)) if a != b]
-    assert count == 1 and len(clean) == len(LINKED[where]) and 0 < len(changed) <= 2
-    assert xls_read.without_links(clean) == (clean, 0)
+    copy = xls_copy.safe_copy(LINKED[where])
+    assert (copy.linked, copy.lost) == (1, 0) and len(copy.data) == len(LINKED[where])
+    listed = b"".join(data for kind, data in old.records(copy.data) if kind in {0xEC, 0xED, MORE, 0x1066})
+    assert b"\x05\xc1" not in listed and b"\x87\xc1" not in listed and hides()[:4] not in listed
+
+
+BROKEN = {
+    "a part that is too long": in_a_sheet(settings(LINK) + struct.pack("<HHI", 3, 0xF00A, 9)),
+    "bytes that belong to nothing": in_a_sheet(settings(LINK) + b"1234567"),
+    "more settings than there is room": in_a_sheet(struct.pack("<HHI", 0xFFF3, 0xF00B, 6) + bytes(6)),
+    "a group that says it is none": in_a_sheet(struct.pack("<HHI", 0, 0xF004, len(settings(LINK))) + settings(LINK)),
+    "a shape that says it is a group": in_a_sheet(struct.pack("<HHI", 15, 0xF00A, 0)),
+    "groups in groups without end": in_a_sheet(b"".join(struct.pack("<HHI", 15, 0xF003, 8 * n) for n in range(99, -1, -1))),
+    "a picture where none belongs": in_a_sheet(struct.pack("<HHI", 0x6E00, 0xF01E, 20) + bytes(20)),
+    "a rest that is missing": around((0x99, b""), last=0x99),
+    "a rest behind another record": around((0x99, b""), last=MORE),
+    "a text that is cut": around(TEXT(10, 0), (MORE, b"\0abc"), last=MORE),
+    "looks that are cut": around(TEXT(0, 16), (MORE, bytes(8)), last=MORE),
+    "a text in a short record": around((0x1B6, bytes(12)), last=MORE),
+    "an old picture that is too long": around(OBJECT, (0x7F, struct.pack("<HHI", 9, 1, 3)), (MORE, b"abcd"), last=MORE),
+}
+
+
+@pytest.mark.parametrize("what", BROKEN)
+def test_a_drawing_that_does_not_add_up_is_taken_out(what):
+    """Nobody can say how another program reads it."""
+    copy = xls_copy.safe_copy(BROKEN[what])
+    assert (copy.linked, copy.lost) == (0, 1) and len(copy.data) == len(BROKEN[what])
+    assert not {0xEC, 0xED} & {kind for kind, _ in old.records(copy.data)}
+
+
+@pytest.mark.parametrize("rows", [[VIEW], [VIEW, CHART, END, VIEW_END], [CHART, BLOCK, END], [CHART, BLOCK, CHART, END, BLOCK_END, END], [CHART]], ids=["a view", "a chart in a view", "a block", "a chart in a block", "a chart"])
+def test_a_sheet_that_ends_in_the_middle_of_something_is_refused(rows):
+    with pytest.raises(Unsupported, match="damaged"):
+        xls_copy.safe_copy(in_a_sheet(*rows))
+
+
+def test_sheets_that_lie_in_each_other_are_refused():
+    """What is put right in one of them would change the other."""
+    data = in_a_sheet()
+    at = data.index(struct.pack("<H", old.SHEET))
+    place, size = struct.unpack_from("<I", data, at + 4)[0], 4 + struct.unpack_from("<H", data, at + 2)[0]
+    row = data[at : at + 4] + struct.pack("<I", place + size) + data[at + 8 : at + size]
+    twice = data[:at] + row + row + data[at + size :]
+    with pytest.raises(Unsupported, match="damaged"):
+        xls_copy.safe_copy(twice)
+
+
+def test_the_first_part_must_be_the_list_of_sheets():
+    """LibreOffice would look for it further on, and read another one."""
+    data = bytearray(old.stream_by_hand())
+    for shape in (0x10, 0x20):
+        data[6] = shape
+        with pytest.raises(Unsupported, match="damaged"):
+            xls_copy.safe_copy(bytes(data))
+
+
+def stored(kind, content, elsewhere=0, name=0):
+    """The list of pictures, with one picture in it."""
+    blip = struct.pack("<HHI", kind << 4, 0xF01E, 17 + len(content)) + bytes(17) + content if content else b""
+    one = struct.pack("<20xII", len(blip), 1) + struct.pack("<IBBBB", elsewhere, 0, name, 0, 0) + blip
+    store = struct.pack("<HHI", 2, 0xF007, len(one)) + one
+    store = struct.pack("<HHI", 0x1F, 0xF001, len(store)) + store
+    return struct.pack("<HHI", 15, 0xF000, len(store)) + store
+
+
+PNG, SVG = b"\x89PNG\r\n\x1a\n" + b"dots" * 40, b'<svg xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="file:///home/someone/private.png"/></svg>' + b" " * 90
+
+
+def test_only_pictures_made_of_dots_reach_libreoffice():
+    """It would open the files that a drawing in a text names, and start other programs for some kinds."""
+    for kind, content in ((0x6E0, PNG), (0x46A, b"\xff\xd8\xff" + PNG), (0x6E4, b"II*\0" + PNG), (0x6E0, b"")):
+        data = in_a_sheet(pictures=[stored(kind, content)])
+        assert xls_copy.safe_copy(data) == xls_copy.Copy(data)
+    for kind, content in ((0x6E0, SVG), (0x46A, SVG), (0x7A8, SVG), (0x3D4, SVG), (0x216, PNG), (0x6E0, b"%!PS-Adobe-3.0 EPSF-3.0\n" + PNG), (0x6E0, b"short")):
+        copy = xls_copy.safe_copy(in_a_sheet(pictures=[stored(kind, content)]))
+        assert (copy.covered, copy.lost) == (1, 0) and b"private" not in copy.data and b"%!PS" not in copy.data and b"short" not in copy.data
+        assert (b"\x89PNG" in copy.data) == (content != b"short")
+    copy = xls_copy.safe_copy(in_a_sheet(pictures=[stored(0x6E0, PNG, elsewhere=77)]))  # it could point into another picture
+    assert copy.covered == 0 and struct.pack("<I", 77) not in copy.data and PNG in copy.data
+
+
+def test_a_picture_inside_the_settings_is_taken_out():
+    for key in (0xC104, 0xC186, 0x81C5):
+        copy = xls_copy.safe_copy(in_a_sheet(settings((key, len(SVG)), more=SVG)))
+        assert struct.pack("<H", key) not in copy.data and copy.lost == 0
+
+
+def test_a_background_is_only_kept_as_dots():
+    for shape, stays in ((9, True), (2, False), (14, False)):
+        data = in_a_sheet((0xE9, struct.pack("<HHI", shape, 1, 4) + b"abcd"))
+        assert (0xE9 in dict(old.records(xls_copy.safe_copy(data).data))) == stays
 
 
 def test_a_picture_in_the_file_is_not_missed():
     """Excel also writes where it came from. And in a picture, any bytes can look like a setting."""
-    assert xls_read.without_links(RECORD(0xEC, settings((0x4104, 1), LINK)))[1] == 0
-    stored = RECORD(0xEB, struct.pack("<HHI", 15, 0xF000, 0) + struct.pack("<HHI", 15, 0xF001, len(settings(LINK))) + settings(LINK))
-    assert xls_read.without_links(stored) == (stored, 0)
-
-
-def test_many_lists_with_the_same_end_take_no_time():
-    data = RECORD(0xEC, struct.pack("<HHI", 0xFFF3, 0xF00B, 8) * 1000)
-    start = time.process_time()
-    with pytest.raises(Unsupported, match="damaged"):
-        xls_read.without_links(data * 10)
-    assert time.process_time() - start < 20
+    assert xls_copy.safe_copy(in_a_sheet(settings((0x4104, 1), LINK))).linked == 0
+    data = in_a_sheet(pictures=[stored(0x6E0, PNG + settings(LINK))])
+    assert xls_copy.safe_copy(data).data == data
+    blob = in_a_sheet(settings((0xC3A9, len(settings(LINK))), more=settings(LINK)))  # a copy of the shape for newer programs
+    assert xls_copy.safe_copy(blob).data == blob
 
 
 @needs_libreoffice
-def test_a_stream_is_exchanged_in_its_place(workbook):
-    """Short streams stand together in a longer one."""
-    data = workbook([[f"Item {n}", 1000 + n] for n in range(300)]).read_bytes()
-    before = xls.Container(data)
-    streams = {name: before.read(name) for name in before._streams}
-    assert min(map(len, streams.values())) < 4096 < max(map(len, streams.values()))
-    for name in streams:
-        after = xls.Container(before.exchanged(name, streams[name][::-1]))
-        assert {n: after.read(n) for n in streams} == {**streams, name: streams[name][::-1]}
+def test_ordinary_shapes_stay(workbook):
+    def more(book, sheet):
+        chart = book.add_chart({"type": "column"})
+        chart.add_series({"values": "=Sheet1!$B$2:$B$3"})
+        sheet.insert_chart("H2", chart)
+        for n in range(150):  # so many that the drawing goes on behind texts
+            sheet.insert_textbox(20 + 3 * n, 8, f"Box {n} " + "a text " * 9)
+            sheet.write_comment(n, 5, f"Remark {n}")
+
+    data = xls.Container(workbook(more=more).read_bytes()).read("workbook")
+    assert xls_copy.safe_copy(data) == xls_copy.Copy(data)
+
+
+@pytest.mark.parametrize("data", [
+    in_a_sheet(*[settings(*[(0x0181, 7)] * 1300)] * 4000),
+    in_a_sheet(*[(old.BOF, b"")] * 60),
+    in_a_sheet(*[(0xEC, b"")] * 1_100_000),
+], ids=["settings", "parts", "pieces"])
+def test_a_hostile_drawing_takes_no_time(data):
+    start = time.process_time()
+    with pytest.raises(Unsupported, match="damaged"):
+        xls_copy.safe_copy(data)
+    assert time.process_time() - start < 20
+
+
+def test_whole_rows_lose_their_look_when_there_are_too_many():
+    """LibreOffice needs megabytes for each change."""
+    row = lambda n, look: (0x208, struct.pack("<HHHH4xHH", n, 0, 1, 300, 0x180 if look else 0x100, look))  # noqa: E731
+    few, many, one_look = (in_a_sheet(*rows) for rows in ([row(n, 17 * (n % 2)) for n in range(150)], [row(n, 17 * (n % 2)) for n in range(250)], [row(n, 17) for n in range(5000)]))
+    assert xls_copy.safe_copy(few) == xls_copy.Copy(few) and xls_copy.safe_copy(one_look) == xls_copy.Copy(one_look)
+    copy = xls_copy.safe_copy(many)
+    assert copy.plain_rows and all(data[12] == 0 for kind, data in old.records(copy.data) if kind == 0x208)
+
+
+@needs_libreoffice
+def test_only_the_workbook_reaches_libreoffice(workbook, monkeypatch):
+    """Not a second one for an older Excel, and not a Word file that somebody put into it."""
+    source = workbook()
+    streams = old.streams(source)
+    more = {"Book": old.stream_by_hand(987654, version=0x601), "MBD0001/WordDocument": b"private" * 900, "_SX_DB_CUR/0001": b"\x0a\0\0\0" * 9}
+    source.write_bytes(old.container({**streams, **more}))
+    seen, convert = [], xls._convert
+    monkeypatch.setattr(xls, "_convert", lambda data, folder: seen.append(data) or convert(data, folder))
+    result = run(source)
+    assert xls.Container(seen[0]).names == {"workbook", "_sx_db_cur", "_sx_db_cur/0001"} and cells(result)["D2"].value == "=C2-B2"
+
+
+def test_names_in_the_container_are_compared_letter_by_letter():
+    held = xls.Container(old.container({"Workbook": b"x", "_VBA_PROJECT_CUR/VBA/Maß": b"1", "_VBA_PROJECT_CUR/VBA/Mass": b"2", "Book/part": b"3"}))
+    assert held.read("_vba_project_cur/VBA/MAß")[:1] == b"1" and held.read("WORKBOOK")[:1] == b"x"
+    assert "book" in held and not held.has_stream("book")
 
 
 @needs_libreoffice
@@ -940,8 +1098,8 @@ REFUSED = {
         old.by_hand(rows=[(6, struct.pack("<HHHd6xH", 0, 1, 0, 1, 5) + b"\1\0\0\1\0"), (0x221, struct.pack("<HHBBHIH", 0, 65535, 1, 255, 0, 0, 3) + b"\x1e\1\0")]),
         "fill more than 1,000,000 cells",
     ),
-    "a second workbook under the older name": (old.container({"Workbook": old.streams_of(old.by_hand())["workbook"], "Book": old.streams_of(old.by_hand())["workbook"]}), "damaged"),
-    "two workbooks": (old.container({"Workbook": old.streams_of(old.by_hand())["workbook"], "WORKBOOK": b"x"}), "damaged"),
+    "links over a whole sheet": (old.by_hand(rows=[(0x1B8, struct.pack("<4H24x", 0, 65535, 0, 255))]), "fill more than 1,000,000 cells"),
+    "two workbooks": (old.container({"Workbook": old.stream_by_hand(), "WORKBOOK": b"x"}), "damaged"),
     "half a file": (old.by_hand()[:2000], "damaged"),
     "only the first bytes": (old.by_hand()[:60], "damaged"),
     "a zip that is no workbook": (b"PK\3\4" + bytes(100), "cannot be opened"),
@@ -1042,6 +1200,14 @@ def with_a_longer_table(data):
     data[76 : 76 + 109 * 4] = b"\xff" * (109 * 4)
     struct.pack_into("<II", data, 68, page, 1)
     return data, page
+
+
+def test_a_large_container_can_be_written():
+    """Above 7 MB and again above 15 MB it needs more pages for its table."""
+    for size in (6_900_000, 7_200_000, 16_000_000):
+        tree = {"Workbook": bytes(range(251)) * (size // 251), "_SX_DB_CUR": {"0001": b"x"}}
+        data = cfb.write(tree)
+        assert cfb.read(data) == tree and xls.Container(data).read("workbook") == tree["Workbook"]
 
 
 def test_the_container_of_a_large_file_is_read(tmp_path):

@@ -118,6 +118,10 @@ def formula(rows: list, row: int, column: int, tokens: bytes | None = None, show
 
 def by_hand(value: float = 5100, version: int = 0x600, kind: int = 0, before_sheet: list | None = None, name: str = "Workbook", rows: list | None = None) -> bytes:
     """The smallest workbook there is: one sheet with one number. No other program is needed to make it."""
+    return container({name: stream_by_hand(value, version, kind, before_sheet, rows)})
+
+
+def stream_by_hand(value: float = 5100, version: int = 0x600, kind: int = 0, before_sheet: list | None = None, rows: list | None = None) -> bytes:
     begin = lambda shape: (BOF, struct.pack("<HHHHII", version, shape, 0x0DBB, 0x07CC, 0, 6))  # noqa: E731
     sheet = [begin(0x10), (0x203, struct.pack("<HHHd", 0, 0, 0, value)), *(rows or []), (EOF, b"")]
-    return container({name: stream([begin(5), *(before_sheet or []), (SHEET, struct.pack("<IBBBB", 0, 0, kind, 5, 0) + b"Sheet"), (EOF, b""), *sheet])})
+    return stream([begin(5), *(before_sheet or []), (SHEET, struct.pack("<IBBBB", 0, 0, kind, 5, 0) + b"Sheet"), (EOF, b""), *sheet])

@@ -25,11 +25,13 @@ from ..sheets.book import Cell, Values
 from ..sheets.formula import Error, NotReadable, address, pieces, read_address, read_range
 from ..sheets.functions import FUNCTIONS
 from . import sheet
+from .cfb import write
 from .ole import MAGIC, Container
 from .ooxml import C, Package, R, local
 from .sheet_read import DATA_TABLE, MAIN, Reader, decoded, plain_text, reads_elsewhere, strings_part, take_out
 from .sheet_text import formula_places, owner_of
-from .xls_read import Name, OldBook, OldSheet, Place, has_macros, read_book, without_links
+from .xls_copy import safe_copy
+from .xls_read import Name, OldBook, OldSheet, Place, has_macros, read_book
 
 TIMEOUT = 600  # seconds. A large file needs one or two minutes on a slow computer
 _ON_A_MAC = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
@@ -434,12 +436,20 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     if has_macros(held):
         report.add(report.hidden_parts, "Macros")
         report.add(report.to_review, "This workbook had macros. They were taken out, so buttons and functions that need them no longer work.")
-    whole = held.read("workbook")
-    clean, linked = without_links(whole)
-    if linked:
-        report.add(report.to_review, f"{linked} pictures stand in other files, and this one only says where. They are gone.")
+    copy = safe_copy(held.read("workbook"))
+    if copy.linked:
+        report.add(report.to_review, f"{copy.linked} pictures stand in other files, and this one only says where. They are gone.")
+    if copy.lost:
+        report.add(report.to_review, f"{copy.lost} drawings with shapes, pictures or charts could not be read and are gone.")
+    if copy.covered:
+        report.add(report.to_review, f"{copy.covered} pictures are drawings like WMF or EMF, which can hold more files. They are covered, and cannot be kept.")
+    if copy.plain_rows:
+        report.add(report.to_review, "Many whole rows had a colour or format of their own. Only the cells that hold something still have it.")
+    # Nothing else goes along: not the files that somebody put into the workbook, and not a second workbook for Excel 95.
+    totals = {name.rpartition("/")[2].upper(): held.read(name) for name in held.names if re.fullmatch("_sx_db_cur/[0-9a-f]{4}", name) and held.has_stream(name)}
+    given = write({"Workbook": copy.data, "_SX_DB_CUR": totals} if totals else {"Workbook": copy.data})
     with tempfile.TemporaryDirectory(prefix="anonymizit-") as folder:
-        converted = _convert(held.exchanged("workbook", clean) if clean != whole else data, Path(folder))
+        converted = _convert(given, Path(folder))
         try:
             _compare(converted, old, report)
         except (NotReadable, KeyError, ValueError) as error:

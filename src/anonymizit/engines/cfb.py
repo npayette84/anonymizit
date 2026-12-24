@@ -225,14 +225,19 @@ def write(tree: Tree) -> bytes:
     unused = _ENTRY.pack(b"", 0, 0, 0, _NONE, _NONE, _NONE, b"", 0, 0, 0, 0, 0)
     first_entry = put(_padded(table, _SECTOR, unused) if len(table) % _SECTOR else table)
 
-    fats = 0
-    while fats * (_SECTOR // 4) < len(chain) + fats:
+    a_sector = _SECTOR // 4  # numbers in one
+    fats = more = 0  # sectors for the table, and sectors that say where the table is, when it is long
+    while fats * a_sector < len(chain) + fats + more:
         fats += 1
-    if fats > _HEADER_FATS:
-        raise Unsupported("the macros in this file are too large")
+        more = -(-max(0, fats - _HEADER_FATS) // (a_sector - 1))
     fat = [*range(len(chain), len(chain) + fats)]
-    chain += [_FAT] * fats
+    first_more = len(chain) + fats
+    chain += [_FAT] * fats + [_DIFAT] * more
     body.append(_padded(struct.pack(f"<{len(chain)}I", *chain), _SECTOR, b"\xff"))
-    header = MAGIC + bytes(16) + struct.pack("<HHHHH6xIIIIIIIII", 0x3E, 3, 0xFFFE, 9, 6, 0, fats, first_entry, 0, _CUTOFF, first_mini, minis, _END, 0)
-    header += struct.pack(f"<{_HEADER_FATS}I", *fat, *[_FREE] * (_HEADER_FATS - fats))
+    for number in range(more):
+        listed = fat[_HEADER_FATS + number * (a_sector - 1) :][: a_sector - 1]
+        follows = first_more + number + 1 if number + 1 < more else _END
+        body.append(struct.pack(f"<{a_sector}I", *listed, *[_FREE] * (a_sector - 1 - len(listed)), follows))
+    header = MAGIC + bytes(16) + struct.pack("<HHHHH6xIIIIIIIII", 0x3E, 3, 0xFFFE, 9, 6, 0, fats, first_entry, 0, _CUTOFF, first_mini, minis, first_more if more else _END, more)
+    header += struct.pack(f"<{_HEADER_FATS}I", *fat[:_HEADER_FATS], *[_FREE] * (_HEADER_FATS - len(fat[:_HEADER_FATS])))
     return header + b"".join(body)

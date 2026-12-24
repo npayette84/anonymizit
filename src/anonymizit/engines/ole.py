@@ -1,6 +1,6 @@
 """Reads the container that Office used before 2007: a small disk in one file, with folders and streams.
 
-A stream can be exchanged for another one of the same length. A file that points in circles or outside itself is damaged, and is refused.
+A file that points in circles or outside itself is damaged, and is refused.
 """
 
 from __future__ import annotations
@@ -13,6 +13,11 @@ MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _MARK = 0xFFFFFFFA  # this and larger numbers are marks, not sectors
 _STREAM, _ROOT = 2, 5
 _DEEPEST = 20  # folders in folders. Office needs four
+
+
+def _one_case(name: str) -> str:
+    """Office compares letter by letter, so ß and ss are two names."""
+    return "".join(c.upper().lower() if len(c.upper()) == 1 else c for c in name)
 
 
 class Container:
@@ -28,35 +33,19 @@ class Container:
             raise Unsupported("this file cannot be opened. It is damaged") from error
 
     def __contains__(self, name: str) -> bool:
-        return name.casefold() in self.names
+        return _one_case(name) in self.names
+
+    def has_stream(self, name: str) -> bool:
+        return _one_case(name) in self._streams
 
     def read(self, name: str) -> bytes:
-        start, size = self._streams[name.casefold()]
+        start, size = self._streams[_one_case(name)]
         try:
             small = size < self._cutoff
             found = self._chain(self._small if small else self._disk, self._small_table if small else self._table, start, 64 if small else self._sector, size)
         except (struct.error, IndexError, ValueError) as error:
             raise Unsupported("this file cannot be opened. It is damaged") from error
         return found[:size]
-
-    def exchanged(self, name: str, new: bytes) -> bytes:
-        """The whole file with another text of the same length in this stream."""
-        start, size = self._streams[name.casefold()]
-        if len(new) != size:
-            raise ValueError
-        out, small = bytearray(self._data), size < self._cutoff
-        table, step = (self._small_table, 64) if small else (self._table, self._sector)
-        holds = []  # the sectors in which the small ones stand
-        number = self._small_start
-        while small and number < _MARK and len(holds) * self._sector < len(self._small):
-            holds.append(number)
-            number = self._table[number]
-        for at in range(0, size, step):
-            place = (holds[start * 64 // self._sector] + 1) * self._sector + start * 64 % self._sector if small else (start + 1) * self._sector
-            piece = new[at : at + step]
-            out[place : place + len(piece)] = piece
-            start = table[start]
-        return bytes(out)
 
     def _open(self) -> None:
         data = self._data
@@ -120,7 +109,7 @@ class Container:
                 raise ValueError
             seen.add(number)
             length = struct.unpack_from("<H", entries, at + 64)[0]
-            name = folder + entries[at : at + max(0, min(length, 64) - 2)].decode("utf-16-le").casefold()
+            name = folder + _one_case(entries[at : at + max(0, min(length, 64) - 2)].decode("utf-16-le"))
             before, after, inside = struct.unpack_from("<III", entries, at + 68)
             waiting += [(before, folder), (after, folder), (inside, name + "/")]
             if name in self.names:  # nobody could say which one another program reads
