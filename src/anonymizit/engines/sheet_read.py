@@ -358,19 +358,24 @@ _DEEPEST = 10  # codes that only show up when other codes are read
 _CODE = re.compile(r"_x005[Ff]_|(?:_x(?!005[Ff])[0-9A-Fa-f]{4}_)+")
 
 
+# What is typed in a formula stays as it is, and so do the names that formulas use. sheet.py looks through their codes at the end.
+FORMULAS = {"f", "formula", "formula1", "formula2", "definedName", "calculatedColumnFormula", "totalsRowFormula"}
+
+
 def spell_out(package: Package) -> None:
     """A letter can be written as a code. From here on every text has its letters, so that all of the program reads the same."""
     for name, root in package.xml.items():
         if is_sheet_part(package, name):
             for element in root.iter(etree.Element):
-                if element.text and "_x" in element.text:
-                    element.text = _spelled(element.text)
+                kind = local(element)
+                if element.text and "_x" in element.text and kind not in FORMULAS:
+                    element.text = spelled(element.text)
                 for key, value in element.items():
-                    if "_x" in value:
-                        element.set(key, _spelled(value))
+                    if "_x" in value and kind not in {"definedName", "table"}:
+                        element.set(key, spelled(value))
 
 
-def _spelled(text: str) -> str:
+def spelled(text: str) -> str:
     """Line ends and tabs keep their codes, other signs that nobody sees go. Two codes together can be one sign. _x005F_ says that what follows is no code."""
     def letters(match: re.Match) -> str:
         if match[0].casefold() == "_x005f_":
@@ -393,4 +398,4 @@ def is_sheet_part(package: Package, name: str) -> bool:
     return root is not None and isinstance(root.tag, str) and root.tag.startswith(MAIN)
 
 
-__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "asks_a_pivot", "by_kind", "day_or_text", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "spell_out", "strings_part"]
+__all__ = ["DATA_TABLE", "FORMULAS", "MAIN", "Reader", "SheetPart", "Workbook", "asks_a_pivot", "by_kind", "day_or_text", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "spell_out", "spelled", "strings_part"]

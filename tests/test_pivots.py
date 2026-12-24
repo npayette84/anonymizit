@@ -101,7 +101,7 @@ def test_other_functions(go, function):
     assert go([[*row[:3], row[3] if row[3] == "Sales" else row[3] % 97 + 11, row[4]] for row in TABLE], Pivot(["Region"], [("Sales", function)])).pivots
 
 
-def test_two_pivot_tables_and_only_numbers(go):
+def test_two_pivot_tables_and_only_shown(go):
     assert len(go(TABLE, Pivot(["Client"], [SALES]), Pivot([], [SALES, COST], at=(3, 10))).pivots) == 2
 
 
@@ -845,9 +845,17 @@ def _through_libreoffice(folder, *files):
     return [target / file.name for file in files]
 
 
-def _numbers(path):
+def _shown(path):
+    """Each number with its place, and the labels of its line and of its column. LibreOffice has other words for the rest, and one more line above two kinds of sums."""
     sheet = openpyxl.load_workbook(path, data_only=True)["Report"]
-    return sorted(round(cell.value, 4) for row in sheet.iter_rows() for cell in row if isinstance(cell.value, int | float))
+    held = {(cell.row, cell.column): cell.value for row in sheet.iter_rows() for cell in row if cell.value is not None}
+    numbers = {place: round(value, 4) for place, value in held.items() if isinstance(value, int | float)}
+    top = min(row for row, column in numbers if column > 1) - 2  # what stands higher is a filter
+    labels = {place: re.findall(r"[A-Z]+_\d+", value) for place, value in held.items() if isinstance(value, str) and place[0] >= top}
+    of_line = lambda row, column: sorted(label for place, found in labels.items() if place[0] == row and 0 < column - place[1] < 7 for label in found)  # noqa: E731
+    above = lambda column: sorted(label for place, found in labels.items() if place[1] == column for label in found)  # noqa: E731
+    first = {column: min(row for row, other in numbers if other == column) for _, column in numbers}
+    return {(row - first[column], column): (value, of_line(row, column), above(column)) for (row, column), value in numbers.items()}
 
 
 @needs_libreoffice
@@ -866,13 +874,13 @@ def test_libreoffice_refreshes_the_result_to_the_same_numbers(tmp_path):
         held = parts(result)
         assert len([part for part in held if part.startswith("xl/pivotTables/p")]) == len(some)
         results.append(result)
-    wanted = [_numbers(result) for result in results]
+    wanted = [_shown(result) for result in results]
     for result in results:  # the numbers in the cells are taken away, so only a refresh can bring them back
         held = parts(result)
         held[REPORT] = re.sub(rb"<c r=\"\w+\"(?: s=\"\d+\")?><v>[^<]*</v></c>", b"", held[REPORT])
         held[REPORT] = re.sub(rb"</f><v>[^<]*</v>", b"</f>", held[REPORT])
         pack(result, held)
-    assert [_numbers(path) for path in _through_libreoffice(tmp_path, *results)] == wanted
+    assert [_shown(path) for path in _through_libreoffice(tmp_path, *results)] == wanted
 
 
 @needs_libreoffice
@@ -890,8 +898,8 @@ def test_pivot_tables_that_libreoffice_wrote(tmp_path):
         assert held.pivots, (source.name, out.report.to_review)
         assert not re.search("Zentrix|Marlow|Odonata|Quillfeather", held.text)
         results.append(out.output)
-    assert [_numbers(path) for path in _through_libreoffice(tmp_path, *results)] == [_numbers(path) for path in results]
-    assert _numbers(results[0]) != _numbers(sources[0])
+    assert [_shown(path) for path in _through_libreoffice(tmp_path, *results)] == [_shown(path) for path in results]
+    assert _shown(results[0]) != _shown(sources[0])
 
 
 @pytest.mark.parametrize("layout", ["compact", "tabular"])
