@@ -30,7 +30,7 @@ class Settings:
     # Names that must always go. "Boreal Freight Inc | Boreal | BFI" lists aliases of one name.
     # Prefix with "person:", "product:" or "address:" when it is not a company.
     known_names: list[str] = field(default_factory=list)
-    # Use Presidio and spaCy for names nobody listed. "auto" uses them when installed.
+    # Use Presidio, spaCy and GLiNER for names nobody listed. "auto" uses what is installed. GLiNER also finds job titles.
     find_names: str | bool = "auto"
     # Read text inside pictures and scanned pages. "auto" uses OCR when installed.
     ocr: str | bool = "auto"
