@@ -407,7 +407,7 @@ def _seed(package: Package) -> bytes:
     return found.digest()
 
 
-def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report) -> None:
+def run(source: Path, target: Path, finder: Finder, settings: Settings, report: Report, seed: bytes | None = None) -> None:
     package = open_clean(source, ".xlsx", report)
     hidden.clean_properties(package, report)
     package.tidy()
@@ -428,7 +428,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     texts.settle([block.text for block in shown.blocks()])
     texts.rename()
 
-    planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", _seed(package))
+    planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", seed or _seed(package))
     codes = _codes(workbook, texts)
     texts.renumber(_new_codes(set(codes.values()), planner))
     if settings.hide_details:
