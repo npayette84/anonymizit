@@ -10,6 +10,7 @@ This is a part of a larger plan. Documents, workbooks and videos work today. Ful
 |---|---|
 | Names of people, companies, places and products, emails, phones, addresses, ID and card numbers | Always replaced |
 | Job titles, amounts, percentages, dates, contract and file numbers, headcounts, any other number that could be traced | Replaced, unless you pass `--keep-details` |
+| Macros in an Excel workbook | Kept, without comments. Names, passwords, paths and amounts in the code are replaced. Or taken out with `--macros remove` |
 | Numbers in an Excel workbook | Moved. The gaps between them that the workbook compares, like budget against actual, stay exact, and so do the formulas |
 | Logos and other pictures | Always covered. A harmless picture can be kept after a person looks at it |
 | Author, comments, tracked changes, hidden text, attachments, links, GPS position and other hidden parts | Always removed |
@@ -67,6 +68,24 @@ Names get labels, and each typed amount gets another amount in its place. The fo
 
 A gap is a real number. Somebody who knows one real amount in a table can add the gaps to it and work out the others. And when a gap is the same share of every amount, like a raise of 3% for everybody, the gap alone gives the amounts away. The report warns about that.
 
+### Workbooks with macros
+
+```bash
+anonymizit tool.xlsm -o out/tool-clean.xlsm --name "Boreal Freight Demo Inc." --review private/
+```
+
+No macro is ever run. The code is read as text, cleaned, and written into a new file. The compiled copies that Excel keeps beside the code are left out, because they still hold the old text. Excel makes new ones when it opens the file.
+
+- **Names** get the same labels as in the cells, so `Worksheets("Boreal")` and `Case "Boreal"` still find what they look for. A macro, variable, module or sheet with a name in it, like `ImportBorealBudget`, is called `Name_1` everywhere: in the code, in formulas and behind buttons.
+- **Passwords, keys, users, servers, folders and files** get labels too. The macros need yours back before they can open anything. The report says on which lines.
+- **Comments** are all taken out. No macro needs them, and they say who wrote what, for whom and when, in words that no check can be sure about.
+- **Numbers** of 100 and more, and numbers with decimals, count as amounts. One that also stands in a cell gets the new number of that cell. Any other becomes another number, in the same order, so that limits still come one after the other. These stay, and the report lists their lines: rows, columns, colours, sizes, loops, error numbers, limits of Excel, years, dates that are no birthday, rates below 2, and numbers that a cell still shows. Whole numbers below 100 stay and are only counted.
+- **Forms** (UserForms) are taken out. An empty class with the same name stays, so that the other macros still start. Buttons become plain shapes with the same text and the same macro.
+
+`--macros remove` takes the macros out and writes an `.xlsx` file.
+
+The results were read with two other programs and loaded in LibreOffice. **They were not opened in Excel itself.** Open the copy, choose Debug and Compile in the editor, and try the macros you need.
+
 ### Videos
 
 ```bash
@@ -104,6 +123,7 @@ print(result.report.as_text())
 | `keep_pictures` | `--keep-picture` | none |
 | `review_folder` | `--review` | none |
 | `gaps`: `compared` or `all` | `--gaps` | `compared` |
+| `macros`: `clean` or `remove` | `--macros` | `clean` |
 | `voice`: `mute` or `mask` | `--voice` | `mute` |
 | `faces`: `blur` or `box` | `--faces` | `blur` |
 | `logos` | `--logo` | none |
@@ -168,13 +188,13 @@ No tool finds everything. A person has to look at each result before it is share
 - **Hidden slides** stay in PowerPoint files. Their text is cleaned like the rest, and the report says how many there are.
 - **Codes:** QR codes and the usual barcodes are found. Rarer ones, like Data Matrix and Aztec, are not looked for.
 - **PDF:** digital signatures, handwriting on top of a page, bookmark actions and accessibility tags are dropped. A page that cannot be edited safely becomes a picture, and the report names it.
-- **Refused with a message:** password-protected files, macros, ActiveX, video or sound inside a document, XFA forms, text in letters it cannot read, Word, PowerPoint and Excel files with more than 40 MB of text inside, and other file types.
+- **Refused with a message:** password-protected files, macros and ActiveX in Word and PowerPoint, video or sound inside a document, XFA forms, text in letters it cannot read, Word, PowerPoint and Excel files with more than 40 MB of text inside, and other file types.
 - **Languages:** English and French only.
 
 ### Limits of workbooks
 
 - **Taken out:** pivot tables, slicers, comments, links to other files, scenarios, queries, and the notes that Excel keeps about earlier versions. A formula that reads another file becomes the value it showed.
-- **Refused with a message:** `.xls`, `.xlsm`, `.xlsb`, OpenDocument and Numbers files, and workbooks with macros. Save them as `.xlsx` without macros first.
+- **Refused with a message:** `.xls`, `.xlsb`, templates, OpenDocument and Numbers files. Save them as `.xlsx`, or as `.xlsm` when they have macros. Also workbooks with a sheet of Excel 4 macros or a dialog sheet.
 - **Amounts inside formulas,** like `=B2+5000` or `=IF(C2>100000,...)`, stay, because formulas are not changed. So do amounts in rules for colours and in lists to choose from. The report says where.
 - **A price that a gap hangs on:** twelve counted at one price, less ten in the books at the same price, only stays exact when the price stays real. Then the quantities move instead, and the report lists the price.
 - **Typed results of another kind,** like hours × price less a discount, are not recognized. They move on their own, no longer fit, and a careful reader could use them to work out real amounts. Read tables without formulas with that in mind.
@@ -183,6 +203,15 @@ No tool finds everything. A person has to look at each result before it is share
 - **Round numbers:** amounts in round thousands move by round thousands, so fewer shifts are possible. Do not share many cleaned versions of one workbook: together they say more than one.
 - **Labels in a sheet with one name to a cell** are found by the head of the column, like "Client" or "Fournisseur". Under a head nobody expects, a name of ordinary words can stay.
 - **Functions:** about 100 are worked out here. Cells with other functions are left empty until Excel opens the file, and the report counts them.
+
+### Limits of macros
+
+- **Taken out, and in the report:** forms with their fields and pictures, ActiveX controls, lists and tick boxes on sheets, buttons in the ribbon, digital signatures, the password of the project, and references to other workbooks or to libraries that are not on a short list of common ones. Lines that use a form or a control are listed, and they do nothing useful any more.
+- **Names nobody listed** are harder to find in code than in a sentence. Put the names you know on your list. Without the language models, a macro called `CopyDupuisSheet` keeps its name when nobody listed Dupuis.
+- **A name in pieces** is found when the pieces stand together, like `"Bor" & "eal"`, `Chr(66) & "oreal"` or `Array("Bor", "eal")`. It is not found when the pieces are kept in different lines, or worked out while the macro runs. Long rows of letters and digits that nobody can read are replaced as a whole.
+- **Numbers** are judged by the words around them. A limit in a loop or a size can be changed by mistake, and an amount below 100, or one that looks like a year or a row, can stay. Colours and codes written like `&HFF00` stay too.
+- **What the code does** stays. A formula for a price or a bonus still shows how it is worked out, with other amounts.
+- **Texts for other programs,** like columns of a database or keys in a settings file, can get a label and then no longer match.
 
 ### Limits of videos
 

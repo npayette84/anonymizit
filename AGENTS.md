@@ -15,6 +15,7 @@ If you cannot do a step, such as resolving a thread or merging, say which one an
   - `ooxml.py` opens Word, PowerPoint and Excel files and keeps only the kinds of parts on its list. `office_hidden.py` takes out what no reader sees. `format_words.py` lists the words of the file format, which are never names.
   - `pdf_read.py` finds out which instruction draws each letter, `pdf_text.py` writes the page without some of them, `pdf_fonts.py` builds the fonts without theirs, `pdf_hidden.py` takes out what is behind the pages and looks at the result.
   - `sheet_read.py` reads a workbook, `sheet_hidden.py` takes out what is behind the cells, `sheet_text.py` writes names and formulas, `sheet_charts.py` the copies of cells inside charts.
+  - `sheet_macros.py` ties the macros of a workbook to its cells, shapes and buttons. `vba_clean.py` cleans the code: names, texts, numbers. `vba_about.py` says what a text or a number in the code is there for, `vba_code.py` cuts the code into pieces, `vba_forms.py` is for forms and controls that are gone, `vba_words.py` lists the words of the language and of Excel. `vba.py` reads a project and writes a new one, `cfb.py` does the same for the kind of file it sits in. None of them ever runs a macro.
 - `src/anonymizit/sheets/`: the numbers of a workbook. It knows nothing about files.
   - `formula.py` reads a formula, `book.py` and `functions.py` work it out, `follow.py` says by how much a cell moves when a typed number moves.
   - `infer.py` finds totals and differences that somebody typed. `plan.py` picks the gaps that stay and the numbers that move, and `shifts.py` solves that with fractions.
@@ -22,4 +23,5 @@ If you cannot do a step, such as resolving a thread or merging, say which one an
 - `src/anonymizit/spelling.py`: finds a known name that is written another way. `codes.py`: QR codes and barcodes.
 - `src/anonymizit/screen.py`, `faces.py`, `tracks.py`, `sound.py`: the parts of the video engine.
 - `tests/test_leaks.py` and `tests/test_sheet_leaks.py`: every leak that was found once. A new one gets a test here with its fix.
+- `tests/test_macros.py`: the same for macros. `tests/projects.py` builds the macros of invented workbooks, with the leftovers of Excel in them, and reads results with code of its own.
 - `tests/documents.py`: makes the test documents and accepts new results.
