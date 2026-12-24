@@ -305,20 +305,61 @@ def test_a_picture_in_another_file_is_not_opened(tmp_path, to_xls, monkeypatch):
     seen, convert = [], xls._convert
     monkeypatch.setattr(xls, "_convert", lambda data, folder: seen.append(data) or convert(data, folder))
     result = run(source)
-    assert len(seen) == 1 and name not in seen[0] and len(seen[0]) == source.stat().st_size
+    before, after = (xls.Container(data).read("workbook") for data in (source.read_bytes(), seen[0]))
+    assert len(seen) == 1 and before.count(b"\5\xc1") > after.count(b"\5\xc1") == 0 and len(seen[0]) == source.stat().st_size
     assert says(result, "1 pictures stand in other files") and not holds(result.output, "private")
 
 
-def test_the_name_of_a_picture_that_is_cut_by_records():
-    name = "/home/someone/private.png\0".encode("utf-16-le")
-    settings = struct.pack("<HIHIHI", 0x0181, 7, 0xC105, len(name), 0xC380, 4) + name + b"a\0b\0"
-    drawing = struct.pack("<HHI", 3 << 4 | 3, 0xF00B, len(settings)) + settings
-    parts_of_it = [drawing[:13], drawing[13:40], drawing[40:]]
-    stream = b"".join(struct.pack("<HH", kind, len(part)) + part for kind, part in zip((0xEC, 0x3C, 0x3C), parts_of_it))
-    clean, count = xls_read.without_links(stream)
-    after = clean[4:17] + clean[21:48] + clean[52:]
-    assert count == 1 and after == drawing.replace(name, bytes(len(name)))
+NAME = "/home/someone/private.png\0".encode("utf-16-le")
+RECORD = lambda kind, data: struct.pack("<HH", kind, len(data)) + data  # noqa: E731
+
+
+def settings(*pairs, version=3, more=NAME):
+    listed = b"".join(struct.pack("<HI", *pair) for pair in pairs)
+    return struct.pack("<HHI", len(pairs) << 4 | version, 0xF00B, len(listed + more)) + listed + more
+
+
+def cut(drawing, *kinds, at=(13, 40)):
+    ends = [0, *at, len(drawing)]
+    return b"".join(RECORD(kind, drawing[a:b]) for kind, a, b in zip(kinds, ends, ends[1:]))
+
+
+LINK, CHART = (0xC105, len(NAME)), RECORD(old.BOF, bytes(16)) + RECORD(0xEC, bytes(400)) + RECORD(old.EOF, b"")
+LINKED = {
+    "in one piece": RECORD(0xEC, settings(LINK)),
+    "in three pieces": cut(settings((0x0181, 7), LINK), 0xEC, 0x3C, 0x3C),
+    "in pieces of a selection": cut(settings((0x0181, 7), LINK), 0xEC, 0xED, 0xEC),
+    "behind an object": cut(settings((0x0181, 7), LINK), 0xEC, 0xEC, 0xEC).replace(RECORD(0xEC, b"")[:2], RECORD(0x5D, b"") + b"\x3c\0", 2),
+    "around a chart": RECORD(0xEC, settings((0x0181, 7), LINK)[:20]) + CHART + RECORD(0xEC, settings((0x0181, 7), LINK)[20:]),
+    "in a chart": RECORD(old.BOF, bytes(16)) + RECORD(0xEC, settings(LINK)) + RECORD(old.EOF, b""),
+    "another version": RECORD(0xEC, settings(LINK, version=0)),
+    "behind a wrong length": RECORD(0xEC, settings((0x8145, 0xFFFFFF), LINK)),
+    "in the background": RECORD(0xEC, settings((0xC187, len(NAME)))),
+    "for all shapes": RECORD(0xEB, struct.pack("<HHI", 15, 0xF000, 0) + settings(LINK)),
+}
+
+
+@pytest.mark.parametrize("where", LINKED)
+def test_no_setting_that_names_the_file_of_a_picture_is_left(where):
+    clean, count = xls_read.without_links(LINKED[where])
+    changed = [n for n, (a, b) in enumerate(zip(LINKED[where], clean)) if a != b]
+    assert count == 1 and len(clean) == len(LINKED[where]) and 0 < len(changed) <= 2
     assert xls_read.without_links(clean) == (clean, 0)
+
+
+def test_a_picture_in_the_file_is_not_missed():
+    """Excel also writes where it came from. And in a picture, any bytes can look like a setting."""
+    assert xls_read.without_links(RECORD(0xEC, settings((0x4104, 1), LINK)))[1] == 0
+    stored = RECORD(0xEB, struct.pack("<HHI", 15, 0xF000, 0) + struct.pack("<HHI", 15, 0xF001, len(settings(LINK))) + settings(LINK))
+    assert xls_read.without_links(stored) == (stored, 0)
+
+
+def test_many_lists_with_the_same_end_take_no_time():
+    data = RECORD(0xEC, struct.pack("<HHI", 0xFFF3, 0xF00B, 8) * 1000)
+    start = time.process_time()
+    with pytest.raises(Unsupported, match="damaged"):
+        xls_read.without_links(data * 10)
+    assert time.process_time() - start < 20
 
 
 @needs_libreoffice
@@ -899,6 +940,8 @@ REFUSED = {
         old.by_hand(rows=[(6, struct.pack("<HHHd6xH", 0, 1, 0, 1, 5) + b"\1\0\0\1\0"), (0x221, struct.pack("<HHBBHIH", 0, 65535, 1, 255, 0, 0, 3) + b"\x1e\1\0")]),
         "fill more than 1,000,000 cells",
     ),
+    "a second workbook under the older name": (old.container({"Workbook": old.streams_of(old.by_hand())["workbook"], "Book": old.streams_of(old.by_hand())["workbook"]}), "damaged"),
+    "two workbooks": (old.container({"Workbook": old.streams_of(old.by_hand())["workbook"], "WORKBOOK": b"x"}), "damaged"),
     "half a file": (old.by_hand()[:2000], "damaged"),
     "only the first bytes": (old.by_hand()[:60], "damaged"),
     "a zip that is no workbook": (b"PK\3\4" + bytes(100), "cannot be opened"),
@@ -940,14 +983,19 @@ def small_files_that_ask_for_much():
     yield "the same table", bytes(data)
     yield "folders in folders", old.container({"Workbook": b"x", "/".join("abcdefghijklmnopqrstuvwxyz"): b"x"})
     begin = struct.pack("<HHHHHHII", old.BOF, 16, 0x600, 0x10, 0x0DBB, 0x07CC, 0, 6)
-    sheet = begin + struct.pack("<HHHHHdHH", 0x203, 14, 0, 0, 0, 5100, old.EOF, 0)
+    sheet = begin + struct.pack("<HHHHHd", 0x203, 14, 0, 0, 0, 5100) * 20 + struct.pack("<HH", old.EOF, 0)
     head = begin[:6] + b"\5\0" + begin[8:]
-    named = struct.pack("<HHIBBBB", old.SHEET, 13, len(head) + 2 * 17 + 4, 0, 0, 5, 0) + b"Sheet"
-    yield "the same sheet", old.container({"Workbook": head + named * 2 + struct.pack("<HH", old.EOF, 0) + sheet})
+    named = struct.pack("<HHIBBBB", old.SHEET, 13, len(head) + 400 * 17 + 4, 0, 0, 5, 0) + b"Sheet"
+    yield "the same sheet", old.container({"Workbook": head + named * 400 + struct.pack("<HH", old.EOF, 0) + sheet})
+    inside = struct.pack("<HH", 0x3C, len(sheet)) + sheet
+    listed = lambda place: struct.pack("<HHIBBBB", old.SHEET, 13, place, 0, 0, 5, 0) + b"Sheet"  # noqa: E731
+    place = len(head) + 20 * 17 + 4
+    many = b"".join(begin + struct.pack("<HH", 0x3C, 8000) for _ in range(20))
+    yield "sheets in sheets", old.container({"Workbook": head + b"".join(listed(place + 24 * n) for n in range(20)) + struct.pack("<HH", old.EOF, 0) + many + inside * 400})
     yield "a text without end", old.by_hand(rows=[(6, struct.pack("<HHH6xH6xH", 0, 1, 0, 0xFFFF, 0)), (0x207, b"\1\0\0a"), *[(0x3C, b"\0" + b"a" * 8000)] * 5])
 
 
-@pytest.mark.parametrize("name", ["the same table", "folders in folders", "the same sheet", "a text without end"])
+@pytest.mark.parametrize("name", ["the same table", "folders in folders", "the same sheet", "sheets in sheets", "a text without end"])
 def test_a_small_file_does_not_fill_the_memory(name):
     with pytest.raises(Unsupported, match="damaged"):
         xls_read.read_book(xls.Container(dict(small_files_that_ask_for_much())[name]))

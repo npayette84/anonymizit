@@ -434,11 +434,12 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     if has_macros(held):
         report.add(report.hidden_parts, "Macros")
         report.add(report.to_review, "This workbook had macros. They were taken out, so buttons and functions that need them no longer work.")
-    clean, linked = without_links(held.read("workbook"))
+    whole = held.read("workbook")
+    clean, linked = without_links(whole)
     if linked:
         report.add(report.to_review, f"{linked} pictures stand in other files, and this one only says where. They are gone.")
     with tempfile.TemporaryDirectory(prefix="anonymizit-") as folder:
-        converted = _convert(held.exchanged("workbook", clean) if linked else data, Path(folder))
+        converted = _convert(held.exchanged("workbook", clean) if clean != whole else data, Path(folder))
         try:
             _compare(converted, old, report)
         except (NotReadable, KeyError, ValueError) as error:

@@ -30,8 +30,10 @@ _FILES, _SHEETS_READ = 0x1AE, 0x17  # which files the formulas read, this one to
 _SHARED = 0x4BC  # one formula for many cells
 _CELLS, _CHART = 0x10, 0x20
 _DELETED, _WITH_SHEET = {0x2A, 0x2B, 0x3C, 0x3D}, {0x3A, 0x3B}  # signs for cells that are gone, and for cells that are named with their sheet
-_DRAWINGS = {0xEB, 0xEC}
-_SETTINGS_LIST = re.compile(rb"(?s)(?=[\x03\x13\x23\x33\x43\x53\x63\x73\x83\x93\xa3\xb3\xc3\xd3\xe3\xf3].(?:\x0b\xf0|[\x21\x22]\xf1)....)")  # of a shape
+_PICTURES, _SHAPES, _OBJECT = 0xEB, {0xEC, 0xED}, 0x5D
+_PICTURE_STORE = 0xF001
+_MOST_SETTINGS = 5_000_000  # A hostile file could have lists inside lists
+_SETTINGS_LIST = re.compile(rb"(?s)(?=..(?:\x0b\xf0|[\x21\x22]\xf1)....)")  # of a shape
 _PICTURE_FILES = {0x105, 0x187, 0x1C6}  # settings with the file of a picture: in the shape, its background or its line
 _MOST_FILLED = 1_000_000  # cells that formulas fill by themselves. LibreOffice takes gigabytes for more, from a file of a few bytes
 _LONGEST = 32_767  # letters in a cell
@@ -86,46 +88,71 @@ class OldBook:
 
 
 def without_links(data: bytes) -> tuple[bytes, int]:
-    """The workbook without the places of pictures that stand in other files, and how many there were. LibreOffice would open them."""
-    out, count, seen = bytearray(data), 0, set()
-    starts = [0]
+    """The workbook without the settings that name the file of a picture, and how many pictures only had that. LibreOffice would open these files."""
+    out, count, seen, starts, most = bytearray(data), 0, set(), [0], [_MOST_SETTINGS]
     while starts:
-        at, drawing, where, before = starts.pop(), bytearray(), [], 0
+        at, before = starts.pop(), 0
+        shapes, pictures = [_Pieces()], _Pieces()  # a chart in a sheet has shapes of its own
         while at not in seen and at + 4 <= len(data):
             seen.add(at)
             kind, size = struct.unpack_from("<HH", data, at)
             if kind == _SHEET and size >= 4 and at + 8 <= len(data):
                 starts.append(struct.unpack_from("<I", data, at + 4)[0])
-            if kind in _DRAWINGS or (kind == _MORE and before in _DRAWINGS):  # a drawing is cut into records anywhere
-                where.append((len(drawing), at + 4))
-                drawing += data[at + 4 : at + 4 + size]
-                kind = 0xEC
-            before = kind
+            if kind == _BOF:
+                shapes.append(_Pieces())
+            elif kind == _EOF and len(shapes) > 1:
+                count += shapes.pop().without_files(out, most)
+            elif kind in _SHAPES or (kind == _MORE and before in {*_SHAPES, _OBJECT}):
+                shapes[-1].add(data, at + 4, size)
+            elif kind == _PICTURES or (kind == _MORE and before == _PICTURES):
+                pictures.add(data, at + 4, size)
+            before = kind if kind != _MORE else before
             at += 4 + size
-        for start, length in _linked_pictures(drawing):
-            count += 1
-            for place in range(start, start + length):
-                begin, held = where[bisect_right(where, (place, len(data))) - 1]
-                out[held + place - begin] = 0
+        for one in shapes:
+            count += one.without_files(out, most)
+        for start, end in pictures.usual_settings():
+            count += pictures.without_files(out, most, start, end)
     return bytes(out), count
 
 
-def _linked_pictures(drawing: bytes) -> Iterator[tuple[int, int]]:
-    """Where a drawing names the file of a picture, and how long that name is. Shapes have lists of settings, with the long ones behind the list."""
-    most = 5_000_000  # settings. A hostile file could have lists inside lists
-    for found in _SETTINGS_LIST.finditer(drawing):
-        at, count = found.start(), struct.unpack_from("<H", drawing, found.start())[0] >> 4
-        behind = at + 8 + 6 * count
-        if behind > len(drawing):
-            continue
-        most -= count
-        if most < 0:
-            raise Unsupported("this file cannot be opened. It is damaged")
-        for key, size in struct.iter_unpack("<HI", drawing[at + 8 : behind]):
-            if key & 0x8000:
-                if key & 0x3FFF in _PICTURE_FILES and any(drawing[behind : behind + size]):
-                    yield behind, min(size, len(drawing) - behind)
-                behind += size
+class _Pieces:
+    """A drawing is cut into records, anywhere. This is the whole of it, and where each piece stands."""
+
+    def __init__(self) -> None:
+        self.data, self.where = bytearray(), []
+
+    def add(self, data: bytes, at: int, size: int) -> None:
+        self.where.append((len(self.data), at))
+        self.data += data[at : at + size]
+
+    def without_files(self, out: bytearray, most: list[int], start: int = 0, end: int | None = None) -> int:
+        """A shape has lists of settings: a number and four bytes for each. The number of one that names a file becomes one that means nothing."""
+        count = 0
+        for found in _SETTINGS_LIST.finditer(self.data, start, len(self.data) if end is None else end):
+            at, listed = found.start() + 8, struct.unpack_from("<H", self.data, found.start())[0] >> 4
+            most[0] -= listed
+            if most[0] < 0:
+                raise Unsupported("this file cannot be opened. It is damaged")
+            held = dict(reversed([(key & 0x3FFF, (n, value)) for n, (key, value) in enumerate(struct.iter_unpack("<HI", self.data[at : at + min(listed, (len(self.data) - at) // 6) * 6]))]))
+            keys = [key for key in _PICTURE_FILES if key in held]
+            if keys:
+                for n in range(min(listed, (len(self.data) - at) // 6)):
+                    if struct.unpack_from("<H", self.data, at + 6 * n)[0] & 0x3FFF in _PICTURE_FILES:
+                        for place, value in ((at + 6 * n, 0x30), (at + 6 * n + 1, 0xC1)):
+                            begin, stands = self.where[bisect_right(self.where, (place, len(out))) - 1]
+                            out[stands + place - begin] = value
+                # The setting before it is the picture itself, when it is in the file. Then the other one only says where it came from.
+                count += any(held.get(key - 1, (0, 0))[1] == 0 for key in keys)
+        return count
+
+    def usual_settings(self) -> Iterator[tuple[int, int]]:
+        """Beside the pictures of the whole workbook stand settings for all shapes. In the pictures themselves anything can look like one."""
+        at = 8
+        while at + 8 <= len(self.data):
+            kind, size = struct.unpack_from("<HI", self.data, at + 2)
+            if kind != _PICTURE_STORE:
+                yield at, min(at + 8 + size, len(self.data))
+            at += 8 + size
 
 
 def has_macros(held: Container) -> bool:
@@ -133,6 +160,8 @@ def has_macros(held: Container) -> bool:
 
 
 def read_book(held: Container) -> OldBook:
+    if "workbook" in held and "book" in held and held.read("book")[4:6] == b"\0\6":  # Excel 97 could write one for itself and one for Excel 95, but not two for itself
+        raise Unsupported("this file cannot be opened. It is damaged")
     if "workbook" not in held:
         if "encryptedpackage" in held:
             raise Unsupported("this file is protected by a password. Take the password off and try again")
@@ -145,13 +174,17 @@ def read_book(held: Container) -> OldBook:
         raise Unsupported("this file cannot be opened. It is damaged") from error
 
 
-def _records(data: bytes, at: int):
-    """From the beginning of one part to its end. Of a chart inside a sheet, which is a part of its own, only the beginning."""
+def _records(data: bytes, at: int, left: list[int]):
+    """From the beginning of one part to its end. Of a chart inside a sheet, which is a part of its own, only the beginning.
+
+    left holds how many bytes may still be read. Parts that lie in each other would need more than the file has.
+    """
     depth = 0
     while True:
         kind, size = struct.unpack_from("<HH", data, at)
         body = data[at + 4 : at + 4 + size]
-        if len(body) < size or (not depth and kind != _BOF):
+        left[0] -= 4 + size
+        if len(body) < size or left[0] < 0 or (not depth and kind != _BOF):
             raise ValueError
         depth += (kind == _BOF) - (kind == _EOF)
         if not depth:
@@ -165,7 +198,8 @@ def _records(data: bytes, at: int):
 
 def _book(data: bytes) -> OldBook:
     book, places, texts, names, links, before = OldBook([]), [], [], [], _Links(), 0
-    for kind, body in _records(data, 0):
+    left = [len(data)]
+    for kind, body in _records(data, 0, left):
         if kind == _BOF and struct.unpack_from("<H", body)[0] != 0x600:
             raise Unsupported("this workbook was saved by Excel 95 or older. Open it in Excel, save it as .xlsx and try again")
         if kind == _PASSWORD:
@@ -195,13 +229,11 @@ def _book(data: bytes) -> OldBook:
             book.macros.add(name)
         if _reads(_after_name(body), links) & {"nowhere", "file"} == {"nowhere"}:
             book.to_nowhere.add(name)
-    if len({at for at, _, _ in places}) < len(places):  # many sheets in one place would make much out of little
-        raise ValueError
     texts = _Texts(texts).all() if texts else []
     for at, _, kind in places:
         if kind not in (0, 2):
             raise Unsupported("this file holds a macro sheet of Excel 4, which cannot be cleaned")
-        book.sheets.append(_sheet(data, at, texts, links))
+        book.sheets.append(_sheet(data, at, texts, links, left))
     if sum(one.filled_cells for one in book.sheets) > _MOST_FILLED:
         raise Unsupported(f"this workbook has formulas that fill more than {_MOST_FILLED:,} cells by themselves. Make their areas smaller and try again")
     if not book.sheets:
@@ -342,7 +374,7 @@ def _input_rule(body: bytes) -> Place | None:
     return (row + 1, column + 1) if count and (body[0] & 0xF or says) else None
 
 
-def _sheet(data: bytes, at: int, texts: list[str], links: _Links) -> OldSheet:
+def _sheet(data: bytes, at: int, texts: list[str], links: _Links, left: list[int]) -> OldSheet:
     sheet, last = OldSheet(), (0, 0)
     reads: dict[Place, set[str]] = {}
 
@@ -351,7 +383,7 @@ def _sheet(data: bytes, at: int, texts: list[str], links: _Links) -> OldSheet:
         sheet.typed[row + 1, column + 1] = value
 
     before, is_frozen = 0, False
-    for kind, body in _records(data, at):
+    for kind, body in _records(data, at, left):
         if kind == _BOF:
             shape = struct.unpack_from("<H", body, 2)[0]
             if shape not in (_CELLS, _CHART):

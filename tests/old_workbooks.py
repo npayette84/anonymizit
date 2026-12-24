@@ -11,7 +11,11 @@ SHEET, EOF, FORMULA, BOF = 0x85, 0x0A, 0x06, 0x809
 
 
 def streams(path: Path) -> dict[str, bytes]:
-    held = Container(path.read_bytes())
+    return streams_of(path.read_bytes())
+
+
+def streams_of(data: bytes) -> dict[str, bytes]:
+    held = Container(data)
     return {name: held.read(name) for name in held.names if name in held._streams}
 
 

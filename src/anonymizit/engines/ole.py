@@ -75,7 +75,7 @@ class Container:
             *rest, more = struct.unpack(f"<{self._sector // 4}I", self._one(self._disk, more, self._sector))
             places += rest
         places = [place for place in places if place < _MARK]
-        if len(places) < tables or len(set(places)) < len(places):  # a small file could name the same one without end
+        if len(places) < tables or len(set(places[:tables])) < tables:  # a small file could name the same one without end
             raise ValueError
         self._table = self._numbers(b"".join(self._one(self._disk, place, self._sector) for place in places[:tables]))
         entries = self._chain(self._disk, self._table, folder, self._sector)
@@ -123,6 +123,8 @@ class Container:
             name = folder + entries[at : at + max(0, min(length, 64) - 2)].decode("utf-16-le").casefold()
             before, after, inside = struct.unpack_from("<III", entries, at + 68)
             waiting += [(before, folder), (after, folder), (inside, name + "/")]
+            if name in self.names:  # nobody could say which one another program reads
+                raise ValueError
             self.names.add(name)
             if entries[at + 66] == _STREAM:
                 self._streams[name] = struct.unpack_from("<II", entries, at + 116)
