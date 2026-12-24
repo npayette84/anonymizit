@@ -9,6 +9,7 @@ import functools
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterator
+from itertools import islice
 from dataclasses import dataclass, field, replace
 
 from lxml import etree
@@ -35,6 +36,7 @@ _LEAST = {"createdVersion": "6", "refreshedVersion": "6", "minRefreshableVersion
 _MOST_ITEMS = 200_000  # that one line of a table can point to
 _MOST_TABLES = 200
 _GONE = "PivotTable0"  # what a macro asks for when its pivot table is gone
+_MOST_REMEMBERED = 5000  # old items that no cell shows, but a macro can ask for
 _SAY_NOTHING = {0, 1, 100}  # numbers in the formula of a calculated field that need no word in the report
 # What Excel itself calls groups. A longer number could be an amount, so it is looked at like any other text.
 _GROUPS = {"range": re.compile(r"\d\d?-\d\d?"), "list": re.compile(r"groupe?\d{0,4}", re.I)}
@@ -527,6 +529,16 @@ class Pivots:
             found |= captions
             own |= {(old.sheet, *place) for place in self._spots(old.table) if captions and sheets[old.sheet].values.get(place) in captions}
         return found - {value for i, sheet in enumerate(sheets) for place, value in sheet.values.items() if isinstance(value, str) and value in found and (i, *place) not in own}
+
+    def remembered(self) -> Iterator[tuple[str, str]]:
+        """The head and the items of each column, also of a table that goes and of rows that were deleted. First those that a cell still shows."""
+        shown = {value for sheet in self.workbook.book.sheets for value in sheet.values.values() if isinstance(value, str)}
+        found: dict[tuple[str, str], None] = {}
+        for old in self.olds:
+            for one in _each(old.cache, "cacheFields/cacheField"):
+                for item in _each(one, "sharedItems/s"):
+                    found[one.get("name", ""), item.get("v", "")] = None
+        yield from islice(sorted(found, key=lambda pair: pair[1] not in shown), max(_MOST_REMEMBERED, sum(value in shown for _, value in found)))
 
     def words(self) -> list[str]:
         """The texts that can go into the result and may stand in no cell as they are. Every other one is dropped, or is a cell too."""

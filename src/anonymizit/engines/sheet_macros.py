@@ -151,7 +151,7 @@ class _Cells(vba_clean.Outside):
             return self._texts.sheets[key]
         if key in self._own:
             return self._own[key]
-        return None if self.holds(text) else self._columns.get(key)
+        return None if self.holds(text) else self._pivots.get(key) or self._columns.get(key)
 
     def holds(self, text: str) -> bool:
         return self._texts.holds(text)

@@ -224,8 +224,8 @@ def test_named_cells_tables_and_columns(go):
 
 
 def test_a_macro_still_finds_its_pivot_table(tmp_path):
-    """One that stays, by its new name. One that is gone leaves no name behind."""
-    code = SUB.format('Worksheets("Report").PivotTables("Boreal pivot").PivotCache.Refresh: Set x = Worksheets("Report").PivotTables("Quill old")')
+    """One that stays, by its new name, wherever the code says it. One that is gone leaves no name behind."""
+    code = SUB.format('Const PT = "Boreal pivot": n = "Quill old": Set y = ActiveSheet.PivotTables.Item("Boreal pivot"): ActiveSheet.PivotTables(1).Name = "Boreal pivot": ' + 'Worksheets("Report").PivotTables("Boreal pivot").PivotCache.Refresh: Set x = Worksheets("Report").PivotTables("Quill old")')
 
     def more(book, data, front):
         (tmp_path / "macros.bin").write_bytes(projects.project({"ThisWorkbook": "", "Sheet1": "", "Sheet2": "", "Module1": code}))
@@ -241,7 +241,7 @@ def test_a_macro_still_finds_its_pivot_table(tmp_path):
     table = [["Client", "Sales"], *([("Boreal Freight", "Marlow Glass")[i % 2], 1000 + 137 * i] for i in range(8))]
     source = pivot_files.make(tmp_path / "in.xlsm", table, *(pivot_files.Pivot(["Client"], [("Sales", "sum")], at=(3, 5 * i)) for i in range(2)), more=more, change=change)
     out = Out(anonymize(source, tmp_path / "out.xlsm", known_names=KNOWN, find_names=False, ocr=False))
-    assert line(out) == 'Worksheets("Report").PivotTables("PivotTable1").PivotCache.Refresh: Set x = Worksheets("Report").PivotTables("PivotTable0")'
+    assert line(out) == 'Const PT = "PivotTable1": n = "PivotTable0": Set y = ActiveSheet.PivotTables.Item("PivotTable1"): ActiveSheet.PivotTables(1).Name = "PivotTable1": Worksheets("Report").PivotTables("PivotTable1").PivotCache.Refresh: Set x = Worksheets("Report").PivotTables("PivotTable0")'
     assert [name for name in out.parts if "pivotTables/pivot" in name] == ["xl/pivotTables/pivotTable1.xml"] and 'name="PivotTable1"' in out.xml
 
 

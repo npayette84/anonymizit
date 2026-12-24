@@ -325,8 +325,8 @@ def test_items_that_differ_only_by_capitals(go):
 
 
 def test_items_with_a_line_break(go):
-    table = [[f"{row[0]}\nAttn: Odile Vasseur" if i and row[0] == "Marlow Glass" else f"Note {i % 2}\nblue" if i % 4 == 1 else row[0], *row[1:]] for i, row in enumerate(TABLE)]
-    out = go(table, Pivot(["Client"], [SALES]), options={"known_names": ["person: Odile Vasseur", "company: Marlow Glass"]})
+    table = [[f"{row[0]}\nAttn: Odile Vasseur" if i and row[0] == "Marlow Glass" else f"Note {i % 2}\nblue" if i % 4 == 1 else row[0] if i else "Remark", *row[1:]] for i, row in enumerate(TABLE)]
+    out = go(table, Pivot(["Remark"], [SALES]), options={"known_names": ["person: Odile Vasseur", "company: Marlow Glass"]})
     assert out.pivots and "_x000a_" in out.xml and not re.search("Marlow|Odile", out.text)
 
 
@@ -892,3 +892,15 @@ def test_pivot_tables_that_libreoffice_wrote(tmp_path):
         results.append(out.output)
     assert [_numbers(path) for path in _through_libreoffice(tmp_path, *results)] == [_numbers(path) for path in results]
     assert _numbers(results[0]) != _numbers(sources[0])
+
+
+@pytest.mark.parametrize("layout", ["compact", "tabular"])
+@pytest.mark.parametrize("rows,columns", [(["Client"], ["Region"]), (["Region"], ["Client"]), (["Region", "Client"], [])])
+def test_a_client_that_only_an_old_pivot_table_still_shows(go, layout, rows, columns):
+    """The row is deleted, and nobody refreshed the table. It is taken out, and its cells stay."""
+    def change(held):
+        held["xl/worksheets/sheet1.xml"] = re.sub(rb'<row r="10".*?</row>', b"", held["xl/worksheets/sheet1.xml"])
+
+    table = [["Client", "Region", "Sales"], *([("Zentrix Corp", "Marlow Glass")[i % 2], ("East", "West")[i // 2 % 2], 1000 + 137 * i] for i in range(8)), ["Zorblat Holdings", "North", 887766]]
+    out = go(table, Pivot(rows, [SALES], columns, layout=layout), right=False, change=change)
+    assert not out.pivots and "Zorblat" not in out.text

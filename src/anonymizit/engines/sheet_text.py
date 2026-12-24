@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Set
+from collections.abc import Callable, Iterable, Iterator, Set
 from decimal import Decimal
 
 from lxml import etree
@@ -129,7 +129,8 @@ def _is_a_title(value: str) -> bool:
 class Names:
     """Which cells hold a name, because of what stands above them or in front of them."""
 
-    def __init__(self, workbook: Workbook) -> None:
+    def __init__(self, workbook: Workbook, remembered: Iterable[tuple[str, str]] = ()) -> None:
+        """remembered holds heads and texts of pivot tables. They can show, or a macro can ask for, what no column lists any more."""
         self.kinds: dict[str, str] = {}
         for number, sheet in enumerate(workbook.book.sheets):
             texts = {place: value for place, value in sheet.values.items() if isinstance(value, str) and value.strip()}
@@ -156,20 +157,22 @@ class Names:
                 before = texts.get((row, column - 1), "")
                 if before.rstrip().endswith(":") or (filled[row] == 2 and before and not all_ordinary(value)):
                     self._note(value, name_head(before))
+        for head, value in remembered:
+            self._note(value, name_head(head))
 
     def _note(self, value: str, kind: str | None) -> None:
         text = value.strip()
-        if kind and len(text) <= _LONGEST_NAME and "\n" not in text and any(c.isalpha() for c in text) and not NO_NAME.fullmatch(plain(text)) and not _OF_PIVOT.fullmatch(text):
+        if kind and len(text) <= _LONGEST_NAME and text.count("\n") < 2 and any(c.isalpha() for c in text) and not NO_NAME.fullmatch(plain(text)) and not _OF_PIVOT.fullmatch(text):
             self.kinds.setdefault(value, kind)
 
 
 class Texts:
-    def __init__(self, workbook: Workbook, finder: Finder, settings: Settings, report: Report, captions: Set[str] = frozenset()) -> None:
+    def __init__(self, workbook: Workbook, finder: Finder, settings: Settings, report: Report, captions: Set[str] = frozenset(), remembered: Iterable[tuple[str, str]] = ()) -> None:
         self.workbook, self.finder, self.settings, self.report = workbook, finder, settings, report
         self.package: Package = workbook.package
         self.labels = Labels(workbook.book)
         self.codes: dict[float, float] = {}  # numbers that name something, and their replacements
-        self.named = Names(workbook).kinds
+        self.named = Names(workbook, remembered).kinds
         self.captions = captions - self.named.keys()  # what Excel calls the groups of a pivot table
         self._contexts: dict[str, set[str]] = defaultdict(set)
         self._known: dict[str, list[Span]] = {}

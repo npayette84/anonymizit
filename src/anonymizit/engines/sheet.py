@@ -428,7 +428,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     if workbook.turned:
         report.add(report.to_review, f"{workbook.turned} formulas read another file, or are written in a way that is not known. What they showed is now a typed value.")
 
-    texts = Texts(workbook, finder, settings, report, pivots.captions())
+    texts = Texts(workbook, finder, settings, report, pivots.captions(), pivots.remembered())
     shown = office.Texts(package, _is_sheet(package))
     texts.learn_names()
     finder.learn([*texts.blocks(), *shown.blocks(), *(Block(word, cell=True) for word in pivots.words()), *(macros.blocks() if macros else ())])
