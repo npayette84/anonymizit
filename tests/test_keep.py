@@ -424,13 +424,44 @@ def test_a_heading_over_contracts_ends_with_its_codes(tmp_path, column):
 
 @pytest.mark.parametrize("beside, heads", [("Patient", ["File no."]), ("Patients", ["Case number"]), ("x", ["Employee identification number (as of January 1, 2024)", "File no."])])
 def test_a_file_of_somebody_is_no_contract(tmp_path, beside, heads):
-    """The first code below was always read as the one of the file. The others are not."""
     book = openpyxl.Workbook()
     for row in [*([beside, head] for head in heads), ["Eva", "A-2024-311"], ["Al", "A-2024-312"], ["Bo", "A-2024-313"]]:
         book.active.append(row)
     book.save(tmp_path / "in.xlsx")
     rows = cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references"}).output)
-    assert "A-2024-312" not in str(rows) and "A-2024-313" not in str(rows)
+    assert "A-2024" not in str(rows)
+
+
+@pytest.mark.parametrize("heads", [
+    ["Patient name", "File no."], ["Employee name", "Visit", "File no."], ["File no.", "Patient"], ["Employé", "Dossier no"], ["Name", "Case number"], ["No de dossier", "Montant", "Prénom"], ["Client name", "Reference"],
+])
+def test_a_file_in_a_table_about_people(tmp_path, heads):
+    book = openpyxl.Workbook()
+    book.active.append(heads)
+    for n in range(3):
+        book.active.append([f"A-2024-31{n}" if re.match("File|Dossier|Case|No de|Ref", head) else "x" for head in heads])
+    book.save(tmp_path / "in.xlsx")
+    rows = cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references"}).output)
+    assert "A-2024" not in str(rows)
+
+
+def test_files_and_contracts_that_are_nobodys(tmp_path):
+    book = openpyxl.Workbook()
+    for row in [["Name", "Contract no.", "Project", "Year"], ["x", "C-2024-311", "y", 2024], [], ["Project", "File no."], ["y", "F-2024-311"], ["z", "F-2024-312"]]:
+        book.active.append(row)
+    book.save(tmp_path / "in.xlsx")
+    rows = str(cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references"}).output))
+    assert all(code in rows for code in ["C-2024-311", "F-2024-311", "F-2024-312"])
+
+
+@pytest.mark.parametrize("column", [["Contract no.", 88412, 88413, "E-48213", "E-48214"], ["Contract no.", None, None, "E-48213"]])
+def test_the_first_code_after_the_end_of_a_heading(tmp_path, column):
+    book = openpyxl.Workbook()
+    for value in column:
+        book.active.append(["x", value])
+    book.save(tmp_path / "in.xlsx")
+    rows = str(cells(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", find_names=False, keep={"references"}).output))
+    assert "E-4821" not in rows
 
 
 def test_a_kept_name_does_not_reach_over_an_empty_line(tmp_path):

@@ -36,6 +36,13 @@ _HEAD_OF_DEALS = re.compile(r"\s*" + _DEAL + r"[^\w#]*(?P<sign>(?:numbers?|num[�
 _FILE_OF_SOMEBODY = re.compile(
     r"\b(?:dossiers?\s+(?:m[ée]dica(?:l|ux)|rh|personnels?)|(?:patient|employee|student|member|staff|personnel|personal|hr|immigration|permit|medical|health|insurance|tax|inmate|resident|user|customer|client)(?:s|['’]s?|s['’])?[\s|]+(?:files?|records?|cases?|claims?|ref(?:erence)?s?))\b[^.!?]*$", re.I
 )
+_OVER_FILES = re.compile(r"\b(?:cases?|files?|claims?|ref(?:erence)?s?|tickets?|matters?|dossiers?|r[ée]f(?:[ée]rence)?s?)\b", re.I)
+# Beside "File no." in a row of headings, these say that every file is about one person.
+_ABOUT_SOMEBODY = re.compile(
+    r"\b(?:patients?|employees?|employ[ée]e?s?|students?|[ée]tudiante?s?|[ée]l[èe]ves?|members?|membres?|staff|personnel|people|persons?|personnes?|residents?|r[ée]sidente?s?|inmates?|d[ée]tenue?s?|users?|usagers?|customers?|clients?|clientes?"
+    r"|applicants?|candidates?|candidate?s?|tenants?|locataires?|insured|assur[ée]e?s?|claimants?|beneficiar(?:y|ies)|b[ée]n[ée]ficiaires?|subscribers?|abonn[ée]e?s?|participante?s?)\b"
+    r"|^\W*(?:(?:full|first|last|middle|family|given)\s+)?names?\W*$|\bsurnames?\b|^\W*noms?(?:\s+(?:complet|de famille))?\W*$|\bpr[ée]noms?\b", re.I
+)
 _STARTS_LIKE_ONE = re.compile(r"(?:INV|FACT?|P\.?O\.?|CTR|CONTRAT|CONTRACT|PROJ?|PRJ|RFP|RFQ|RFI|SOW|QUOTE|DEVIS)[-/ ]?\d", re.I)
 _LETTERS_THAT_SAY_LITTLE = {"proj", "fact", "contrat", "contract", "quote", "devis"}
 # Words that say whose number it is, before it or above its column.
@@ -154,6 +161,17 @@ def is_over_deals(line: str, text: str, numbered: bool) -> bool:
         return False
     found = _HEAD_OF_DEALS.fullmatch(_spelled(text))
     return bool(found and (found["sign"] or found["first"] or not numbered))
+
+
+def is_over_files_of_people(text: str, row: list[str]) -> bool:
+    """Whether "File no." stands in a row of headings with "Patient name" or the like, on any side of it."""
+    head = _HEAD_OF_DEALS.fullmatch(_spelled(text))
+    return bool(head and _OVER_FILES.search(_spelled(text)) and any(len(other) <= 40 and _ABOUT_SOMEBODY.search(_spelled(other)) for other in row))
+
+
+def without_deals(head: str) -> str:
+    """For a text that stands further down than the heading counts."""
+    return _OVER_DEALS.sub("", _spelled(head))
 
 
 def identifies(head: str) -> bool:

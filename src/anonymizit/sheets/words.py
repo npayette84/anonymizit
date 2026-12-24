@@ -108,6 +108,9 @@ class Labels:
         """All texts of a column with their rows, from the top."""
         return self._above[sheet].get(column, [])
 
+    def in_row(self, sheet: int, row: int) -> list[str]:
+        return [text for _, text in self._left[sheet].get(row, [])]
+
     def heading(self, cell: Cell) -> str:
         """The nearest text above that stands in a row of heads. A title or the name of a section stands alone in its row."""
         items, left = self._above[cell[0]].get(cell[2], []), self._left[cell[0]]

@@ -14,7 +14,7 @@ from lxml import etree
 from ..finders import Block, Finder, Span
 from ..finders.base import merge
 from ..finders.engine import all_ordinary
-from ..finders.keep import is_birth, is_over_deals, is_personal
+from ..finders.keep import is_birth, is_over_deals, is_over_files_of_people, is_personal, without_deals
 from ..labels import NAME_KINDS, plain
 from ..report import Report
 from ..settings import Settings
@@ -204,14 +204,15 @@ class Texts:
 
     def _context(self, sheet: int, row: int, column: int) -> str:
         cell = (sheet, row, column)
-        near = " | ".join(text for text in (self.labels.above(cell), self.labels.left(cell)) if text)[:200]
+        above, left = self.labels.above(cell), self.labels.left(cell)
         if not self.settings.keep or not self.settings.hide_details:
-            return near
+            return " | ".join(text for text in (above, left) if text)[:200]
         # "SIN" at the top of a column counts for every row, also when the texts between are numbers.
         if (sheet, column) not in self._heads:
             self._heads[sheet, column] = self._read_heads(sheet, column)
         heads = self._heads[sheet, column]
         head = heads[at - 1][1] if (at := bisect_left(heads, (row,))) else ""
+        near = " | ".join(text for text in (above if head else without_deals(above), left) if text)[:200]
         return f"{head} | {near}" if head else near
 
     def _read_heads(self, sheet: int, column: int) -> list[tuple[int, str]]:
@@ -238,6 +239,9 @@ class Texts:
                 somebody = somebody or about_people or birth  # too long for a heading, and still a reason to look twice
             elif (about_people and not is_personal(people)) or (birth and not is_birth(people)):
                 people = f"{people} | {text}" if people else text
+                heads.append((at, people))
+            elif not people and is_over_files_of_people(text, self.labels.in_row(sheet, at)):
+                people = f"id | {text}"  # as if it said "Employee ID"
                 heads.append((at, people))
             # A lone "Contract" further down can be one of the values. And "File no." beside "Patient" is about somebody.
             elif not people and not somebody and is_over_deals(f"{self.labels.left((sheet, at, column))} | {text}", text, numbered=n > 0):
