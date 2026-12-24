@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
+from itertools import islice
 
 from ..errors import AnonymizitError
 from ..labels import CHANCE_KINDS, NAME_KINDS, Known, Labels, company_core, plain
@@ -34,6 +35,28 @@ def all_ordinary(value: str) -> bool:
     return all(word.casefold() in cells.ORDINARY or names.ordinary(word, unsure=False) for word in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", value))
 
 
+class _Values:
+    """Some of the values that got a label, to look for in a text. A new one is added to them, because there can be thousands."""
+
+    def __init__(self, wanted: Callable[[Known], bool]) -> None:
+        self._wanted, self._read = wanted, 0
+        self._search = Search()
+        self._known: dict[str, Known] = {}
+
+    def find(self, text: str, labels: Labels) -> Iterator[tuple[int, int, Known]]:
+        if self._read < len(labels.originals):
+            # The longest value comes first, so that a full name wins over the surname in it.
+            new = sorted(filter(self._wanted, islice(labels.originals.values(), self._read, None)), key=lambda known: -len(known.value))
+            careful = [known.exact_case or known.kind == "PLACE" for known in new]
+            self._search.add([k.value for k, c in zip(new, careful) if not c], [k.value for k, c in zip(new, careful) if c])
+            for known in new:
+                self._known.setdefault(squashed(known.value), known)
+            self._read = len(labels.originals)
+        for start, end, key in self._search.find(text):
+            if key in self._known:
+                yield start, end, self._known[key]
+
+
 class Finder:
     """Reads the whole document first, then says what to replace in each piece of it.
 
@@ -44,14 +67,14 @@ class Finder:
         self.settings = settings
         self.labels = labels or Labels()
         self._cache: dict[Block, list[Span]] = {}
-        self._search: tuple[int, Search, dict[str, Known]] | None = None  # the names to replace everywhere
-        self._check: tuple[int, Search, dict[str, Known]] | None = None  # the values no result may hold
+        self._short: set[str] = set()  # listed names of two letters, like TD
+        self._names = _Values(self._is_name)  # to replace everywhere
+        self._gone = _Values(self._has_to_go)  # no result may hold these
         # Possible names left in, for the private review folder only.
         self.candidates: Counter = Counter()
         # Words the document writes in small letters somewhere.
         self._everyday: set[str] = set()
         self.uses_models = self._want_models()
-        self._short: set[str] = set()  # listed names of two letters, like TD
         self._add_known()
 
     def _want_models(self) -> bool:
@@ -157,24 +180,15 @@ class Finder:
     def _role_word(value: str) -> bool:
         return all(w in names._NOT_NAMES or w in {"the", "le", "la", "les"} for w in plain(value).split())
 
-    @staticmethod
-    def _searcher(values: list[Known]) -> tuple[Search, dict[str, Known]]:
-        """The longest value comes first, so that a full name wins over the surname in it."""
-        values = sorted(values, key=lambda known: -len(known.value))
-        careful = [known.exact_case or known.kind == "PLACE" for known in values]
-        search = Search([k.value for k, c in zip(values, careful) if not c], [k.value for k, c in zip(values, careful) if c])
-        return search, {squashed(k.value): k for k in reversed(values)}
+    def _is_name(self, known: Known) -> bool:
+        return known.kind not in CHANCE_KINDS and (len(known.value) >= 3 or known.value in self._short)
+
+    def _has_to_go(self, known: Known) -> bool:
+        # A bare "2024" was an amount in its own column. Elsewhere it is just a number.
+        return known.kind != "NUMBER" and (len(known.value) >= 3 or known.value in self._short) and not re.fullmatch(r"\d{3,4}", known.value)
 
     def _known(self, text: str) -> list[Span]:
-        if self._search is None or self._search[0] != self.labels.names:
-            self._search = self.labels.names, *self._searcher([k for k in self.labels.originals.values() if k.kind not in CHANCE_KINDS and (len(k.value) >= 3 or k.value in self._short)])
-        _, search, lookup = self._search
-        out = []
-        for start, end, key in search.find(text):
-            known = lookup.get(key)
-            if known:
-                out.append(Span(start, end, known.kind, 80, text[start:end], known.label))
-        return out
+        return [Span(start, end, known.kind, 80, text[start:end], known.label) for start, end, known in self._names.find(text, self.labels)]
 
     # --- answering ---------------------------------------------------------------------------
 
@@ -242,9 +256,4 @@ class Finder:
         """Labels whose original value can still be read in this text."""
         if not text.strip():
             return []
-        if self._check is None or self._check[0] != len(self.labels.originals):
-            # A bare "2024" was an amount in its own column. Elsewhere it is just a number.
-            values = [k for k in self.labels.originals.values() if k.kind != "NUMBER" and (len(k.value) >= 3 or k.value in self._short) and not re.fullmatch(r"\d{3,4}", k.value)]
-            self._check = (len(self.labels.originals), *self._searcher(values))
-        _, search, lookup = self._check
-        return sorted({lookup[key].label for _, _, key in search.find(text) if key in lookup})
+        return sorted({known.label for _, _, known in self._gone.find(text, self.labels)})

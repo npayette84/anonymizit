@@ -67,8 +67,6 @@ def _looked_for(text: str) -> set[int]:
             listed = before in {"=", "<>"} or around[-1] in _LOOKS
         elif piece.text == "}":
             listed = False
-        elif piece.kind == "string" and (listed or {before, after} & {"=", "<>"} or around[-1] in _LOOKS):
-            found.add(i)
         elif piece.kind == "number" and listed:
             found.add(i)
         elif piece.kind == "number" and before not in _COUNTS and after not in _COUNTS and ({before, after} & {"=", "<>"} or around[-1] in _LOOKS):
@@ -246,7 +244,7 @@ class Texts:
         """"5,100" in a cell of texts: formulas can still count with it, so it becomes another number and not a label."""
         for text in list(self._contexts):
             shape = _AMOUNT_AS_TEXT.fullmatch(text)
-            if shape and any(s.kind in {"AMOUNT", "NUMBER"} for s in self.spans(text)):
+            if shape and not self._code(text) and any(s.kind in {"AMOUNT", "NUMBER"} for s in self.spans(text)):
                 digits = shape["n"].replace(",", "")
                 value = Decimal(digits) * Decimal(repr(round(chance.uniform(0.55, 1.6), 3)))
                 places = len(digits.partition(".")[2])
@@ -301,7 +299,7 @@ class Texts:
                 if as_list:
                     new = ",".join(self._code(part) or self.word(part) for part in inside.split(","))
                 else:
-                    new = (at in looked_for and self._code(inside)) or self.word(inside)
+                    new = self._code(inside) or self.word(inside)
                 return '"' + new.replace('"', '""') + '"'
             if piece.kind == "sheet":
                 old = unquote_sheet(piece.text)
@@ -322,11 +320,19 @@ class Texts:
 
         return rewrite(text, change)
 
+    def renumber(self, codes: dict[float, float]) -> None:
+        """An account keeps one new number, also where it is typed as a text."""
+        self.codes = codes
+        for text in self._typed:
+            new = self._code(text)
+            if new:
+                self._same[text.casefold()] = new
+
     def _code(self, text: str) -> str | None:
         """The new number of an account in "100202", "=100202" or "<>100202". A limit like "<50000" is none."""
         found = re.fullmatch(r"(\s*(?:=|<>)?\s*)(\d+)(\s*)", text, re.ASCII)
         new = self.codes.get(float(found[2])) if found else None
-        return None if new is None else found[1] + str(int(new)) + found[3]
+        return None if new is None else found[1] + str(int(new)).zfill(len(found[2])) + found[3]
 
     def _name(self, text: str) -> str:
         """The name of a cell, of something inside LET or LAMBDA, or of a function that somebody made."""
@@ -478,10 +484,11 @@ def _put_header(element, numbers: list[int], new: str) -> None:
 def _one_of_a_kind(name: str, taken: set[str], longest: int, between: str, always: bool = False) -> str:
     """Two sheets of one customer cannot both be called COMPANY_1."""
     new, number = name[:longest], 1
+    start = re.sub(r"_\d+$", "", name)
     while new.casefold() in taken:
         number += 1
         end = f"{between}{number}"
-        new = (re.sub(r"_\d+$", "", name) if always else name[: longest - len(end)]) + end
+        new = (start if always else name[: longest - len(end)]) + end
     taken.add(new.casefold())
     return new
 
@@ -507,7 +514,7 @@ def write_texts(workbook: Workbook, texts: Texts) -> None:
             texts.report.replaced.update(Counter(s.kind for s in spans))
             if kind == "inlineStr":
                 item = cell.find(f"{MAIN}is")
-                if spans or head:
+                if head or texts.clean(value) != value:
                     _write_item(item, value, texts, head)
                 continue
             if kind == "str":  # what a formula showed that had to go
@@ -517,7 +524,7 @@ def write_texts(workbook: Workbook, texts: Texts) -> None:
             key = old, head
             if key not in kept:
                 item = copy.deepcopy(workbook.strings[old])
-                if spans or head:
+                if head or texts.clean(value) != value:
                     _write_item(item, value, texts, head)
                 kept[key] = len(new_items)
                 new_items.append(item)

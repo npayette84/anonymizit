@@ -430,7 +430,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
 
     planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", _seed(package))
     codes = _codes(workbook, texts)
-    texts.codes = _new_codes(set(codes.values()), planner)
+    texts.renumber(_new_codes(set(codes.values()), planner))
     if settings.hide_details:
         texts.move_numbers(planner.random)
     others = {cell: texts.codes[value] for cell, value in codes.items()}

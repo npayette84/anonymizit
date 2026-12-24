@@ -67,6 +67,16 @@ def _rounded(text: str, places: int) -> str:
     return f"ROUND({text},{places})" if places <= _TYPED_PLACES else text
 
 
+class _Block(list[int]):
+    """Rows that stand together, and what they add up to so far."""
+
+    total = 0.0
+
+    def add(self, row: int, value: float) -> None:
+        self.append(row)
+        self.total += value
+
+
 class Inferred:
     """formulas holds, for each typed number that follows from others, the formula it could have had."""
 
@@ -255,24 +265,25 @@ class Inferred:
             columns[number, column].append(row)
         wanted = set(cells)
         for (number, column), rows in columns.items():
-            block: list[int] = []
-            subtotals: list[int] = []
+            block, subtotals = _Block(), _Block()
             for row in sorted(rows, reverse=way < 0):
                 cell = (number, row, column)
                 if cell in self._texts or (block and abs(row - block[-1]) > 3):
-                    block, subtotals = [], []
+                    block, subtotals = _Block(), _Block()
                 if cell in self._texts:
                     continue
                 if self._is_total(cell):
-                    block, subtotals = [], [*subtotals, row]
+                    block = _Block()
+                    subtotals.add(row, self._numbers[cell])
                     continue
                 if cell in wanted and cell not in self.formulas and self._numbers[cell]:
                     parts = next((rows for rows in (block, subtotals) if len(rows) >= 2 and self._is_sum(cell, rows)), None)
                     if parts:
-                        subtotals = [*([] if parts is subtotals else subtotals), row]
-                        block = []
+                        subtotals = _Block() if parts is subtotals else subtotals
+                        subtotals.add(row, self._numbers[cell])
+                        block = _Block()
                         continue
-                block.append(row)
+                block.add(row, self._numbers[cell])
 
     def _is_total(self, cell: Cell) -> bool:
         """Two or more cells of its own column are behind it. A balance reads one."""
@@ -282,7 +293,9 @@ class Inferred:
             return False
         return sum(area.height for area in self._values.areas_read(cell) if area.sheet == cell[0] and area.column1 <= cell[2] <= area.column2) > 1
 
-    def _is_sum(self, cell: Cell, rows: list[int]) -> bool:
+    def _is_sum(self, cell: Cell, rows: _Block) -> bool:
+        if self._rest(cell, rows.total, len(rows)) is None:
+            return False
         parts = tuple((cell[0], row, cell[2]) for row in sorted(rows))
         left = self._rest(cell, math.fsum(self._numbers[part] for part in parts), len(parts))
         if left is None:
@@ -297,8 +310,8 @@ class Inferred:
         if _equal(total, value):
             return ""
         close = abs(total - value) <= 0.51 * 10 ** -_places(value) * count
-        named = any(words.says(_WORKED_OUT, text) for text in (self._labels.above(cell), self._labels.left(cell)))
-        if count > 2 and abs(value) >= 100 and (close or (named and abs(total - value) <= 0.02 * abs(value))):
+        nearly = count > 2 and abs(value) >= 100 and abs(total - value) <= 0.02 * abs(value)
+        if (close and count > 2 and abs(value) >= 100) or (nearly and any(words.says(_WORKED_OUT, text) for text in (self._labels.above(cell), self._labels.left(cell)))):
             return f"{value - total:+.{max(2, _places(value))}f}"
         return None
 

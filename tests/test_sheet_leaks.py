@@ -708,3 +708,34 @@ def test_a_long_chain_of_names_ends(go):
     start = time.time()
     out = go(BASE, lambda book, sheet: book.define_name("Mine", "=Sheet1!$A$2"), swap("<definedNames>", f"<definedNames>{names}", "xl/workbook.xml"))
     assert "chain_" not in out.text and "Mine" in out.text and time.time() - start < 20
+
+
+def test_an_account_number_that_is_a_text_in_one_cell(go):
+    out = go([["Account no", "Amount"], [50000, 1200], [61234, 3400], ["61234", 950], [72345, 800], [None, None, ('=IF(A4="61234",1,0)', 1), ('=COUNTIF(A2:A5,"61234")', 2), ('=IF(A3=61234,1,0)', 1)]])
+    assert out.grid()[5][2:] == [1, 2, 1] and "61234" not in out.text
+
+
+@pytest.mark.parametrize(
+    "formula, shown",
+    [
+        ('=IF(EXACT(TEXT(A3,"0"),"61234"),"Rent","?")', "Rent"),
+        ('=IF(A3=VALUE("61234"),"Rent","?")', "Rent"),
+        ('=IF(ISNUMBER(SEARCH("61234",A3)),"Rent","?")', "Rent"),
+        ('=IF(TEXT(A3,"00000000")="00061234","Rent","?")', "Rent"),
+    ],
+)
+def test_an_account_number_in_quotes_in_any_function(go, formula, shown):
+    out = go([*ACCOUNTS, [None, None, (formula, shown)]])
+    assert out.grid()[5][2] == shown and "61234" not in out.text
+
+
+def test_many_codes_in_formulas_and_a_long_list_end(go):
+    start = time.time()
+    go([["Item", "Qty", "Price", "Amount", "x"], *([f"thing {i % 50}", 1 + i % 9, 12.5 + i * 37 % 800, f"=B{i + 2}*C{i + 2}", f'=IF(A{i + 2}="q{i}z",1,0)' if i < 700 else None] for i in range(4000))])
+    assert time.time() - start < 60
+
+
+def test_a_condition_with_one_very_long_word_ends(go):
+    start = time.time()
+    go([*([("a" * 32_000)] for _ in range(6)), ['=COUNTIF(A1:A6,"*"&REPT("a",15000)&"b*")']])
+    assert time.time() - start < 20

@@ -144,16 +144,23 @@ class Search:
     A pattern is only tried where the first word of its value stands, so a thousand names take little longer than one.
     """
 
-    def __init__(self, loose: list[str], exact: list[str]) -> None:
+    def __init__(self) -> None:
         self._at_word: dict[str, list[re.Pattern]] = {}
         self._anywhere: list[re.Pattern] = []  # values that start with a sign
+        self._letters: dict[str, _Shape] = {}
+        self._spelled: set[str] = set()  # for single letters
+        self._longest = 0
+
+    def add(self, loose: list[str], exact: list[str]) -> None:
         for value in loose:
             self._add(value, re.compile(value_pattern(value), re.I))
         for value in exact:
             self._add(value, re.compile("|".join(map(value_pattern, dict.fromkeys((value, value.upper()))))))
-        self._letters, exactly = map(_shapes, (loose, exact))
-        self._spelled = exactly | self._letters  # for single letters
-        self._longest = max(map(len, self._spelled), default=0)
+        letters = _shapes(loose)
+        self._letters |= letters
+        spelled = letters.keys() | _shapes(exact).keys()
+        self._spelled |= spelled
+        self._longest = max(self._longest, *map(len, spelled), 0)
 
     def _add(self, value: str, pattern: re.Pattern) -> None:
         folded_value = fold(value)

@@ -211,6 +211,9 @@ def _place(pattern: str, text: str, start: int) -> int | None:
     return first
 
 
+_LONGEST_CONDITION = 255  # Excel takes no longer one
+
+
 def condition(wanted: object) -> Callable[[object], bool]:
     """">100", "<>Rent", "North*" or a plain value, as SUMIF understands it."""
     sign = "="
@@ -229,6 +232,8 @@ def condition(wanted: object) -> Callable[[object], bool]:
         if sign in {"=", "<>"}:
             if not wanted:
                 return lambda value: (value is None) == (sign == "=")
+            if len(wanted) > _LONGEST_CONDITION:
+                raise Unknown
             shape = wildcard(wanted)
             return lambda value: (isinstance(value, str) and bool(shape.fullmatch(value))) == (sign == "=")
         return lambda value: isinstance(value, str) and compare(sign, value, wanted)
@@ -799,6 +804,8 @@ def _find_text(needle: object, hay: object, start: object = 1) -> float:
 
 
 def _search_text(needle: object, hay: object, start: object = 1) -> float:
+    if len(text(needle)) > _LONGEST_CONDITION:
+        raise Problem(BAD_VALUE)
     at = _place(text(needle), text(hay), int(number(start)) - 1)
     if at is None:
         raise Problem(BAD_VALUE)
