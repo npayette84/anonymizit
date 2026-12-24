@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "anonymizit"
-version = "0.4.1"
+version = "0.6.0"
 description = "Local, open source anonymizer for documents, workbooks and videos: Word, PowerPoint, Excel, PDF, scans, images, text, faces and screens"
 readme = "README.md"
 license = "Apache-2.0"
