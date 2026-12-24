@@ -690,7 +690,8 @@ class Macros:
             return text
         if not any(c.isalpha() for c in text):  # "520,000.50" and "4500 1234 5678 9010"
             new = Outside.word(self.outside, text)
-            many = new == text and sum(c.isdigit() for c in text) >= 3 and (self.settings.hides("amounts", "numbers") or (self.settings.hide_details and sum(c.isdigit() for c in text) > 6))
+            digits = sum(c.isdigit() for c in text) - sum(c.isdigit() for place in self.finder.where_kept(text) for c in text[slice(*place)])
+            many = new == text and digits >= 3 and (self.settings.hides("amounts", "numbers") or (self.settings.hide_details and digits > 6))
             return self._hide("NUMBER", text, "moved") if many else new
         new = about.FILE_INSIDE.sub(lambda m: m[0] if m[0].casefold() in KNOWN_FILES else self._folder(m[0]), text)
         spans = self.finder.spans(new, cell=True)

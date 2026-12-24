@@ -15,6 +15,7 @@ from reportlab.pdfgen import canvas
 from anonymizit import AnonymizitError, Settings, anonymize
 from anonymizit.cli import main
 from anonymizit.engines import vba, vba_clean
+from anonymizit.engines.text import _lines
 from anonymizit.errors import LeakFound
 from anonymizit.finders import Block, Finder
 from anonymizit.report import Report
@@ -445,6 +446,14 @@ def test_a_label_after_a_name_from_the_line_before(tmp_path, line):
     assert "Quill Demo\nInc." in out and "48213" not in out
 
 
+def test_a_kept_amount_in_a_macro():
+    settings = Settings(find_names=False, keep_values=["$5,000"])
+    code = 'Sub Update()\n    MsgBox "$5,000"\n    MsgBox "$5,100"\nEnd Sub\n'
+    data = vba_clean.clean_project(vba.write(vba.Project(1252, 1, "VBAProject", "", [], [vba.Module("Module1", vba.MODULE, code)])), Finder(settings), settings, Report())
+    text = vba.read(data).modules[0].code
+    assert '"$5,000"' in text and "5,100" not in text
+
+
 def test_a_part_of_a_kept_name_inside_a_word_of_a_macro():
     settings = Settings(find_names=False, keep_values=["Boreal Inc."])
     code = 'Sub Update()\n    MsgBox "Boreal Inc. paid"\n    x = "xborealx"\n    x = "myborealtotal"\n    myborealtotal = 2\nEnd Sub\n'
@@ -595,6 +604,14 @@ def test_the_report_counts_courses_that_stay(tmp_path):
     (tmp_path / "in.txt").write_text("Le cours DRT 1234 est offert.")
     report = anonymize(tmp_path / "in.txt", tmp_path / "out.txt", find_names=False, keep={"courses"}).report.as_text()
     assert "none found" not in report
+
+
+def test_many_lines_with_a_kept_value_are_quick():
+    finder = Finder(Settings(find_names=False, keep_values=["Phase 2"]))
+    text = "Phase 2 is ready.\nPhase\n2 is next.\n" * 20_000
+    start = time.perf_counter()
+    assert len(_lines(text, finder)) == 40_000
+    assert time.perf_counter() - start < 5
 
 
 def test_one_very_long_line_is_quick():

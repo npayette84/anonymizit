@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import codecs
 import re
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from pathlib import Path
 
@@ -56,8 +57,12 @@ def decode(raw: bytes) -> str:
 def _lines(text: str, finder: Finder) -> list[str]:
     """Line by line, but a value that stays and goes on in the next line is read as one."""
     ends = [m.end() for m in re.finditer(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]", text)]
-    inside = [place for place in finder.where_kept(text) if len([at for at in ends if place[0] < at < place[1]]) == 1]  # not over an empty line
-    ends = [0, *(at for at in ends if at < len(text) and not any(start < at < end for start, end in inside)), len(text)]
+    inside = set()
+    for start, end in finder.where_kept(text):
+        first, last = bisect_right(ends, start), bisect_left(ends, end)
+        if last - first == 1:  # not over an empty line
+            inside.add(ends[first])
+    ends = [0, *(at for at in ends if at < len(text) and at not in inside), len(text)]
     return [text[start:end] for start, end in zip(ends, ends[1:])]
 
 
