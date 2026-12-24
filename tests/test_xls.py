@@ -22,11 +22,12 @@ import pytest
 import xlsxwriter
 from lxml import etree
 from openpyxl.utils.escape import unescape
+from PIL import Image
 
 import anonymizit
 from anonymizit import Unsupported, anonymize
 from anonymizit.cli import main
-from anonymizit.engines import xls
+from anonymizit.engines import xls, xls_read
 from anonymizit.sheets.formula import pieces, unquote_sheet
 
 OPTIONS = {"find_names": False, "ocr": False}
@@ -285,15 +286,63 @@ def test_a_name_that_means_something_else_on_each_sheet(workbook):
     assert says(result, "1 formulas show something else in LibreOffice than they did in the old file. Compare them with the source: sheet 2, B1.")
 
 
+PICTURE = """<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"
+ xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet">
+<office:body><office:spreadsheet><table:table table:name="Sheet1"><table:shapes><draw:frame svg:width="2cm" svg:height="2cm" svg:x="8cm" svg:y="1cm"><draw:image xlink:href="{}" xlink:type="simple"/></draw:frame></table:shapes>
+<table:table-row><table:table-cell office:value-type="float" office:value="5100"/></table:table-row></table:table></office:spreadsheet></office:body></office:document>"""
+
+
 @needs_libreoffice
-def test_a_locked_structure_without_a_password_is_cleaned(workbook):
-    """With a password, Excel encrypts the file, and that is refused."""
+def test_a_picture_in_another_file_is_not_opened(tmp_path, to_xls, monkeypatch):
+    """LibreOffice would open any file that the workbook names. So it never sees the name."""
+    picture = tmp_path / "private.png"
+    Image.new("RGB", (40, 40), "red").save(picture)
+    source = tmp_path / "in.fods"
+    source.write_text(PICTURE.format(picture.as_uri()), encoding="utf-8")
+    source = to_xls(source)
+    name = "private.png".encode("utf-16-le")
+    assert name in source.read_bytes()
+    seen, convert = [], xls._convert
+    monkeypatch.setattr(xls, "_convert", lambda data, folder: seen.append(data) or convert(data, folder))
+    result = run(source)
+    assert len(seen) == 1 and name not in seen[0] and len(seen[0]) == source.stat().st_size
+    assert says(result, "1 pictures stand in other files") and not holds(result.output, "private")
+
+
+def test_the_name_of_a_picture_that_is_cut_by_records():
+    name = "/home/someone/private.png\0".encode("utf-16-le")
+    settings = struct.pack("<HIHIHI", 0x0181, 7, 0xC105, len(name), 0xC380, 4) + name + b"a\0b\0"
+    drawing = struct.pack("<HHI", 3 << 4 | 3, 0xF00B, len(settings)) + settings
+    parts_of_it = [drawing[:13], drawing[13:40], drawing[40:]]
+    stream = b"".join(struct.pack("<HH", kind, len(part)) + part for kind, part in zip((0xEC, 0x3C, 0x3C), parts_of_it))
+    clean, count = xls_read.without_links(stream)
+    after = clean[4:17] + clean[21:48] + clean[52:]
+    assert count == 1 and after == drawing.replace(name, bytes(len(name)))
+    assert xls_read.without_links(clean) == (clean, 0)
+
+
+@needs_libreoffice
+def test_a_stream_is_exchanged_in_its_place(workbook):
+    """Short streams stand together in a longer one."""
+    data = workbook([[f"Item {n}", 1000 + n] for n in range(300)]).read_bytes()
+    before = xls.Container(data)
+    streams = {name: before.read(name) for name in before._streams}
+    assert min(map(len, streams.values())) < 4096 < max(map(len, streams.values()))
+    for name in streams:
+        after = xls.Container(before.exchanged(name, streams[name][::-1]))
+        assert {n: after.read(n) for n in streams} == {**streams, name: streams[name][::-1]}
+
+
+@needs_libreoffice
+@pytest.mark.parametrize("password", [b"\0\0", b"\x34\x12"])
+def test_a_locked_structure_is_cleaned(workbook, password):
+    """When it has a password, Excel encrypts the file too, and that is refused. Other programs may not. What is left of the password goes."""
     def lock(rows):
         at = next(n for n, (kind, _) in enumerate(rows) if kind == 0x3D)
-        rows[at:at] = [(0x12, b"\1\0"), (0x13, bytes(2))]
+        rows[at:at] = [(0x12, b"\1\0"), (0x13, password)]
 
     result = run(old.change(workbook(), lock))
-    assert cells(result)["D2"].value == "=C2-B2" and b"assword" not in parts(result.output)["xl/workbook.xml"]
+    assert cells(result)["D2"].value == "=C2-B2" and not re.search(rb"(?i)password|hash|1234", parts(result.output)["xl/workbook.xml"])
 
 
 # How a cell held it, and what it has to show now. A line ends with \\n in .xlsx.
@@ -846,6 +895,10 @@ REFUSED = {
     "an XML file": ('<?xml version="1.0"?><Workbook/>'.encode("utf-16"), "a web page or an XML file"),
     "a plain list": (b"Client,Amount\nZentrix,5100\n", "not an Excel workbook"),
     "an empty file": (b"", "not an Excel workbook"),
+    "a formula that fills a whole sheet": (
+        old.by_hand(rows=[(6, struct.pack("<HHHd6xH", 0, 1, 0, 1, 5) + b"\1\0\0\1\0"), (0x221, struct.pack("<HHBBHIH", 0, 65535, 1, 255, 0, 0, 3) + b"\x1e\1\0")]),
+        "fill more than 1,000,000 cells",
+    ),
     "half a file": (old.by_hand()[:2000], "damaged"),
     "only the first bytes": (old.by_hand()[:60], "damaged"),
     "a zip that is no workbook": (b"PK\3\4" + bytes(100), "cannot be opened"),
@@ -876,6 +929,61 @@ def test_a_file_that_points_in_circles_is_refused(tmp_path):
     (tmp_path / "in.xls").write_bytes(data)
     with pytest.raises(Unsupported, match="damaged"):
         run(tmp_path / "in.xls")
+
+
+def small_files_that_ask_for_much():
+    """Each one names the same thing again and again, or puts folders into folders."""
+    data, page = with_a_longer_table(old.by_hand())
+    first = struct.unpack_from("<I", data, 512 * (page + 1))[0]
+    struct.pack_into("<127I", data, 512 * (page + 1), *[first] * 127)
+    struct.pack_into("<I", data, 44, 127)
+    yield "the same table", bytes(data)
+    yield "folders in folders", old.container({"Workbook": b"x", "/".join("abcdefghijklmnopqrstuvwxyz"): b"x"})
+    begin = struct.pack("<HHHHHHII", old.BOF, 16, 0x600, 0x10, 0x0DBB, 0x07CC, 0, 6)
+    sheet = begin + struct.pack("<HHHHHdHH", 0x203, 14, 0, 0, 0, 5100, old.EOF, 0)
+    head = begin[:6] + b"\5\0" + begin[8:]
+    named = struct.pack("<HHIBBBB", old.SHEET, 13, len(head) + 2 * 17 + 4, 0, 0, 5, 0) + b"Sheet"
+    yield "the same sheet", old.container({"Workbook": head + named * 2 + struct.pack("<HH", old.EOF, 0) + sheet})
+    yield "a text without end", old.by_hand(rows=[(6, struct.pack("<HHH6xH6xH", 0, 1, 0, 0xFFFF, 0)), (0x207, b"\1\0\0a"), *[(0x3C, b"\0" + b"a" * 8000)] * 5])
+
+
+@pytest.mark.parametrize("name", ["the same table", "folders in folders", "the same sheet", "a text without end"])
+def test_a_small_file_does_not_fill_the_memory(name):
+    with pytest.raises(Unsupported, match="damaged"):
+        xls_read.read_book(xls.Container(dict(small_files_that_ask_for_much())[name]))
+
+
+def test_a_long_list_of_sheets_takes_no_time():
+    data = old.by_hand(before_sheet=[(0x17, b"\0\0"), *[(0x3C, b"abcdef")] * 300_000])
+    start = time.process_time()
+    xls_read.read_book(xls.Container(data))
+    assert time.process_time() - start < 20
+
+
+@needs_libreoffice
+def test_a_deleted_cell_and_another_file_in_one_formula(workbook):
+    def edit(rows):
+        code = next(data[22:] for kind, data in rows if kind == 6 and struct.unpack_from("<HH", data) == (1, 1))
+        old.formula(rows, 1, 1, code + b"\x2a\0\0\0\0\x41\x03\0\x03", shown=4322)
+
+    result = run(old.change(workbook([["A", 5100], ["B", "='[Other costs.xlsx]Costs'!B2"]]), edit), hide_details=False)
+    assert cells(result)["B2"].value == 4322 and says(result, "is now a typed value")
+
+
+@needs_libreoffice
+def test_a_name_that_is_deleted_on_another_sheet_only(workbook):
+    def more(book, sheet):
+        book.add_worksheet("Later")
+        book.define_name("Sheet1!Rate", "='[Other costs.xlsx]Costs'!$B$2")
+        book.define_name("Later!Rate", "=Sheet1!$B$1")
+
+    def edit(rows):
+        at, data = next((n, data) for n, (kind, data) in enumerate(rows) if kind == 0x18 and b"Rate" in data and data[8] == 2)
+        rows[at] = (0x18, data[:4] + b"\5\0" + data[6:19] + b"\x2a\0\0\0\0")
+        old.formula(rows, 1, 1, shown=4321)
+
+    result = run(old.change(workbook([["A", 5100], ["B", "=Rate*2"]], more=more), edit), hide_details=False)
+    assert cells(result)["B2"].value == 4321 and says(result, "is now a typed value")
 
 
 def with_a_longer_table(data):

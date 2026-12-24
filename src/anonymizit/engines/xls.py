@@ -29,7 +29,7 @@ from .ole import MAGIC, Container
 from .ooxml import C, Package, R, local
 from .sheet_read import DATA_TABLE, MAIN, Reader, decoded, plain_text, reads_elsewhere, strings_part, take_out
 from .sheet_text import formula_places, owner_of
-from .xls_read import OldBook, OldSheet, Place, has_macros, read_book
+from .xls_read import Name, OldBook, OldSheet, Place, has_macros, read_book, without_links
 
 TIMEOUT = 600  # seconds. A large file needs one or two minutes on a slow computer
 _ON_A_MAC = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
@@ -278,14 +278,12 @@ class _Checked:
         if written.get("t") == "dataTable":
             return True
         written.text = None if place in old.with_errors else _excel_text(written.text)
-        if written.text and ((_broken(written.text) and place not in old.to_nowhere) or (place in old.to_files and "!" not in written.text)):
+        elsewhere = place in old.to_files
+        if written.text and (elsewhere or place not in old.to_nowhere) and (_broken(written.text) or (elsewhere and "!" not in written.text)):
             written.text = None
         if written.text is None:
             cell.remove(written)
         return written.text is not None
-
-
-Name = tuple[int | None, str]  # a name counts for one sheet or for all of them, and two sheets can have the same one
 
 
 def _names_in(text: str, number: int | None, names: dict[Name, str]) -> set[Name]:
@@ -333,7 +331,8 @@ def _says_nothing(rule) -> bool:
 def _rules(package: Package, parts: list, old: OldBook) -> int:
     """Takes out the rules and names that LibreOffice could not read, and counts them with those that it left out itself."""
     for element, _ in list(formula_places(package)):
-        name = element.get("name", "").casefold() if local(element) == "definedName" else None
+        number = element.get("localSheetId")
+        name = (int(number) if number else None, element.get("name", "").casefold()) if local(element) == "definedName" else None
         text = _excel_text(element.text)
         if name in old.macros or (name and text and _broken(text) and name not in old.to_nowhere):
             element.text = None  # a function of a macro, or a cell of another file. The engine for .xlsx takes out what needs it
@@ -435,8 +434,11 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     if has_macros(held):
         report.add(report.hidden_parts, "Macros")
         report.add(report.to_review, "This workbook had macros. They were taken out, so buttons and functions that need them no longer work.")
+    clean, linked = without_links(held.read("workbook"))
+    if linked:
+        report.add(report.to_review, f"{linked} pictures stand in other files, and this one only says where. They are gone.")
     with tempfile.TemporaryDirectory(prefix="anonymizit-") as folder:
-        converted = _convert(data, Path(folder))
+        converted = _convert(held.exchanged("workbook", clean) if linked else data, Path(folder))
         try:
             _compare(converted, old, report)
         except (NotReadable, KeyError, ValueError) as error:

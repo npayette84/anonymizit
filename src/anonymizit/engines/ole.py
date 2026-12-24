@@ -1,6 +1,6 @@
 """Reads the container that Office used before 2007: a small disk in one file, with folders and streams.
 
-Only reading. A file that points in circles or outside itself is damaged, and is refused.
+A stream can be exchanged for another one of the same length. A file that points in circles or outside itself is damaged, and is refused.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from ..errors import Unsupported
 MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _MARK = 0xFFFFFFFA  # this and larger numbers are marks, not sectors
 _STREAM, _ROOT = 2, 5
+_DEEPEST = 20  # folders in folders. Office needs four
 
 
 class Container:
@@ -38,6 +39,25 @@ class Container:
             raise Unsupported("this file cannot be opened. It is damaged") from error
         return found[:size]
 
+    def exchanged(self, name: str, new: bytes) -> bytes:
+        """The whole file with another text of the same length in this stream."""
+        start, size = self._streams[name.casefold()]
+        if len(new) != size:
+            raise ValueError
+        out, small = bytearray(self._data), size < self._cutoff
+        table, step = (self._small_table, 64) if small else (self._table, self._sector)
+        holds = []  # the sectors in which the small ones stand
+        number = self._small_start
+        while small and number < _MARK and len(holds) * self._sector < len(self._small):
+            holds.append(number)
+            number = self._table[number]
+        for at in range(0, size, step):
+            place = (holds[start * 64 // self._sector] + 1) * self._sector + start * 64 % self._sector if small else (start + 1) * self._sector
+            piece = new[at : at + step]
+            out[place : place + len(piece)] = piece
+            start = table[start]
+        return bytes(out)
+
     def _open(self) -> None:
         data = self._data
         shift = struct.unpack_from("<H", data, 30)[0]
@@ -55,15 +75,15 @@ class Container:
             *rest, more = struct.unpack(f"<{self._sector // 4}I", self._one(self._disk, more, self._sector))
             places += rest
         places = [place for place in places if place < _MARK]
-        if len(places) < tables:
+        if len(places) < tables or len(set(places)) < len(places):  # a small file could name the same one without end
             raise ValueError
         self._table = self._numbers(b"".join(self._one(self._disk, place, self._sector) for place in places[:tables]))
         entries = self._chain(self._disk, self._table, folder, self._sector)
         self._small_table = self._numbers(self._chain(self._disk, self._table, small, self._sector))
         if entries[66] != _ROOT:
             raise ValueError
-        start, size = struct.unpack_from("<II", entries, 116)
-        self._small = memoryview(self._chain(self._disk, self._table, start, self._sector, size))
+        self._small_start, size = struct.unpack_from("<II", entries, 116)
+        self._small = memoryview(self._chain(self._disk, self._table, self._small_start, self._sector, size))
         self._walk(entries)
 
     @staticmethod
@@ -96,7 +116,7 @@ class Container:
             if number >= _MARK:
                 continue
             at = number * 128
-            if number in seen or at + 128 > len(entries):
+            if number in seen or at + 128 > len(entries) or folder.count("/") > _DEEPEST:
                 raise ValueError
             seen.add(number)
             length = struct.unpack_from("<H", entries, at + 64)[0]

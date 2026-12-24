@@ -5,7 +5,10 @@ Another program turns the file into .xlsx. With this, its work can be checked, a
 
 from __future__ import annotations
 
+import re
 import struct
+from bisect import bisect_right
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from ..errors import Unsupported
@@ -27,9 +30,15 @@ _FILES, _SHEETS_READ = 0x1AE, 0x17  # which files the formulas read, this one to
 _SHARED = 0x4BC  # one formula for many cells
 _CELLS, _CHART = 0x10, 0x20
 _DELETED, _WITH_SHEET = {0x2A, 0x2B, 0x3C, 0x3D}, {0x3A, 0x3B}  # signs for cells that are gone, and for cells that are named with their sheet
+_DRAWINGS = {0xEB, 0xEC}
+_SETTINGS_LIST = re.compile(rb"(?s)(?=[\x03\x13\x23\x33\x43\x53\x63\x73\x83\x93\xa3\xb3\xc3\xd3\xe3\xf3].(?:\x0b\xf0|[\x21\x22]\xf1)....)")  # of a shape
+_PICTURE_FILES = {0x105, 0x187, 0x1C6}  # settings with the file of a picture: in the shape, its background or its line
+_MOST_FILLED = 1_000_000  # cells that formulas fill by themselves. LibreOffice takes gigabytes for more, from a file of a few bytes
+_LONGEST = 32_767  # letters in a cell
 _PART_INSIDE = -1  # no number of the format: the beginning of a part inside another one
 
 Place = tuple[int, int]  # row and column, from 1
+Name = tuple[int | None, str]  # a name counts for one sheet, from 0, or for all of them. Two sheets can have the same one
 
 
 @dataclass
@@ -59,6 +68,8 @@ class OldSheet:
     to_files: set[Place] = field(default_factory=set)  # formulas that read another file
     to_nowhere: set[Place] = field(default_factory=set)  # formulas that read cells somebody deleted
 
+    filled_cells: int = 0  # how many cells the formulas for whole areas fill
+
     def filled(self, place: Place) -> bool:
         """Worked out by a formula that stands in another cell."""
         return self.leads.get(place, place) != place and self.leads[place] in self.arrays
@@ -69,9 +80,52 @@ class OldBook:
     sheets: list[OldSheet]
     starts_1904: bool = False
     names: int = 0  # names for cells and values that somebody made
-    macros: set[str] = field(default_factory=set)  # names of functions that a macro holds
-    to_nowhere: set[str] = field(default_factory=set)  # names for cells that somebody deleted
+    macros: set[Name] = field(default_factory=set)  # names of functions that a macro holds
+    to_nowhere: set[Name] = field(default_factory=set)  # names for cells that somebody deleted
     as_shown: bool = False  # formulas count with the digits a cell shows
+
+
+def without_links(data: bytes) -> tuple[bytes, int]:
+    """The workbook without the places of pictures that stand in other files, and how many there were. LibreOffice would open them."""
+    out, count, seen = bytearray(data), 0, set()
+    starts = [0]
+    while starts:
+        at, drawing, where, before = starts.pop(), bytearray(), [], 0
+        while at not in seen and at + 4 <= len(data):
+            seen.add(at)
+            kind, size = struct.unpack_from("<HH", data, at)
+            if kind == _SHEET and size >= 4 and at + 8 <= len(data):
+                starts.append(struct.unpack_from("<I", data, at + 4)[0])
+            if kind in _DRAWINGS or (kind == _MORE and before in _DRAWINGS):  # a drawing is cut into records anywhere
+                where.append((len(drawing), at + 4))
+                drawing += data[at + 4 : at + 4 + size]
+                kind = 0xEC
+            before = kind
+            at += 4 + size
+        for start, length in _linked_pictures(drawing):
+            count += 1
+            for place in range(start, start + length):
+                begin, held = where[bisect_right(where, (place, len(data))) - 1]
+                out[held + place - begin] = 0
+    return bytes(out), count
+
+
+def _linked_pictures(drawing: bytes) -> Iterator[tuple[int, int]]:
+    """Where a drawing names the file of a picture, and how long that name is. Shapes have lists of settings, with the long ones behind the list."""
+    most = 5_000_000  # settings. A hostile file could have lists inside lists
+    for found in _SETTINGS_LIST.finditer(drawing):
+        at, count = found.start(), struct.unpack_from("<H", drawing, found.start())[0] >> 4
+        behind = at + 8 + 6 * count
+        if behind > len(drawing):
+            continue
+        most -= count
+        if most < 0:
+            raise Unsupported("this file cannot be opened. It is damaged")
+        for key, size in struct.iter_unpack("<HI", drawing[at + 8 : behind]):
+            if key & 0x8000:
+                if key & 0x3FFF in _PICTURE_FILES and any(drawing[behind : behind + size]):
+                    yield behind, min(size, len(drawing) - behind)
+                behind += size
 
 
 def has_macros(held: Container) -> bool:
@@ -135,15 +189,21 @@ def _book(data: bytes) -> OldBook:
             book.as_shown = body[:1] == b"\0"
         before = kind
     for body in names:
+        number = struct.unpack_from("<H", body, 8)[0]
+        name = (number - 1 if number else None), _name(body).casefold()
         if body[0] & 0x0E:
-            book.macros.add(_name(body).casefold())
-        if "nowhere" in _reads(_after_name(body), links):
-            book.to_nowhere.add(_name(body).casefold())
+            book.macros.add(name)
+        if _reads(_after_name(body), links) & {"nowhere", "file"} == {"nowhere"}:
+            book.to_nowhere.add(name)
+    if len({at for at, _, _ in places}) < len(places):  # many sheets in one place would make much out of little
+        raise ValueError
     texts = _Texts(texts).all() if texts else []
     for at, _, kind in places:
         if kind not in (0, 2):
             raise Unsupported("this file holds a macro sheet of Excel 4, which cannot be cleaned")
         book.sheets.append(_sheet(data, at, texts, links))
+    if sum(one.filled_cells for one in book.sheets) > _MOST_FILLED:
+        raise Unsupported(f"this workbook has formulas that fill more than {_MOST_FILLED:,} cells by themselves. Make their areas smaller and try again")
     if not book.sheets:
         raise ValueError
     return book
@@ -208,7 +268,7 @@ def _signs(code: bytes):
 @dataclass
 class _Links:
     files: list[bool] = field(default_factory=list)  # whether each one is this file
-    listed: bytes = b""
+    listed: bytearray = field(default_factory=bytearray)
 
     def place(self, number: int) -> str:
         """Where the cells are that a formula names with this number for their sheet."""
@@ -326,15 +386,20 @@ def _sheet(data: bytes, at: int, texts: list[str], links: _Links) -> OldSheet:
             sheet.results[last] = _words(body[2:])
         elif kind == _MORE and before in (_RESULT, _MORE) and isinstance(sheet.results.get(last), str):  # a long text goes on
             sheet.results[last] += _words(body)
+            if len(sheet.results[last]) > _LONGEST:
+                raise ValueError
         elif kind in {_ARRAY, _SHARED}:
             start = 14 if kind == _ARRAY else 10
             reads.setdefault(last, set()).update(_reads(body[start : start + struct.unpack_from("<H", body, start - 2)[0]], links))
             if kind == _ARRAY:
                 sheet.arrays.add(last)
+                top, bottom, left, right = struct.unpack_from("<HHBB", body)
+                sheet.filled_cells += max(0, bottom - top + 1) * max(0, right - left + 1)
         elif kind == _WHAT_IF and len(body) == 16:  # LibreOffice writes longer ones, with the cells in other places
             top, bottom, left, right, flags, *spots = struct.unpack_from("<HHBB5H", body)
             a, b = ((spots[n] + 1, (spots[n + 1] & 0xFF) + 1) for n in (0, 2))
             sheet.arrays.add((top + 1, left + 1))
+            sheet.filled_cells += max(0, bottom - top + 1) * max(0, right - left + 1)
             sheet.what_ifs[top + 1, left + 1] = WhatIf((top + 1, left + 1), (bottom + 1, right + 1), bool(flags & 4), bool(flags & 8), (a, b))
         elif kind == _NUMBER:
             put(*struct.unpack_from("<HH", body), struct.unpack_from("<d", body, 6)[0])

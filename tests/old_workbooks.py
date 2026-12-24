@@ -77,12 +77,12 @@ def stream(rows: list[tuple[int, bytes]]) -> bytes:
             depth += 1
         depth -= kind == EOF
         at += 4 + len(data)
-    out = b""
+    out = []
     for kind, data in rows:
         if kind == SHEET:
             data = struct.pack("<I", starts.pop(0)) + data[4:]
-        out += struct.pack("<HH", kind, len(data)) + data
-    return out
+        out.append(struct.pack("<HH", kind, len(data)) + data)
+    return b"".join(out)
 
 
 def change(path: Path, edit=None, add: dict[str, bytes] | None = None, left_over: bytes = b"") -> Path:
@@ -112,8 +112,8 @@ def formula(rows: list, row: int, column: int, tokens: bytes | None = None, show
     raise AssertionError("no such formula")
 
 
-def by_hand(value: float = 5100, version: int = 0x600, kind: int = 0, before_sheet: list | None = None, name: str = "Workbook") -> bytes:
+def by_hand(value: float = 5100, version: int = 0x600, kind: int = 0, before_sheet: list | None = None, name: str = "Workbook", rows: list | None = None) -> bytes:
     """The smallest workbook there is: one sheet with one number. No other program is needed to make it."""
     begin = lambda shape: (BOF, struct.pack("<HHHHII", version, shape, 0x0DBB, 0x07CC, 0, 6))  # noqa: E731
-    sheet = [begin(0x10), (0x203, struct.pack("<HHHd", 0, 0, 0, value)), (EOF, b"")]
+    sheet = [begin(0x10), (0x203, struct.pack("<HHHd", 0, 0, 0, value)), *(rows or []), (EOF, b"")]
     return container({name: stream([begin(5), *(before_sheet or []), (SHEET, struct.pack("<IBBBB", 0, 0, kind, 5, 0) + b"Sheet"), (EOF, b""), *sheet])})
