@@ -9,8 +9,7 @@ disputes the charge of under Case .
 Late payments carry interest at the rate set out in Schedule A.
 The earns ; the previous one earned less.
 Role Salary Start
-data
-data /hour
+/hour
 JOB_TITLE_1 PERSON_1 PERSON_2 DATE_1
 REFERENCE_1
 AMOUNT_1 PERCENT_1 ADDRESS_1

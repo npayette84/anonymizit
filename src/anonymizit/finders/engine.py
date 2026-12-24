@@ -10,7 +10,7 @@ from ..errors import AnonymizitError
 from ..labels import CHANCE_KINDS, NAME_KINDS, Known, Labels, company_core, plain
 from ..settings import Settings
 from ..spelling import Search, squashed, tidied
-from . import cells, names, patterns, titles
+from . import cells, gliner, names, patterns, titles
 from .base import Block, Span, merge
 
 # (the "Client") names a role, ("BFI") names a company.
@@ -81,6 +81,8 @@ class Finder:
         # Words the document writes in small letters somewhere.
         self._everyday: set[str] = set()
         self.uses_models = self._want_models()
+        self.uses_gliner = settings.find_names is not False and gliner.available()
+        self._answers: dict[str, list[Span]] = {}  # what GLiNER found in each text
         self._add_known()
 
     def _want_models(self) -> bool:
@@ -145,6 +147,8 @@ class Finder:
         if self.uses_models:
             found = names.names(text, lang, self._everyday) + names.unknown(text, self._everyday)
             spans += [s for s in found if not (block.cell and all_ordinary(s.value))]
+        if self._for_gliner(block):
+            spans += gliner.apart(self._answers.get(text, []), spans)
         if self.settings.hide_details:
             spans += titles.titles_near(text, [s for s in spans if s.kind == "PERSON"])
         if block.cell:
@@ -157,6 +161,10 @@ class Finder:
         overall = names.language("\n".join(b.text for b in blocks))
         for block in blocks:
             self._everyday.update(re.findall(r"(?<![\w@./-])[a-zà-öø-ÿ][\w'’-]+(?![\w@/])", block.text))
+        if self.uses_gliner:
+            # All at once, because the model is much faster with several texts together.
+            unread = dict.fromkeys(tidied(b.text).text for b in blocks if b not in self._cache and self._for_gliner(b))
+            self._answers.update(gliner.read([text for text in unread if text not in self._answers], self.settings.hide_details))
         for block in blocks:
             if block in self._cache:
                 continue
@@ -164,23 +172,46 @@ class Finder:
             self._cache[block] = spans
         votes: dict[str, Counter] = defaultdict(Counter)
         for block in blocks:
-            for span in merge(self._cache[block]):
+            for span, _ in self._to_learn(block):
                 if span.kind in NAME_KINDS:
                     votes[plain(company_core(span.value))][span.kind] += 3 if span.priority > 60 else 1
         for block in blocks:
-            for span in merge(self._cache[block]):
+            for span, whole in self._to_learn(block):
                 if span.kind in {"JOB_TITLE", "REFERENCE"}:
                     # Known from the start, so that a mention on page 1 is found from its reading on page 9.
                     self.labels.label(span.kind, span.value)
                 if span.kind not in NAME_KINDS:
                     continue
-                kind = votes[plain(company_core(span.value))].most_common(1)[0][0]
-                label = self.labels.label(kind, span.value, exact_case=" " not in span.value)
+                kind = votes[plain(company_core(whole))].most_common(1)[0][0]
+                label = self.labels.label(kind, whole, exact_case=" " not in whole)
                 self._alias(kind, label, span.value)
                 if kind == "COMPANY":
                     defined = _DEFINED.match(block.text, span.end)
                     if defined and not self._role_word(defined.group("v")):
                         self._alias("COMPANY", label, defined.group("v"))
+
+    @staticmethod
+    def _for_gliner(block: Block) -> bool:
+        """A sentence, also in a workbook. One or two words there say too little: "Overtime" would be a job title."""
+        return not (block.cell or block.aside) or len(block.text.split()) >= 5
+
+    def _to_learn(self, block: Block) -> list[tuple[Span, str]]:
+        """The findings, and the names inside a wider answer of GLiNER, because they can stand alone elsewhere.
+
+        "directeur de La Bonne Table" holds a company, and "Petrichor Foods in Kapuskasing" holds two names. With each
+        comes the name that its label stands for: "Sherbrooke" gets the one of "City of Sherbrooke".
+        """
+        every = self._cache[block]
+        found = merge(every)
+        out = [(s, s.value) for s in found]
+        if not any(s.priority in gliner.ALL for s in every):
+            return out
+        alone = merge([s for s in every if s.priority not in gliner.ALL]) + [s for s in every if s.priority in gliner.NAMES]
+        for f in found:
+            inside = list(dict.fromkeys(s for s in alone if s.kind in NAME_KINDS and f.start <= s.start and s.end <= f.end and s.value != f.value))
+            one = len(merge(inside)) == 1 and all(s.kind == f.kind for s in inside)
+            out += [(s, f.value if one else s.value) for s in inside]
+        return out
 
     @staticmethod
     def _role_word(value: str) -> bool:
@@ -198,20 +229,20 @@ class Finder:
 
     # --- answering ---------------------------------------------------------------------------
 
-    def spans(self, text: str, context: str = "", cell: bool = False) -> list[Span]:
+    def spans(self, text: str, context: str = "", cell: bool = False, aside: bool = False) -> list[Span]:
         """Everything to replace in this text, in order, each with its label."""
         if not text.strip():
             return []
-        block = Block(text, context, cell)
+        block = Block(text, context, cell, aside)
         if block not in self._cache:
             self.learn([block])
         out = []
         for span in merge(self._cache[block] + self._known(text)):
             label = span.label or self.labels.label(span.kind, span.value)
             covered = text[span.start : span.end]
-            if covered != span.value:
-                self.labels.remember(span.kind, label, covered)
-            self.labels.remember(span.kind, label, span.value)
+            for value in dict.fromkeys([covered, span.value]):
+                # One word counts as it is written: "Peakwise" and "PEAKWISE" are the company, "peakwise" can be a word.
+                self.labels.remember(span.kind, label, value, exact_case=span.kind in NAME_KINDS and " " not in value)
             out.append(Span(span.start, span.end, span.kind, span.priority, span.value, label))
         return out
 

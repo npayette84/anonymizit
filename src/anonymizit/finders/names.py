@@ -25,7 +25,7 @@ _NOT_NAMES = set(
     contrat entente fournisseur partie parties société employeur employé employée consultant acheteur vendeur facture annexe tableau services travaux montant
     projet équipe conseil administration direction département comité bureau titre nom adresse téléphone courriel sommaire objet objectifs budget échéancier livrables
     confidentiel signature paiement salaire prime poste lieu début fin trimestre année mois semaine jour lundi mardi mercredi jeudi vendredi samedi dimanche
-    monsieur madame mme mr mrs ms dr bonjour hello hi dear cher chère regards cordialement merci thanks description quantity qty unit price prix quantité unité
+    p.s p.-s ps monsieur madame mme mr mrs ms dr bonjour hello hi dear cher chère regards cordialement merci thanks description quantity qty unit price prix quantité unité
     item items base travel training equipment software hardware meals lodging supplies insurance rent utilities fee fees cost costs expense expenses revenue revenues sales profit
     margin growth forecast actual variance status owner priority high medium low yes no new old open closed plan photo picture image source ref reference reviewed approved
     article articles formation équipement logiciel matériel repas hébergement assurance loyer frais coût coûts dépense dépenses revenus ventes bénéfice bénéfices marge croissance
@@ -41,6 +41,7 @@ _NOT_NAMES = set(
     master services sir madam severability counterparts notwithstanding governing entire consolidated balance sheet statement income cash flow equity shareholders assets liabilities receivable payable ebitda wi-fi workshop
     kickoff meeting minutes attendees action items checklist plan market bilan consolidé actif passif capitaux propres trésorerie immobilisations écarts hypothèses analyse ordre compte rendu réunion livrable livrables échéancier
     licence license licensed work works contribution contributor recipient entity territory premises property building goods warranty indemnity liability insurance acceptance defect defects specifications deliverable
+    licencié licenciée concédant concessionnaire entrepreneur entrepreneure mandant mandataire promoteur soumissionnaire
     locaux bâtiment biens garantie indemnité responsabilité acceptation défaut défauts devis spécifications""".split()
 )
 _PARTICLES = {"de", "du", "des", "la", "le", "les", "van", "von", "der", "den", "di", "da", "do", "dos", "el", "al", "bin", "ibn", "of", "and", "et", "y", "ter", "ten", "zu", "af"}

@@ -239,7 +239,10 @@ class Texts:
         """Half of a name can be learned from another cell, after this one was read. So every text is read once more, when all names are known."""
         for text in self._typed:
             self.spans(text)
-        for text in [*(part.name for part in self.workbook.parts), *(text for _, text in self._loose()), *shown]:
+        for text in [*(part.name for part in self.workbook.parts), *(text for _, text in self._loose())]:
+            if not says_nothing(text):
+                self.finder.spans(text, aside=True)
+        for text in shown:
             if not says_nothing(text):
                 self.finder.spans(text)
         self._known.clear()
