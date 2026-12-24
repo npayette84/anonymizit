@@ -11,6 +11,7 @@ import pytest
 import xlsxwriter
 
 from anonymizit import Settings, anonymize
+from anonymizit.engines.sheet_read import _spelled
 from anonymizit.errors import Unsupported
 from anonymizit.finders import Finder
 from anonymizit.sheets.functions import _place, wildcard
@@ -786,3 +787,20 @@ def test_a_formula_with_thousands_of_brackets_ends(go):
     start = time.process_time()
     go([*ACCOUNTS, [None, None, ("=" + "VALUE(" * 6000 + '"1"' + ',"1")' * 6000, 0)]])
     assert time.process_time() - start < 15
+
+
+def test_letters_written_as_codes(go):
+    """In cells and in the name of a sheet, with a sign in between that nobody sees."""
+    def inject(held):
+        held["xl/sharedStrings.xml"] = held["xl/sharedStrings.xml"].replace(b">Quill Demo<", b">Qu_x0069_ll_x0007_ D_x0065__x006D_o<").replace(b">Boreal<", b">_x0042_oreal<")
+        held["xl/workbook.xml"] = held["xl/workbook.xml"].replace(b'name="Sheet1"', b'name="B_x006f_real"')
+
+    out = go([["Client", "Amount"], ["Quill Demo", 5100], ["Boreal", 6200], ["=B2+B3", 8300]], inject=inject, **KNOWN)
+    assert not re.search(r"_x0|Quill|oreal", out.text) and out.parts["xl/sharedStrings.xml"].count(b"COMPANY_") == 2
+
+
+@pytest.mark.parametrize(
+    "written,read", [("a_x005F_x0041_", "a_x005F_x0041_"), ("_xD83D__xDE00_", "\U0001f600"), ("_x_x0030_041_", "A"), ("a_x000D_\nb", "a_x000d_\nb"), ("a_x00A0_b", "a\xa0b"), ("_xD83D_", "\ufffd"), ("_xlfn.XLOOKUP", "_xlfn.XLOOKUP")]
+)
+def test_what_a_code_stands_for(written, read):
+    assert _spelled(written) == read

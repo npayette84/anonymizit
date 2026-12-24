@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from lxml import etree
@@ -353,10 +354,39 @@ def decoded(text: str) -> str:
     return re.sub(r"_x([0-9A-Fa-f]{4})_", lambda m: chr(int(m[1], 16)), text)
 
 
+_CODE = re.compile(r"_x005[Ff]_|(?:_x(?!005[Ff])[0-9A-Fa-f]{4}_)+")
+
+
+def spell_out(package: Package) -> None:
+    """A letter can be written as a code. From here on every text has its letters, so that all of the program reads the same."""
+    for name, root in package.xml.items():
+        if is_sheet_part(package, name):
+            for element in root.iter(etree.Element):
+                if element.text and "_x" in element.text:
+                    element.text = _spelled(element.text)
+                for key, value in element.items():
+                    if "_x" in value:
+                        element.set(key, _spelled(value))
+
+
+def _spelled(text: str) -> str:
+    """Line ends and tabs keep their codes, other signs that nobody sees go. Two codes together can be one sign. _x005F_ says that what follows is no code."""
+    def letters(match: re.Match) -> str:
+        if match[0].casefold() == "_x005f_":
+            return match[0]
+        units = [int(code, 16) for code in re.findall(r"_x(.{4})_", match[0])]
+        read = b"".join(unit.to_bytes(2, "little") for unit in units).decode("utf-16-le", "replace")
+        return "".join(f"_x{ord(c):04x}_" if c in "\t\n\r" else c for c in read if c in "\t\n\r" or unicodedata.category(c)[0] != "C")
+
+    while (new := _CODE.sub(letters, text)) != text and len(new) < len(text):
+        text = new
+    return new
+
+
 def is_sheet_part(package: Package, name: str) -> bool:
     """Written in the language of workbooks, and not in that of drawings and charts."""
     root = package.xml.get(name)
     return root is not None and isinstance(root.tag, str) and root.tag.startswith(MAIN)
 
 
-__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "asks_a_pivot", "by_kind", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "strings_part"]
+__all__ = ["DATA_TABLE", "MAIN", "Reader", "SheetPart", "Workbook", "asks_a_pivot", "by_kind", "reads_elsewhere", "decoded", "is_sheet_part", "local", "shape_of", "spell_out", "strings_part"]
