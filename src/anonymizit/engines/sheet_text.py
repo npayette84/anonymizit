@@ -36,6 +36,7 @@ _LONGEST_LIST = 257  # with its quotes
 _LONGEST = {"promptTitle": 32, "errorTitle": 32, "error": 225}
 _COUNTS = {"<", ">", "<=", ">=", "+", "-", "*", "/", "^", "%"}
 _LONGEST_NAME = 80
+_LABEL = re.compile(r"[A-Z]+_\d+")  # of a workbook that was cleaned before
 _DAYS_LATE = re.compile(r"(?:0|1|31|61|91|121|181) ?(?:-|–|to|à) ?\d{2,3}(?: (?:days|jours|d|j))?|(?:over|plus de|>) ?\d{1,3}(?: (?:days|jours))?|\d{1,3} ?\+(?: (?:days|jours))?", re.I)
 _LABELLED = re.compile(r"(?P<head>[^:\n]{2,40}?)\s?:\s+(?P<v>[^\n]{2,80})")
 # What Excel itself calls things.
@@ -129,9 +130,10 @@ def _is_a_title(value: str) -> bool:
 class Names:
     """Which cells hold a name, because of what stands above them or in front of them."""
 
-    def __init__(self, workbook: Workbook, remembered: Iterable[tuple[str, str]] = ()) -> None:
-        """remembered holds heads and texts of pivot tables. They can show, or a macro can ask for, what no column lists any more."""
+    def __init__(self, workbook: Workbook, remembered: Iterable[tuple[str, str]] = (), usual: Set[str] = frozenset()) -> None:
+        """usual holds words of Excel itself, like "Sum of Sales". remembered holds heads and texts of pivot tables. They can show, or a macro can ask for, what no column lists any more."""
         self.kinds: dict[str, str] = {}
+        self._usual = usual
         for number, sheet in enumerate(workbook.book.sheets):
             texts = {place: value for place, value in sheet.values.items() if isinstance(value, str) and value.strip()}
             filled = Counter(row for row, _ in [*sheet.values, *sheet.formulas])
@@ -162,17 +164,17 @@ class Names:
 
     def _note(self, value: str, kind: str | None) -> None:
         text = value.strip()
-        if kind and len(text) <= _LONGEST_NAME and text.count("\n") < 2 and any(c.isalpha() for c in text) and not NO_NAME.fullmatch(plain(text)) and not _OF_PIVOT.fullmatch(text):
+        if kind and text not in self._usual and not _LABEL.fullmatch(text) and len(text) <= _LONGEST_NAME and text.count("\n") < 2 and any(c.isalpha() for c in text) and not NO_NAME.fullmatch(plain(text)) and not _OF_PIVOT.fullmatch(text):
             self.kinds.setdefault(value, kind)
 
 
 class Texts:
-    def __init__(self, workbook: Workbook, finder: Finder, settings: Settings, report: Report, captions: Set[str] = frozenset(), remembered: Iterable[tuple[str, str]] = ()) -> None:
+    def __init__(self, workbook: Workbook, finder: Finder, settings: Settings, report: Report, captions: Set[str] = frozenset(), remembered: Iterable[tuple[str, str]] = (), usual: Set[str] = frozenset()) -> None:
         self.workbook, self.finder, self.settings, self.report = workbook, finder, settings, report
         self.package: Package = workbook.package
         self.labels = Labels(workbook.book)
         self.codes: dict[float, float] = {}  # numbers that name something, and their replacements
-        self.named = Names(workbook, remembered).kinds
+        self.named = Names(workbook, remembered, usual).kinds
         self.captions = captions - self.named.keys()  # what Excel calls the groups of a pivot table
         self._contexts: dict[str, set[str]] = defaultdict(set)
         self._known: dict[str, list[Span]] = {}

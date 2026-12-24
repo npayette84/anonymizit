@@ -31,7 +31,7 @@ from . import sheet_pivots
 from .ooxml import Package, drop, local, open_clean
 from .sheet_charts import write_charts
 from .sheet_hidden import SETTING, WORDS, clean_structure
-from .sheet_read import MAIN, Reader, Workbook, is_sheet_part, spell_out
+from .sheet_read import FORMULAS, MAIN, Reader, Workbook, is_sheet_part, spell_out, spelled
 from .sheet_text import Texts, formula_places, looks_like_format, write_formulas, write_texts
 
 _SHOWN = 8  # places that the report names before it only counts
@@ -337,13 +337,14 @@ def _readable(package: Package) -> Iterator[tuple[str, str]]:
         for element in root.iter():
             kind = local(element)
             text = element.text or ""
-            if kind in {"f", "formula", "formula1", "formula2", "definedName", "calculatedColumnFormula", "totalsRowFormula"}:
+            if kind in FORMULAS:
                 texts += [in_words(p.text) if p.kind in {"name", "table", "function"} else p.text for p in _pieces(text) if p.kind in {"string", "sheet", "name", "table"} or p.kind == "function" and p.function not in FUNCTIONS]
             elif kind == "si" or kind == "is":
                 texts.append("".join(t.text or "" for t in element.iter(f"{MAIN}t")))
             elif kind == "v" and element.getparent().get("t") == "str" or kind.endswith(("Header", "Footer")):
                 texts.append(text)
             texts += [in_words(value) if key in {"name", "displayName"} else value for key, value in element.attrib.items() if any(c.isalpha() for c in value) and not _is_setting(key, value)]
+            texts += [plain for text in texts if "_x" in text and (plain := spelled(text)) != text]
             texts += [address for prefix, address in element.nsmap.items() if not address.startswith(_OFFICE)]
         yield name, "\n\ufffc\n".join(texts)
 
@@ -431,7 +432,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     if workbook.turned:
         report.add(report.to_review, f"{workbook.turned} formulas read another file, or are written in a way that is not known. What they showed is now a typed value.")
 
-    texts = Texts(workbook, finder, settings, report, pivots.captions(), pivots.remembered())
+    texts = Texts(workbook, finder, settings, report, pivots.captions(), pivots.remembered(), pivots.usual())
     shown = office.Texts(package, _is_sheet(package))
     texts.learn_names()
     finder.learn([*texts.blocks(), *shown.blocks(), *(Block(word, cell=True) for word in pivots.words()), *(macros.blocks() if macros else ())])
