@@ -189,7 +189,7 @@ def loose_words(root) -> Iterator[tuple[object, str | None]]:
             yield element, None
 
 
-def _chart_strings(root) -> Iterator[object]:
+def chart_strings(root) -> Iterator[object]:
     """Names of series and categories, and labels taken from cells. Values in number lists are not among them."""
     for node in root.iter(f"{{{C}}}v", f"{{{CX}}}v", f"{{{CX}}}pt"):
         if not any(local(a) in {"numCache", "numLit", "numDim"} for a in node.iterancestors()):
@@ -296,7 +296,7 @@ class Texts:
                 if paragraph.text.strip():
                     self.paragraphs.append((name, paragraph, Block(paragraph.text, contexts.get(paragraph.element, ""))))
             self.loose += list(loose_words(root))
-            self.loose += [(node, None) for node in _chart_strings(root) if node.text and node.text.strip()]
+            self.loose += [(node, None) for node in chart_strings(root) if node.text and node.text.strip()]
 
     def blocks(self) -> list[Block]:
         return [block for _, _, block in self.paragraphs] + [Block(_read(*place)) for place in self.loose]

@@ -26,7 +26,7 @@ from ..sheets.pivot import (
 )
 from .ooxml import TYPES, Package, R, S, link_kind, local
 from .sheet_read import MAIN, Reader, Workbook, asks_a_pivot, decoded
-from .sheet_text import Texts, _one_of_a_kind, says_nothing
+from .sheet_text import Texts, one_of_a_kind, says_nothing
 
 X14 = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
 _TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml."
@@ -649,7 +649,7 @@ class Pivots:
         heads = [None if f.column is None else now((old.area.sheet, old.area.row1, f.column)) for f in old.fields]
         taken: set[str] = set()
         seen = set().union(*(one.seen for one in olds))
-        names = [_one_of_a_kind(self._made_name(old, i, seen) if head is None else text(head), taken, 255, "") for i, head in enumerate(heads)]
+        names = [one_of_a_kind(self._made_name(old, i, seen) if head is None else text(head), taken, 255, "") for i, head in enumerate(heads)]
         new = Cache([Field(name, f.column, parent=f.parent) for name, f in zip(names, old.fields)], old.area, old.lines[-1] if len(old.lines) else 0, lambda r, c: now((old.area.sheet, r, c)), old.starts_1904, Budget())
         new.lines = old.lines
         place: dict[int, dict[int, int]] = {}

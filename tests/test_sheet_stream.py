@@ -7,7 +7,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+import openpyxl
 import pytest
+import xlsxwriter
 from PIL import Image
 
 from anonymizit import anonymize
@@ -448,3 +450,200 @@ def test_header_classifier_word_boundaries() -> None:
     assert hc.classify_header("SIN") == ColumnRole.PII_TEXT
     assert hc.classify_header("Employee PIN") == ColumnRole.PSEUDONYM_ID
 
+
+
+def _build_charted_xlsx(path: Path) -> None:
+    """A sheet with a listed name in its own name, and every kind of place that points to it."""
+    book = xlsxwriter.Workbook(path)
+    sheet = book.add_worksheet("Zentrix Payroll")
+    for row, values in enumerate([["Client", "Amount", "Widgets", "Count", "Posted"], ["Zentrix", 1234.5, 4321, 17, 46024], ["Marlow", 987.25, 8765, 23, 46025]]):
+        sheet.write_row(row, 0, values)
+    sheet.set_column("E:E", None, book.add_format({"num_format": "yyyy-mm-dd"}))
+    sheet.write_formula("B4", "=SUM(B2:B3)", None, 2221.75)
+    sheet.conditional_format("B2:B3", {"type": "formula", "criteria": "='Zentrix Payroll'!$B2>5", "format": book.add_format({"bold": True})})
+    other = book.add_worksheet("Summary")
+    other.write_formula("A1", "='Zentrix Payroll'!B2", None, 1234.5)
+    other.write_formula("A2", "=INDIRECT(\"'Zentrix Payroll'!B3\")", None, 987.25)
+    other.write_url("A3", "internal:'Zentrix Payroll'!A1")
+    other.insert_textbox("D2", "1234.5", {"textlink": "='Zentrix Payroll'!$B$2"})
+    book.define_name("Total_paid", "='Zentrix Payroll'!$B$4")
+    chart = book.add_chart({"type": "column"})
+    chart.add_series({
+        "name": "='Zentrix Payroll'!$A$2", "categories": "='Zentrix Payroll'!$A$2:$A$3", "values": "='Zentrix Payroll'!$B$2:$B$3",
+        "categories_data": ["Zentrix", "Marlow"], "values_data": [1234.5, 987.25],
+    })
+    chart.set_title({"name": "Paid to Zentrix"})
+    chart.set_y_axis({"max": 1234.5})
+    other.insert_chart("H2", chart)
+    book.close()
+
+
+@pytest.mark.parametrize("mode", ["scale", "jitter"])
+def test_charts_and_sheet_names_are_cleaned(tmp_path: Path, mode: str) -> None:
+    src, dst = tmp_path / "in.xlsx", tmp_path / "out.xlsx"
+    _build_charted_xlsx(src)
+    anonymize(src, dst, numbers=mode, seed=5, known_names=["Zentrix", "Marlow"], find_names=False, ocr=False)
+
+    with zipfile.ZipFile(dst) as zf:
+        held = {name: zf.read(name).decode("utf-8", "replace") for name in zf.namelist()}
+    for name, text in held.items():
+        for secret in ("Zentrix", "Marlow", "1234.5", "987.25", "2221.75"):
+            assert secret not in text, (secret, name)
+
+    # Everything that pointed to the sheet still does.
+    book = openpyxl.load_workbook(dst)
+    new = book.sheetnames[0]
+    assert new != "Zentrix Payroll" and new.endswith(" Payroll") and book.sheetnames[1] == "Summary"
+    assert book["Summary"]["A1"].value == f"='{new}'!B2"
+    assert book["Summary"]["A2"].value == f"=INDIRECT(\"'{new}'!B3\")"
+    assert book["Summary"]["A3"].hyperlink.location == f"'{new}'!A1"
+    assert book.defined_names["Total_paid"].attr_text == f"'{new}'!$B$4"
+    chart = held["xl/charts/chart1.xml"]
+    assert f"<c:f>'{new}'!$B$2:$B$3</c:f>" in chart and "Cache" not in chart
+    assert f"'{new}'!$B$2" in held["xl/drawings/drawing1.xml"]
+    assert f"'{new}'!$B2" in held["xl/worksheets/sheet1.xml"].replace("&gt;", ">")
+
+
+def test_two_sheets_of_one_name_stay_apart(tmp_path: Path) -> None:
+    src, dst = tmp_path / "in.xlsx", tmp_path / "out.xlsx"
+    book = xlsxwriter.Workbook(src)
+    for name in ("Zentrix", "Zentrix Corp", "Total"):
+        book.add_worksheet(name).write("A1", 1)
+    book.get_worksheet_by_name("Total").write_formula("A1", "=Zentrix!A1+'Zentrix Corp'!A1+SUM('Zentrix:Zentrix Corp'!A1)")
+    book.close()
+    anonymize(src, dst, numbers="scale", seed=5, known_names=["Zentrix Corp | Zentrix"], find_names=False, ocr=False)
+    book = openpyxl.load_workbook(dst)
+    one, two, _ = book.sheetnames
+    assert one != two and "Zentrix" not in one + two
+    assert book["Total"]["A1"].value.startswith(f"='{one}'!A1+'{two}'!A1")
+
+
+def test_whole_numbers_that_stay_are_reported(tmp_path: Path) -> None:
+    src = tmp_path / "in.xlsx"
+    _build_charted_xlsx(src)
+    report = anonymize(src, tmp_path / "out.xlsx", numbers="scale", seed=5, known_names=["Zentrix", "Marlow"], find_names=False, ocr=False).report
+    [line] = [line for line in report.to_review if line.startswith("Numbers that are still the real ones")]
+    assert "Sheet1!C (2)" in line
+    assert not any(place in line for place in ("Sheet1!B", "Sheet1!D", "Sheet1!E"))  # scaled, said to be a count, a date
+    assert "4321" not in line and "Widgets" not in line
+
+    kept = anonymize(src, tmp_path / "kept.xlsx", numbers="scale", hide_details=False, known_names=["Zentrix", "Marlow"], find_names=False, ocr=False).report
+    assert not any("still the real ones" in line for line in kept.to_review)
+
+
+@pytest.mark.parametrize("hide_details", [True, False])
+def test_names_in_page_headers_are_cleaned(tmp_path: Path, hide_details: bool) -> None:
+    """Excel writes the code of a place right in front of the word: &CZentrix. A font can also change inside a name."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    sheet.write("A1", "Total")
+    sheet.set_header('&LPage &P of &N&C&"Arial,Bold"&12Zentrix report&RZen&Btrix&B')
+    sheet.set_footer("&CMarlow && Sons")
+    chart = book.add_chart({"type": "column"})
+    chart.add_series({"values": "=Data!$A$1:$A$2"})
+    page = book.add_chartsheet("Picture")
+    page.set_chart(chart)
+    page.set_header("&CZentrix")
+    book.close()
+    out = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", hide_details=hide_details, known_names=["Zentrix", "Marlow"], find_names=False, ocr=False).output
+    book = openpyxl.load_workbook(out)
+    head, foot = book["Data"].oddHeader, book["Data"].oddFooter
+    assert head.left.text == "Page &P of &N"
+    assert head.center.text == "COMPANY_1 report" and head.center.size == 12 and head.center.font == "Arial,Bold"
+    assert head.right.text.startswith("COMPANY_1") and "trix" not in head.right.text
+    assert foot.center.text.startswith("COMPANY_2")
+    with zipfile.ZipFile(out) as zf:
+        assert b"&amp;CCOMPANY_1" in zf.read("xl/chartsheets/sheet1.xml")
+
+
+def test_a_name_behind_a_header_code_is_a_leak(tmp_path: Path) -> None:
+    from anonymizit.errors import LeakFound
+    from anonymizit.finders.engine import Finder
+    from anonymizit.settings import Settings
+
+    with zipfile.ZipFile(tmp_path / "out.xlsx", "w") as zf:
+        zf.writestr("xl/worksheets/sheet1.xml", "<worksheet><headerFooter><oddHeader>&amp;CZentrix</oddHeader></headerFooter></worksheet>")
+    with pytest.raises(LeakFound):
+        sheet_stream._check_stream(tmp_path / "out.xlsx", Finder(Settings(known_names=["Zentrix"], find_names=False)))
+
+
+def _build_ids_xlsx(path: Path) -> None:
+    book = xlsxwriter.Workbook(path)
+    sheet = book.add_worksheet("People")
+    sheet.write_row(0, 0, ["SIN", "Social insurance number", "Phone", "Employee #", "Manager", "No", "Department budget", "Amount"])
+    sheet.write_row(1, 0, [123456782, 234567897, 5145550199, 70112, 8812, 1, 45000, 100])
+    sheet.write_row(2, 0, [123456790, 234567905, 5145550188, 70113, 8813, 2, 55000, 200])
+    sheet.write("A2", 123456782, book.add_format({"num_format": "000-000-000"}))
+    sheet.autofilter("A1:H3")
+    sheet.filter_column_list("A", ["123456782"])
+    sheet.data_validation("J1", {"validate": "list", "source": ["123456782", "9"]})
+    other = book.add_worksheet("Form")
+    other.write_row(0, 0, ["SIN:", 123456782])
+    book.close()
+
+
+@pytest.mark.parametrize("mode", ["scale", "jitter"])
+def test_id_numbers_stored_as_numbers_are_replaced(tmp_path: Path, mode: str) -> None:
+    _build_ids_xlsx(tmp_path / "in.xlsx")
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=mode, seed=5, find_names=False, ocr=False)
+    with zipfile.ZipFile(result.output) as zf:
+        for name in zf.namelist():
+            for real in (b"123456782", b"123456790", b"234567897", b"5145550199", b"70112", b"8812"):
+                assert real not in zf.read(name), name
+        xml = zf.read("xl/worksheets/sheet1.xml").decode()
+    book = openpyxl.load_workbook(result.output)
+    sin, *_, number, budget, amount = [cell.value for cell in book["People"][2]][:8]
+    assert len(str(sin)) == 9 and book["Form"]["B1"].value == sin  # one person keeps one number
+    assert f'<filter val="{sin}"/>' in xml and f'"{sin},9"' in book["People"].data_validations.dataValidation[0].formula1
+    assert number == 1  # the number of a line says nothing about anybody
+    assert budget == 45000 and amount != 100  # an amount of a department is no ID, so it is reported like before
+    kept = [line for line in result.report.to_review if line.startswith("Numbers that are still the real ones")]
+    assert len(kept) == 1 and "Sheet1!G (2)" in kept[0] and "Sheet1!A" not in kept[0]
+
+
+def test_social_insurance_numbers_go_also_when_details_stay(tmp_path: Path) -> None:
+    _build_ids_xlsx(tmp_path / "in.xlsx")
+    out = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", hide_details=False, find_names=False, ocr=False).output
+    sin, social, phone, *_, amount = [cell.value for cell in openpyxl.load_workbook(out)["People"][2]][:8]
+    assert sin != 123456782 and social != 234567897
+    assert phone == 5145550199 and amount == 100
+
+
+def test_id_numbers_in_a_pivot_cache_are_replaced() -> None:
+    from collections import Counter
+
+    from anonymizit.engines.sheet_classify import HeaderClassifier, IDPseudonymizer
+    from anonymizit.finders.engine import Finder
+    from anonymizit.report import Report
+    from anonymizit.settings import Settings
+
+    settings = Settings(find_names=False)
+    ids = IDPseudonymizer("salt")
+    raw = b'<pivotCacheDefinition><cacheFields><cacheField name="SIN"><sharedItems minValue="123456782" maxValue="123456782"><n v="123456782"/></sharedItems></cacheField></cacheFields></pivotCacheDefinition>'
+    new, _ = sheet_stream._patch_pivot_cache_definition(
+        raw, HeaderClassifier(), sheet_stream._FinderTextAdapter(Finder(settings), Report()), ids, settings, "scale", sheet_stream.random.Random(1), 1.5, Counter())
+    assert b"123456782" not in new and new.count(str(ids.pseudonymize_int(123456782)).encode()) == 3
+
+
+@pytest.mark.parametrize("title", ["Payroll 2024", "Phone list", "Company name list", "Invoice"])
+def test_a_title_does_not_hide_the_heading_of_an_id_column(tmp_path: Path, title: str) -> None:
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    sheet.write("A1", title)
+    for row, values in enumerate([["SIN", "Amount"], [123456782, 100], [123456790, 200]], 2):
+        sheet.write_row(row, 0, values)
+    book.close()
+    out = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", seed=5, find_names=False, ocr=False).output
+    rows = [[cell.value for cell in row] for row in openpyxl.load_workbook(out).worksheets[0].iter_rows(min_row=4)]
+    assert 123456782 not in rows[0] and rows[1][1] == pytest.approx(2 * rows[0][1])
+    factor = rows[0][1] / 100
+    assert rows[0][0] != pytest.approx(123456782 * factor)  # it is no amount, so it does not move like one
+
+
+def test_which_headings_stand_over_ids() -> None:
+    from anonymizit.engines.sheet_classify import HeaderClassifier
+
+    floor = HeaderClassifier().id_floor
+    assert [floor(head) for head in ("SIN", "S.S.N. / SIN #", "Numéro d'assurance sociale", "NAS", "Manager", "Co Code")] == [1] * 6
+    assert [floor(head) for head in ("Phone", "Employee #", "Passport number", "No", "Invoice number")] == [10_000] * 5
+    assert [floor(head) for head in ("Social security", "Department budget", "Amount", "Contact count", "Units", "Year", "Widgets", "")] == [None] * 8

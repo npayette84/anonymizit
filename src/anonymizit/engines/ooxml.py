@@ -132,7 +132,7 @@ def unwrap(element) -> None:
     drop(element)
 
 
-def _parse(data: bytes) -> etree._Element:
+def parse(data: bytes) -> etree._Element:
     parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False, remove_blank_text=False)
     root = etree.fromstring(data, parser)
     if b"purl.oclc.org" in data or data[:2] in _UTF16:
@@ -170,7 +170,7 @@ class Package:
 
     def _read(self, name: str) -> None:
         try:
-            self.xml[name] = _parse(self.raw[name])
+            self.xml[name] = parse(self.raw[name])
         except (etree.XMLSyntaxError, ValueError) as error:
             raise Unsupported("a part of this file cannot be read") from error
 

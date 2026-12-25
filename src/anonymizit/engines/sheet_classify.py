@@ -9,6 +9,9 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from enum import Enum
 
+from ..finders.patterns import SIN_WORDS
+from ..sheets import words
+
 NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 
 
@@ -334,9 +337,8 @@ class HeaderClassifier:
         if not norm:
             return ColumnRole.UNKNOWN
 
-        for pat in self._pii:
-            if pat.search(norm):
-                return ColumnRole.PII_TEXT
+        if any(pat.search(norm) for pat in self._pii) or (SIN_WORDS.search(norm) and names_a_number(norm)):
+            return ColumnRole.PII_TEXT
 
         if "amount" in norm or "sum of" in norm or "balance" in norm:
             return ColumnRole.FINANCIAL
@@ -360,6 +362,18 @@ class HeaderClassifier:
 
         return ColumnRole.UNKNOWN
 
+    def id_floor(self, header_text: str) -> int | None:
+        """From which size on a whole number under this heading is an ID. None: it is none, at any size."""
+        role = self.classify_header(header_text)
+        if role == ColumnRole.PSEUDONYM_ID:
+            return 1
+        norm = " ".join((header_text or "").lower().split())
+        if role == ColumnRole.PII_TEXT:
+            # "Manager" over a number is somebody's number. "Department budget" is an amount, and "Contact count" counts.
+            counted = any(pat.search(norm) for pat in (*self._financial, *self._non_financial))
+            return None if counted and not names_a_number(norm) else 1
+        return _LONG_ID if role != ColumnRole.FINANCIAL and names_a_number(norm) else None
+
     @staticmethod
     def pii_kind(header_text: str) -> str:
         """Return an Anonymizit label kind for a PII header."""
@@ -373,6 +387,23 @@ class HeaderClassifier:
         if any(kw in norm for kw in _ADDRESS_PII_KEYWORDS):
             return "ADDRESS"
         return "NAME"
+
+
+_LONG_ID = 10_000  # shorter invoice and line numbers say little and stay, like with --numbers shift
+
+
+def names_a_number(heading: str) -> bool:
+    """The list of the shift engine, which reads "Employee #" as "Employee"."""
+    return words.is_code(heading.replace("#", " no "))
+
+
+def is_id_number(value: float, fmt_kind: NumberFormatKind, col_role: ColumnRole, floor: int | None) -> bool:
+    """Whether a numeric cell names a person, an account or a paper instead of counting something."""
+    if floor is None or not math.isfinite(value) or value != math.trunc(value) or abs(value) < floor:
+        return False
+    if fmt_kind == NumberFormatKind.FINANCIAL_FMT:
+        return col_role == ColumnRole.PSEUDONYM_ID  # elsewhere the format says that it is an amount
+    return fmt_kind not in (NumberFormatKind.DATE, NumberFormatKind.PERCENT)
 
 
 def should_scale_number(value: float, fmt_kind: NumberFormatKind, col_role: ColumnRole) -> bool:
@@ -406,6 +437,10 @@ class IDPseudonymizer:
         self._salt = salt
         self._map: dict[int, int] = {}
         self._used: set[int] = set()
+
+    def known(self, digits: str) -> str:
+        """The new number of an ID that was replaced before, for lists and filters. Any other number stays."""
+        return str(self._map.get(int(digits), digits))
 
     def pseudonymize_int(self, value: int) -> int:
         """Deterministically map an integer ID to a same-digit-length fake integer."""

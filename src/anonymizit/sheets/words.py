@@ -33,8 +33,8 @@ MONEY = _words(
 )
 # Columns whose numbers name something instead of counting it: "Invoice no", "Compte", "ID". Not "Contract value".
 _NUMBERED = (
-    r"account|acct|invoice|bill|po|purchase order|order|contract|gl|g l|gl account|g l account|g l s4|g l ecc|company|co|sku|item|product|part|serial|phone|telephone|tel|mobile|cell|fax|sin|ssn|employee|emp|user|client|customer|vendor|supplier|member|patient|student|card|claim|policy|file|case|ticket|project|job|cost cent(?:er|re)|unit"
-    r"|compte|facture|commande|bon de commande|contrat|client|fournisseur|employe|membre|patient|etudiant|carte|reclamation|police|dossier|projet|piece|produit|article|cellulaire|telecopieur|nas|centre de couts"
+    r"account|acct|invoice|bill|po|purchase order|order|contract|gl|g l|gl account|g l account|g l s4|g l ecc|company|co|sku|item|product|part|serial|phone|telephone|tel|mobile|cell|fax|sin|ssn|employee|emp|user|client|customer|vendor|supplier|member|patient|student|card|claim|policy|file|case|ticket|project|job|cost cent(?:er|re)|unit|social insurance|social security|passport|health card|driver s? ?licen[cs]e"
+    r"|compte|facture|commande|bon de commande|contrat|client|fournisseur|employe|membre|patient|etudiant|carte|reclamation|police|dossier|projet|piece|produit|article|cellulaire|telecopieur|nas|centre de couts|assurance sociale|assurance maladie|passeport|permis de conduire"
 )
 CODE = re.compile(
     rf"(?:id|ids|code|codes|no|nos|num|number|numero|nbr|matricule|persno|pin|co code|company code|g l acct|g l s4 acct|g l ecc acct|g l account|gl acct|gl account|s4 acct|ecc acct|reference|ref|postal code|zip|zip code|account|acct|invoice|po|gl|g l|sku|phone|telephone|tel|mobile|cell|fax|sin|ssn|serial|compte|facture|commande|cellulaire|telecopieur|nas|code postal|tracking)"

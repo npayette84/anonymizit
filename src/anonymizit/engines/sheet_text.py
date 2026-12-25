@@ -322,7 +322,7 @@ class Texts:
         taken: set[str] = set()
         for number, part in enumerate(self.workbook.parts, 1):
             new = re.sub(r"[\[\]:*?/\\]", " ", self.clean(part.name)).strip().strip("'")[:31] or f"Sheet {number}"
-            self.sheets[part.name.casefold()] = _one_of_a_kind(new, taken, 31, " ")
+            self.sheets[part.name.casefold()] = one_of_a_kind(new, taken, 31, " ")
         taken = {name.casefold() for name in self.own_names()} | self.reserved
         for name in self.own_names():
             if name.startswith("_xl"):
@@ -330,13 +330,13 @@ class Texts:
             words = in_words(name) or name
             if not says_nothing(words) and (self.finder.spans(words, cell=True) or self.finder.known(name)):
                 taken.discard(name.casefold())
-                self.names[name.casefold()] = _one_of_a_kind("Name_1", taken, 200, "_", always=True)
+                self.names[name.casefold()] = one_of_a_kind("Name_1", taken, 200, "_", always=True)
         self.taken = taken
         for _, table in self.workbook.tables:
             columns: dict[str, str] = {}
             used: set[str] = set()
             for i, column in enumerate(table.columns):
-                columns[column.casefold()] = new = _one_of_a_kind(self.clean(column) or f"Column{i + 1}", used, 255, "")
+                columns[column.casefold()] = new = one_of_a_kind(self.clean(column) or f"Column{i + 1}", used, 255, "")
                 if table.header:
                     self.heads[table.sheet, table.area[0], table.area[1] + i] = new
             self.columns[table.name.casefold()] = columns
@@ -408,7 +408,7 @@ class Texts:
             return head + ".".join(self.names.get(part.casefold(), part) for part in rest.split("."))
         if not (self.finder.known(rest) or self.finder.known(in_words(rest) or rest)):
             return text
-        self.names[rest.casefold()] = _one_of_a_kind("Name_1", self.taken, 200, "_", always=True)
+        self.names[rest.casefold()] = one_of_a_kind("Name_1", self.taken, 200, "_", always=True)
         return head + self.names[rest.casefold()]
 
     def _sheet_in_front(self, text: str, names: list[str]) -> str:
@@ -464,17 +464,8 @@ class Texts:
                         text = part[0] or part[1]
                         yield (lambda new, e=element, old=text: e.set("formatCode", e.get("formatCode").replace(old, new.replace('"', "")))), text
                 if kind.endswith(("Header", "Footer")) and element.text:
-                    # The left, the middle and the right part, each read as one text. A name can change its font halfway.
-                    pieces, codes = HEADER_CODES.split(element.text), HEADER_CODES.findall(element.text)
-                    parts: list[list[int]] = [[0]]
-                    for i, code in enumerate(codes, 1):
-                        if code in {"&L", "&C", "&R", "&P", "&N", "&D", "&T", "&F", "&A", "&Z", "&G"}:
-                            parts.append([])
-                        parts[-1].append(i)
-                    for part in parts:
-                        text = "".join(pieces[i] for i in part)
-                        if text.strip():
-                            yield (lambda new, e=element, p=part: _put_header(e, p, new)), text
+                    for part, text in header_texts(element.text):
+                        yield (lambda new, e=element, p=part: setattr(e, "text", put_header(e.text, p, new))), text
 
     def outside(self) -> list[str]:
         """Words that stand in no cell: messages, lists, rules, formulas, names of ranges and heads of tables. Read before anything is written."""
@@ -542,15 +533,29 @@ class Texts:
                 font.set("val", "Arial")
 
 
-def _put_header(element, numbers: list[int], new: str) -> None:
-    pieces, codes = HEADER_CODES.split(element.text), HEADER_CODES.findall(element.text)
+def header_texts(header: str) -> Iterator[tuple[list[int], str]]:
+    """The left, the middle and the right part of a page header, each read as one text. A name can change its font halfway."""
+    pieces, codes = HEADER_CODES.split(header), HEADER_CODES.findall(header)
+    parts: list[list[int]] = [[0]]
+    for i, code in enumerate(codes, 1):
+        if code in {"&L", "&C", "&R", "&P", "&N", "&D", "&T", "&F", "&A", "&Z", "&G"}:
+            parts.append([])
+        parts[-1].append(i)
+    for part in parts:
+        text = "".join(pieces[i] for i in part)
+        if text.strip():
+            yield part, text
+
+
+def put_header(header: str, numbers: list[int], new: str) -> str:
+    pieces, codes = HEADER_CODES.split(header), HEADER_CODES.findall(header)
     for number in numbers:
         pieces[number] = ""
     pieces[numbers[0]] = new
-    element.text = "".join(piece + code for piece, code in zip(pieces, [*codes, ""]))
+    return "".join(piece + code for piece, code in zip(pieces, [*codes, ""]))
 
 
-def _one_of_a_kind(name: str, taken: set[str], longest: int, between: str, always: bool = False) -> str:
+def one_of_a_kind(name: str, taken: set[str], longest: int, between: str, always: bool = False) -> str:
     """Two sheets of one customer cannot both be called COMPANY_1."""
     new, number = name[:longest], 1
     start = re.sub(r"_\d+$", "", name)

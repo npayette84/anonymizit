@@ -35,7 +35,12 @@ anonymizit control-report.xlsx -o out/control-report.xlsx --numbers scale --seed
 - **`--numbers jitter`:** multiplies each financial figure by its own independent random factor (prevents ratio inference, while keeping formulas syntactically intact).
 - **Automatic streaming fallback:** workbooks with more than 40 MB of XML are automatically cleaned in streaming mode with uniform scaling, and the report says so.
 - **Sensitive IDs:** GL account numbers, employee IDs (`PersNo.`, `PIN`), and 4-digit company codes (`Co Code`) are pseudonymized 1-to-1 to same-length integers across all sheets and PivotCaches so `VLOOKUP`/`INDEX-MATCH` joins stay intact.
+- **IDs typed as numbers:** a whole number under a heading such as "SIN", "Phone", "Employee #" or "Invoice number" gets another number of the same length, the same one everywhere. Under the last three kinds of heading, numbers below 10,000 stay. Social insurance numbers are replaced with `--keep-details` too. An ID typed inside a formula stays, and the report names the cell.
+- **Page headers and footers** are cleaned, and their page numbers, fonts and sizes stay.
 - **Cached formula values & PivotCaches:** streaming mode strips cached `<v>` results and `calcChain.xml` and sets `fullCalcOnLoad="1"` so Excel recalculates every formula on open without leaking original totals. PivotCaches are sanitized in-place without forcing `refreshOnLoad="1"` (avoiding Excel refreshing pivots before `fullCalcOnLoad` runs).
+- **Charts and text boxes:** streaming mode takes out their saved copies of cells. Excel reads the cells again when it opens the file. Until then, a preview or another program can show an empty chart.
+- **Sheet names:** a name in the name of a sheet is replaced, also in the formulas, links, rules, charts and pivot tables that point to the sheet.
+- **Numbers that stay:** streaming mode changes a whole number only when its heading or its format says it is an amount or an ID. The report lists the columns where numbers stayed for lack of either. Columns whose heading says date, count, rate or the like are not listed.
 - **Streaming limits:** comments, external links, slicers, and custom XML are stripped and unreviewed images are covered as usual. Embedded data models (`xl/model/`) are refused, and macros in streaming mode require `--macros remove`.
 
 > [!WARNING]

@@ -851,3 +851,36 @@ def test_a_date_with_its_zone(go):
 def test_a_name_on_two_lines(go):
     out = go([["Client", "Amount"], ["Zentrol\nGranvex", 5100], ["Mirelto", 6200]])
     assert "Zentrol" not in out.text and "Granvex" not in out.text
+
+
+@pytest.mark.parametrize("mode", ["scale", "jitter"])
+def test_a_chart_gives_away_the_factor(tmp_path, mode):
+    """The chart kept its copy of the cells. One real amount beside its scaled cell is the factor, and with it every other amount."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    for row, values in enumerate(BASE):
+        sheet.write_row(row, 0, values)
+    chart = book.add_chart({"type": "column"})
+    chart.add_series({"categories": "=Data!$A$2:$A$4", "values": "=Data!$B$2:$B$4", "data_labels": {"value": True, "custom": [{"value": "=Data!$B$2"}]}})
+    chart.set_y_axis({"min": 5100, "max": 7300})
+    sheet.insert_chart("D2", chart)
+    sheet.insert_textbox("D20", "6200", {"textlink": "=Data!$B$3"})
+    book.close()
+    held = parts(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=mode, seed=3, find_names=False, ocr=False).output)
+    for name, data in held.items():
+        if name.startswith(("xl/charts/", "xl/drawings/", "xl/worksheets/")):
+            assert not re.search(rb">(?:5100|6200|7300)(?:\.0)?<|val=\"(?:5100|7300)", data), name
+    assert b"Data!$B$2:$B$4" in held["xl/charts/chart1.xml"]
+
+
+@pytest.mark.parametrize("mode", ["scale", "jitter"])
+def test_a_page_header_and_a_typed_insurance_number_stayed(tmp_path, mode):
+    """&CZentrix read as one word, so neither the cleaning nor the check saw the name. And a SIN in a cell of numbers was not looked at."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    sheet.write_row(0, 0, ["SIN", "Amount"])
+    sheet.write_row(1, 0, [123456782, 5100])
+    sheet.set_header("&CZentrix confidential")
+    book.close()
+    held = parts(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=mode, seed=3, known_names=["Zentrix"], find_names=False, ocr=False).output)
+    assert not any(b"Zentrix" in data or b"123456782" in data for data in held.values())

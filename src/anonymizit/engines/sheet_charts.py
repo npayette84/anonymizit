@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from lxml import etree
 
@@ -12,7 +13,7 @@ from ..sheets.book import At, Problem, Unknown, Values, text
 from ..sheets.formula import Error, NotReadable, read
 from ..sheets.plan import is_number
 from .office import hide_chart_numbers
-from .ooxml import CX, C, Package, drop, local
+from .ooxml import CX, A, C, Package, drop, local
 from .sheet_read import reads_elsewhere
 from .sheet_text import Texts
 
@@ -97,6 +98,38 @@ def write_charts(package: Package, values: Values, texts: Texts, settings: Setti
             drop(copy)  # nothing says which cells these come from
         if settings.hide_details:
             _without_real_numbers(root, report)
+
+
+def forget_cells(root, formula: Callable[[str], str], settings: Settings, report: Report) -> None:
+    """A chart or a drawing without any copy of a cell, for workbooks whose cells are not worked out here. Excel reads the cells again when it opens the file.
+
+    formula gives back a formula with the new names of the sheets in it.
+    """
+    for element in [e for e in root.iter() if local(e) in _OF_PIVOT]:
+        drop(element.getparent() if local(element.getparent()) == "ext" else element)
+    for element in [e for e in root.iter() if local(e) == "externalData"]:  # the file it points to is gone
+        drop(element)
+    for place in [e for e in root.iter() if local(e) in {"f", "sqref"}]:
+        holder = place.getparent()
+        if reads_elsewhere(place.text or ""):
+            drop(holder.getparent() if local(holder.getparent()) in _MAY_GO else holder)
+            continue
+        place.text = formula(place.text or "")
+        for level in holder.findall(f"{{{CX}}}lvl"):
+            holder.remove(level)
+        for shown in holder.iterfind(f"{{{CX}}}v"):
+            shown.text = ""
+    for copy in [e for e in root.iter() if local(e).endswith("Cache")]:
+        drop(copy)
+    for shape in [e for e in root.iter() if isinstance(e.tag, str) and e.get("textlink")]:  # a text box that shows a cell
+        shape.set("textlink", "" if reads_elsewhere(shape.get("textlink")) else formula(shape.get("textlink")))
+        for shown in shape.iter(f"{{{A}}}t"):
+            shown.text = ""
+    for field in root.iter(f"{{{A}}}fld"):  # a label that shows a cell or a value
+        for shown in field.iter(f"{{{A}}}t"):
+            shown.text = ""
+    if settings.hide_details:
+        _without_real_numbers(root, report)
 
 
 def _without_real_numbers(root, report: Report) -> None:
