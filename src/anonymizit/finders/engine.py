@@ -88,8 +88,6 @@ class Finder:
         self._firms: set[str] = set()  # numbers that look like a course and are a company here
         self._families: set[str] = set()  # letters of numbers that look like a course
         self._teaching = False  # whether a text was about courses
-        self._renamed: dict[str, set[str]] = defaultdict(set)  # for the title of a course: the names that the models saw in it
-        self._swallowed: set[str] = set()  # letters that a model took for a name, now part of a course number
         self._letters: set[str] = set()  # capitals that stood alone, so that they can be a name
         self.uses_models = self._want_models()
         self.uses_gliner = settings.find_names is not False and gliner.available()
@@ -248,16 +246,17 @@ class Finder:
         self._firms |= courses.firms(view.text for view in views.values())
         self._families |= courses.families(view.text for view in views.values())
         self._teaching = self._teaching or any(courses.about_teaching(view.text) for view in views.values())
-        new = []
+        new, alone = [], set()
         for block in blocks:
             if block in self._cache:
                 continue
             view = views[block]
             spans, stay = self._detect(block, view, names.language(block.text, overall))
             # This waits until the whole document is read, because the letters of a course can stand alone somewhere, as a name.
-            before = [s for s in spans if s.kind in NAME_KINDS]
-            spans = courses.corrected(view.text, spans, self._courses, self._letters, self._firms, self._families, self._teaching, self.settings.hides("courses"), block.context)
-            self._remember_names(view.text, before, spans)
+            spans, named, letters = courses.corrected(view.text, spans, self._courses, self._letters, self._firms, self._families, self._teaching, self.settings.hides("courses"), block.context)
+            for value in named:
+                self.labels.show_as_reference(value)
+            alone |= letters
             self._cache[block], stay = ([replace(s, start=start, end=end) for s in some for start, end in [view.original(s.start, s.end)]] for some in (spans, stay))
             new.append(block)
             self._personal |= {plain(s.value) for s in self._cache[block] if s.detail == keep.PERSONAL and sum(c.isdigit() for c in s.value) >= 4}
@@ -267,12 +266,13 @@ class Finder:
             self._kept[block] = stay + ([Span(start, end, "", 0, block.text[start:end], detail="values") for start, end in self.where_kept(block.text)])
         for block in new if self.settings.keep and self.settings.hide_details else []:
             self._compare(block)
-        self._learn_renamed()
         votes: dict[str, Counter] = defaultdict(Counter)
         for block in blocks:
             for span, _ in self._to_learn(block):
                 if span.kind in NAME_KINDS:
                     votes[plain(company_core(span.value))][span.kind] += 3 if span.priority > 60 else 1
+        for letters in sorted(alone):  # NKRT in "NKRT 1000" can stand alone, in another file too
+            self._alias("COMPANY", self.labels.label("COMPANY", letters, exact_case=True), letters)
         for block in blocks:
             for span, whole in self._to_learn(block):
                 if span.kind in {"JOB_TITLE", "REFERENCE"}:
@@ -288,14 +288,6 @@ class Finder:
                     if defined and not self._role_word(defined.group("v")):
                         self._alias("COMPANY", label, defined.group("v"))
 
-    def _remember_names(self, text: str, before: list[Span], after: list[Span]) -> None:
-        """What was a name until it became a course number or a title. It can stand alone elsewhere, so it is still looked for."""
-        for title in after:
-            names_in_it = {s.value for s in before if title.start <= s.start and s.end <= title.end and s not in after}
-            if names_in_it and title.kind == "REFERENCE" and not courses.SHAPE.search(title.value):
-                self._renamed[title.value] |= names_in_it
-        self._swallowed |= {s.value for s in before if s.value.isupper() and s.value.isalpha() and s not in after}
-
     def _compare(self, block: Block) -> None:
         """Every mention of a number is treated like the one that says what it is.
 
@@ -306,16 +298,6 @@ class Finder:
         inside = [s for s in self._cache[block] if s.detail and any(one.start <= s.start and s.end <= one.end for one in same)]
         self._cache[block] = [s for s in self._cache[block] if s not in inside] + theirs
         self._kept[block] = [s for s in self._kept[block] if s not in theirs] + [replace(s, detail="references") for s in same]
-
-    def _learn_renamed(self) -> None:
-        for title, values in self._renamed.items():
-            label = self.labels.label("REFERENCE", title)
-            for value in values:
-                self.labels.alias("REFERENCE", label, value, exact_case=" " not in value)
-        self._renamed.clear()
-        for letters in self._swallowed & self._letters:  # "NKRT 1000" in one file, and NKRT in the next
-            self._alias("COMPANY", self.labels.label("COMPANY", letters, exact_case=True), letters)
-        self._swallowed -= self._letters
 
     @staticmethod
     def _for_gliner(block: Block) -> bool:
@@ -369,10 +351,7 @@ class Finder:
         found = self._cache[block] + ([s for s in self._kept[block] if s.detail in {"amounts", "numbers", "counts"}] if numbers_go else [])
         out = []
         found = [s for s in self._without_kept(text, found) if s.kind not in but]
-        # The DRT of a program is a name somewhere, and DRT 1234 is still one of its courses.
-        numbers = [s for s in found if s.kind == "REFERENCE" and courses.SHAPE.fullmatch(s.value)]
-        known = [k for k in self._known(text) if not any(n.start <= k.start and k.end < n.end for n in numbers)]
-        for span in merge(found + known):
+        for span in merge(found + self._beside_courses(text, found + [s for s in self._kept[block] if s.detail == "courses"], self._known(text))):
             label = span.label or self.labels.label(span.kind, span.value)
             covered = text[span.start : span.end]
             for value in dict.fromkeys([covered, span.value]):
@@ -380,6 +359,22 @@ class Finder:
                 self.labels.remember(span.kind, label, value, exact_case=span.kind in NAME_KINDS and " " not in value)
             out.append(Span(span.start, span.end, span.kind, span.priority, span.value, label))
         self.stayed |= {(s.detail, plain(s.value)) for s in self._kept[block] if not any(o.start < s.end and s.start < o.end for o in out)}
+        return out
+
+    def _beside_courses(self, text: str, found: list[Span], known: list[Span]) -> list[Span]:
+        """The DRT of a program can be a name, and DRT 1234 is still one of its courses."""
+        numbers = [m for m in courses.SHAPE.finditer(text) if m["letters"]] if known else []
+        out = []
+        for k in known:
+            m = next((m for m in numbers if m.start() == k.start and m.end("letters") <= k.end < m.end()), None)
+            if m is None:
+                out.append(k)
+            elif not any(s.start <= m.start() and s.end >= m.end() for s in found):
+                if m["letters"] in self._letters or m["short"] or courses.is_year(m):
+                    out.append(k)
+                else:
+                    self.labels.show_as_reference(m.group())
+                    out.append(replace(k, end=m.end(), value=m.group(), label=self.labels.label("COMPANY", m.group())))
         return out
 
     def numbers_left(self, text: str, context: str = "", cell: bool = False, found: list[Span] | None = None) -> int:

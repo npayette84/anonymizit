@@ -156,6 +156,19 @@ def test_the_short_name_of_a_company_goes_in_a_text_about_teaching(details):
 
 
 @models
+@pytest.mark.parametrize("details", [True, False])
+@pytest.mark.parametrize("first, then, names", [
+    ("The students met Aurore Marchand.", "see Aurore and Marchand", ["Aurore", "Marchand"]),
+    ("The professor invited Summer Rivers.", "file Rivers, page 3", ["Rivers"]),
+    ("The contract with PIONEER 200 ends in June.", "the PIONEER budget", ["PIONEER"]),
+    ("Les étudiants ont visité la Société Bonne Table.", "dossier Bonne Table", ["Bonne", "Table"]),
+])
+def test_only_the_label_changes_so_every_short_name_is_still_found(first, then, names, details):
+    now = " ".join(lines(first, then, hide_details=details))
+    assert not [name for name in names if name in now]
+
+
+@models
 def test_a_company_in_one_file_that_looked_like_a_course_goes_in_the_next():
     finder = Finder(Settings())
     finder.learn([Block("NKRT 1000 was sold.")])

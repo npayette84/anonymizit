@@ -19,7 +19,7 @@ A course number, like DRT1234, "CS 101" or 420-KB1-LG, gets the label REFERENCE,
 
 - A company with such a name also gets the label REFERENCE, unless the document shows what it is, as in "NKRT360 Inc." or "our supplier NKRT360". It's hidden either way.
 - "LOG 2010", with a space, can be taken for LOG and the year 2010. Beside "LOG 3210" it's a course.
-- The title of a course is made of everyday words and mostly stays. In a sentence that says nothing about courses, a title like "Signals and Systems" can still be labelled as a company or a job title.
+- The title of a course is made of everyday words. It can stay, or go as a REFERENCE. In a sentence that says nothing about courses, a title like "Signals and Systems" can still be labelled as a company or a job title.
 - Short or unusual codes, like "SIS 3" or "M 408C", can keep their letters.
 - Letters that stand alone, like DRT in "the DRT program", can still be labelled as a company, also in front of a number.
 - In a list after "cours", only the numbers with the same letters as the first one stay.
