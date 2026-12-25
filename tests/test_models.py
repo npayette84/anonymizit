@@ -76,6 +76,67 @@ def test_a_course_number_that_nothing_explains_gets_the_right_label():
     assert finder.clean(blocks[0].text) == "REFERENCE_1 : Introduction au droit"
 
 
+REPORTED = "In a document, a university course number (DRT1234) was flagged as a Company name."
+
+
+@models
+@pytest.mark.parametrize("text, expected", [
+    (REPORTED, REPORTED.replace("DRT1234", "REFERENCE_1")),
+    # No word about teaching anywhere: the models go by the sentence, and called these companies, people, places and job titles.
+    ("DRT 1234", "REFERENCE_1"),
+    ("DRT1234 was a hard one.", "REFERENCE_1 was a hard one."),
+    ("I am taking DRT1234 this winter.", "I am taking REFERENCE_1 this winter."),
+    ("Je suis inscrit à DRT1234 cet hiver.", "Je suis inscrit à REFERENCE_1 cet hiver."),
+    ("CS 101 starts on Monday at nine.", "REFERENCE_1 starts on Monday at nine."),
+    ("We paid for ACC 510 out of the training budget.", "We paid for REFERENCE_1 out of the training budget."),
+    ("Crédits transférés : ECN 1000, STT 1700.", "Crédits transférés : REFERENCE_1, REFERENCE_2."),
+    ("CSC108H1 meets twice a week.", "REFERENCE_1 meets twice a week."),
+    ("LINFO1101 commence lundi.", "REFERENCE_1 commence lundi."),
+    ("Notes pour 420-KB1-LG et 201-NYA-05.", "Notes pour REFERENCE_1 et REFERENCE_2."),
+    ("MATH-101(a) is full.", "REFERENCE_1 is full."),
+    ("BIOL 101L lab report", "REFERENCE_1 lab report"),
+    ("HIST 2020 and HIST 3001 are full.", "REFERENCE_1 and REFERENCE_2 are full."),
+    ("PSYC2011_quiz.xlsx", "REFERENCE_1.xlsx"),
+    ("Thank you for the slides from LAW 6022.", "Thank you for the slides from REFERENCE_1."),
+])
+def test_a_course_number_is_a_reference_in_any_sentence(text, expected):
+    assert clean(text) == expected
+
+
+@models
+@pytest.mark.parametrize("text, name", [
+    ("RBC 1500 signed the lease.", "RBC"),
+    ("MTL514 Inc. a payé.", "MTL514"),
+    ("NKRT360 signed the contract.", "NKRT360"),
+    ("Studio KVB 101 hired two people.", "KVB"),
+])
+@pytest.mark.parametrize("details", [True, False])
+def test_a_company_that_looks_like_a_course_goes(text, name, details):
+    assert name not in clean(text, hide_details=details)
+
+
+@models
+def test_a_course_number_that_was_found_is_not_a_company_with_courses_kept():
+    assert clean(REPORTED, hide_details=False) == REPORTED
+    assert clean("CS 101 starts on Monday at nine.", hide_details=False) == "REFERENCE_1 starts on Monday at nine."
+
+
+@models
+@pytest.mark.parametrize("text, expected", [
+    ("Health Assessment (NURS 2090)", "REFERENCE_1 (REFERENCE_2)"),
+    ("She teaches Organic Chemistry II and Linear Algebra.", "She teaches Organic Chemistry II and REFERENCE_1."),
+])
+def test_the_title_of_a_course_is_no_company(text, expected):
+    assert clean(text) == expected
+
+
+@models
+@pytest.mark.parametrize("text", ["The students met Sarah Miller.", "The professor hired a manager.", "Our students rent rooms from Silver Lake Partners."])
+def test_names_and_jobs_beside_students_keep_their_label(text):
+    assert "REFERENCE" not in clean(text)
+    assert clean(text) != text
+
+
 @models
 def test_the_short_name_of_a_company_like_nkrt360_goes_too():
     finder = Finder(Settings())

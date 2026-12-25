@@ -85,7 +85,9 @@ class Finder:
         # Words the document writes in small letters somewhere.
         self._everyday: set[str] = set()
         self._courses: set[tuple[str, str]] = set()  # numbers that were called a course, like DRT and 1234
-        self._teaching = False  # whether a text was about students or teachers
+        self._firms: set[str] = set()  # numbers that look like a course and are a company here
+        self._families: set[str] = set()  # letters of numbers that look like a course
+        self._teaching = False  # whether a text was about courses
         self._letters: set[str] = set()  # capitals that stood alone, so that they can be a name
         self.uses_models = self._want_models()
         self.uses_gliner = settings.find_names is not False and gliner.available()
@@ -235,13 +237,15 @@ class Finder:
         views = {block: tidied(block.text) for block in blocks}
         for block in blocks:
             self._courses |= courses.called(views[block].text, self.settings.hides("courses"))
-            self._teaching = self._teaching or bool(courses.TEACHING.search(block.text))
             self._everyday.update(re.findall(r"(?<![\w@./-])[a-zà-öø-ÿ][\w'’-]+(?![\w@/])", block.text))
         if self.uses_gliner:
             # All at once, because the model is much faster with several texts together.
             unread = dict.fromkeys(views[b].text for b in blocks if b not in self._cache and self._for_gliner(b))
             self._answers.update(gliner.read([text for text in unread if text not in self._answers], self.settings.hides("job-titles")))
         self._letters |= courses.alone(view.text for view in views.values())
+        self._firms |= courses.firms(view.text for view in views.values())
+        self._families |= courses.families(view.text for view in views.values())
+        self._teaching = self._teaching or any(courses.about_teaching(view.text) for view in views.values())
         new = []
         for block in blocks:
             if block in self._cache:
@@ -249,7 +253,7 @@ class Finder:
             view = views[block]
             spans, stay = self._detect(block, view, names.language(block.text, overall))
             # This waits until the whole document is read, because the letters of a course can stand alone somewhere, as a name.
-            spans = courses.corrected(view.text, spans, self._courses, self._letters, self._teaching, self.settings.hides("courses"))
+            spans = courses.corrected(view.text, spans, self._courses, self._letters, self._firms, self._families, self._teaching, self.settings.hides("courses"), block.context)
             self._cache[block], stay = ([replace(s, start=start, end=end) for s in some for start, end in [view.original(s.start, s.end)]] for some in (spans, stay))
             new.append(block)
             self._personal |= {plain(s.value) for s in self._cache[block] if s.detail == keep.PERSONAL and sum(c.isdigit() for c in s.value) >= 4}

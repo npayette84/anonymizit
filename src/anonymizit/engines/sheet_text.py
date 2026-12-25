@@ -130,12 +130,16 @@ def _is_a_title(value: str) -> bool:
     return len(words) >= 2 and sum(word[:1].isupper() for word in words) >= 2 and words[1][:1].isupper()
 
 
+_OF_COURSES = re.compile(r"(?:(?:course|class) ?(?:code|number|no|#)?|cours|sigle|(?:code|numero|no) (?:de|du) cours|credits?|ects|grades?|notes?|semesters?|sessions?|prerequisites?|prealables?)")
+
+
 class Names:
     """Which cells hold a name, because of what stands above them or in front of them."""
 
     def __init__(self, workbook: Workbook, remembered: Iterable[tuple[str, str]] = (), usual: Set[str] = frozenset()) -> None:
         """usual holds words of Excel itself, like "Sum of Sales". remembered holds heads and texts of pivot tables. They can show, or a macro can ask for, what no column lists any more."""
         self.kinds: dict[str, str] = {}
+        self.of_courses: set[str] = set()  # titles, and nobody's job: "Title" stands beside "Credits" or "Sigle"
         self._usual = usual
         for number, sheet in enumerate(workbook.book.sheets):
             texts = {place: value for place, value in sheet.values.items() if isinstance(value, str) and value.strip()}
@@ -143,6 +147,7 @@ class Names:
             by_row = Counter(row for row, _ in texts)
             tables = [t for t in workbook.book.tables.values() if t.sheet == number]
             current: dict[int, tuple[int, str]] = {}  # for each column: the row of its head, and what it lists
+            of_courses: set[tuple[int, int]] = set()
             last = 0
             for (row, column), value in sorted(texts.items()):
                 if row > last + 1 and any(not filled[r] for r in range(last + 1, row)) and not any(t.area[0] <= row <= t.area[2] for t in tables):
@@ -151,9 +156,13 @@ class Names:
                 kind = name_head(value)
                 if kind and by_row[row] >= 2 and not value.rstrip().endswith(":"):
                     current[column] = row, kind
+                    if kind == "JOB_TITLE" and plain(value) in {"title", "titre"} and any(_OF_COURSES.fullmatch(plain(text)) for (r, _), text in texts.items() if r == row):
+                        of_courses.add((row, column))
                     continue
                 if column in current and current[column][0] < row:
                     self._note(value, current[column][1])
+                    if (current[column][0], column) in of_courses:
+                        self.of_courses.add(value)
                     continue
                 both = _LABELLED.fullmatch(value.strip())  # "Engagement: Harbour Gate Tower" in one cell
                 if both and name_head(both["head"]):
@@ -177,7 +186,8 @@ class Texts:
         self.package: Package = workbook.package
         self.labels = Labels(workbook.book)
         self.codes: dict[float, float] = {}  # numbers that name something, and their replacements
-        self.named = Names(workbook, remembered, usual).kinds
+        named = Names(workbook, remembered, usual)
+        self.named, self._of_courses = named.kinds, named.of_courses
         self.captions = captions - self.named.keys()  # what Excel calls the groups of a pivot table
         self._contexts: dict[str, set[str]] = defaultdict(set)
         self._heads: dict[tuple[int, int], list[tuple[int, str]]] = {}
@@ -280,7 +290,7 @@ class Texts:
             if kind in NAME_KINDS and (not all_ordinary(value) or _is_a_title(value)):
                 self.finder.teach(kind, value)
             else:
-                self.finder.labels.label(kind, value, remember=False)  # "Target" and "Rent" are words elsewhere
+                self.finder.labels.label("REFERENCE" if text in self._of_courses else kind, value, remember=False)  # "Target" and "Rent" are words elsewhere
 
     # --- one text ------------------------------------------------------------------------------------------------
 
@@ -300,6 +310,7 @@ class Texts:
                 start = len(text) - len(text.lstrip())
                 end = start + len(text.strip())
                 if not any(s.start <= start and s.end >= end for s in found):
+                    kind = "REFERENCE" if text in self._of_courses else kind
                     label = self.finder.labels.label(kind, text.strip(), remember=False)
                     found = [Span(start, end, kind, 95, text.strip(), label)]
             self._known[text] = found
