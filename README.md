@@ -39,7 +39,7 @@ Call PERSON_1 at PHONE_1 or EMAIL_1 with questions.
 
 ## Installation
 
-One command installs everything. You don't need Python or anything else first.
+One command installs everything. You don't need Python first.
 
 ### Mac
 
@@ -60,7 +60,7 @@ You need macOS 14 or later.
 
 It works on 64-bit Debian, Ubuntu, Fedora and similar systems.
 
-1. Open a terminal, paste this and press Enter. It needs `curl`, which most systems have.
+1. Open a terminal, paste this and press Enter. If it says that `curl` isn't there, run `sudo apt install curl` first (on Fedora, `sudo dnf install curl`).
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/npayette84/anonymizit/main/install.sh | bash
@@ -112,7 +112,13 @@ python -m spacy download fr_core_news_md
 python -m anonymizit.download
 ```
 
-On Windows, the third and fourth lines are `py -m venv .venv` and `.venv\Scripts\Activate.ps1`.
+On Windows, use these instead of the third and fourth lines:
+
+```powershell
+py -m venv .venv
+Set-ExecutionPolicy -Scope Process Bypass
+.venv\Scripts\Activate.ps1
+```
 
 The last command downloads the GLiNER model (600 MB) to `~/.cache/anonymizit`. Set `ANONYMIZIT_MODELS` to use another folder.
 
@@ -161,7 +167,7 @@ anonymizit clients/ -o out/ --known names.txt
 
 Each result keeps the name of its file, with `-anonymizit` added: `contract.pdf` becomes `contract-anonymizit.pdf`. Folders keep their names. The name of a file or a folder can also identify someone. Add `--anonymize-file-names` to get neutral names instead, such as `folder-1/document-1-anonymized.pdf`. The report warns you when it recognizes something it hid in the name of the file, but it can miss one, and it doesn't check the names of folders. If two results in a folder would get the same name, such as those of `contract.docx` and `contract.pdf`, the second one gets a number.
 
-Files that Anonymizit can't read are skipped and listed, and so are results and review folders from earlier runs.
+In a folder, files that Anonymizit can't read are skipped and listed, and so are results and review folders from earlier runs.
 
 ### What gets replaced
 

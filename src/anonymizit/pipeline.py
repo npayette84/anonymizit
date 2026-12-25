@@ -47,7 +47,7 @@ def _name_tells(output: Path, finder: Finder) -> bool:
             continue
         value = plain(known.value.replace("_", " "))
         parts = {"PERSON": value.split(), "COMPANY": plain(company_core(known.value)).split()[:1]}.get(known.kind, [])  # a surname, or "Boreal" of Boreal Freight
-        if f" {value} " in f" {stem} " and len(value) > 2 or len(value) > 5 and value.replace(" ", "") in together or any(len(part) > 3 and part in words for part in parts):
+        if f" {value} " in f" {stem} " and len(value) > 2 or len(value) > 5 and value.replace(" ", "") in together or any(len(part) > 2 and part in words for part in parts):
             return True
     return False
 

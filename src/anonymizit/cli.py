@@ -7,10 +7,11 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .batch import UNREADABLE, Job, gather, is_ours, report_of, result_places, run_all, tidy_when_stopped
+from .batch import UNREADABLE, Job, gather, is_ours, report_of, result_places, run_all, starts_with, tidy_when_stopped
 from .errors import AnonymizitError
 from .finders import Finder
 from .pipeline import anonymize, result_name
+from .report import FIRST_LINE
 from .settings import FACE_MODES, GAP_MODES, KEEP, MACRO_MODES, TEXT_MODES, VOICE_MODES, Settings
 
 
@@ -58,8 +59,12 @@ def _finder(args: argparse.Namespace) -> Finder:
 
 
 def _expand(paths: list[Path]) -> list[Path]:
-    """Windows hands over *.pdf as it was typed."""
-    return [Path(found) for path in paths for found in (not os.path.lexists(path) and "*" in path.name and sorted(glob.glob(str(path))) or [path])]
+    """Windows hands over *.pdf as it was typed. Results and reports of an earlier run are no sources then."""
+    out = []
+    for path in paths:
+        found = sorted(map(Path, glob.glob(str(path)))) if "*" in path.name and not os.path.lexists(path) else []
+        out += [one for one in found if not is_ours(one) and not one.name.endswith(".report.json") and not starts_with(one, FIRST_LINE)] or [path]
+    return out
 
 
 def _jobs(args: argparse.Namespace, settings: Settings) -> tuple[list[Job], bool]:
