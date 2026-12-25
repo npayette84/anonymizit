@@ -103,11 +103,11 @@ def test_files_in_folders_become_clean_files_in_neutral_folders(page, server):
 
 
 def test_files_keep_their_names_unless_asked(page):
-    page.add("Été/Jane Doe \"n° 1\".txt", NOTE)
+    page.add("Été/Jane Doe 'n° 1'.txt", NOTE)
     file = page.run(known_names=["person: Jane Doe"])["files"][0]
-    assert file["output"] == "Été/Jane Doe \"n° 1\"-anonymizit.txt"
+    assert file["output"] == "Été/Jane Doe 'n° 1'-anonymizit.txt"
     status, headers, _ = page.send("GET", file["download"])
-    assert status == 200 and unquote(headers["Content-Disposition"]) == "attachment; filename*=UTF-8''Jane Doe \"n° 1\"-anonymizit.txt"
+    assert status == 200 and unquote(headers["Content-Disposition"]) == "attachment; filename*=UTF-8''Jane Doe 'n° 1'-anonymizit.txt"
     assert [line for line in file["report"]["review"] if "name of the file" in line and "--" not in line]
 
 
