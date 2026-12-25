@@ -108,6 +108,9 @@ ul.points { margin: .3rem 0 .6rem; padding-left: 1.2rem; }
       <p class="small">Names, emails, phone numbers, addresses and ID numbers are always looked for, and you can't turn them off as a group. Uncheck anything else that can stay readable.</p>
       <div class="checks" id="kinds"></div>
       <p class="soft small">Most of these are about text. Dates, percentages and rates that a spreadsheet stores as numbers are never changed.</p>
+      <h3>File names</h3>
+      <div class="checks"><label><input id="file-names" type="checkbox"><span>Anonymize file and folder names</span></label></div>
+      <p class="soft small">Otherwise contract.docx becomes contract-anonymizit.docx, and folders keep their names.</p>
       <h3>Exact values to keep</h3>
       <p class="soft small">One per line, written exactly as in the file. This also works for a name.</p>
       <textarea id="values" spellcheck="false" aria-label="Exact values to keep"></textarea>
@@ -373,7 +376,7 @@ function choices() {
   return {
     known_names: known, keep: [...document.querySelectorAll("#kinds input:not(:checked)")].map(box => box.value), keep_values: lines("values"),
     keep_pictures: [...pictures], text: $("text").value, gaps: $("gaps").value, macros: $("macros").value, voice: $("voice").value, faces: $("faces").value,
-    cover: lines("cover"), silence: lines("silence"), spots: places,
+    cover: lines("cover"), silence: lines("silence"), spots: places, anonymize_file_names: $("file-names").checked,
   };
 }
 

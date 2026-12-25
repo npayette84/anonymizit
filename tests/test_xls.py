@@ -978,7 +978,7 @@ def test_the_command(workbook, tmp_path, capsys):
     before = source.read_bytes()
     command = [str(source), "-o", str(out), "--no-models", "--name", "Quill Demo Ltd. | Quill"]
     assert main(command) == 0 and main(command) == 0  # the second time over its own result
-    assert sorted(path.name for path in out.iterdir()) == ["document-anonymized.report.json", "document-anonymized.report.md", "document-anonymized.xlsx"]
+    assert sorted(path.name for path in out.iterdir()) == [f"{source.stem}-anonymizit{end}" for end in (".report.json", ".report.md", ".xlsx")]
     assert source.read_bytes() == before
     assert main([str(source), "-o", str(tmp_path / "clean.xls"), "--no-models"]) == 1 and "must end in .xlsx" in capsys.readouterr().err
 

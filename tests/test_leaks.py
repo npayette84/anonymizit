@@ -656,7 +656,7 @@ def test_one_damaged_file_does_not_stop_the_others(tmp_path):
     test_damaged.write_bytes(raw)
     (tmp_path / "good.txt").write_text("Call 514-555-0134.\n", encoding="utf-8")
     cli.main([str(test_damaged), str(tmp_path / "good.txt"), "-o", str(tmp_path / "out"), "--no-models"])
-    assert (tmp_path / "out" / "document-2-anonymized.txt").exists()
+    assert (tmp_path / "out" / "good-anonymizit.txt").exists()
 
 
 # --- PDF -------------------------------------------------------------------------------------------------

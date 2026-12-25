@@ -14,9 +14,9 @@ from pathlib import Path, PurePath
 from .errors import AnonymizitError
 from .finders import Finder
 from .labels import NAME_KINDS
-from .pipeline import NAMES_FILE, NAMES_HEAD, READS, VIDEOS, result_suffix
+from .pipeline import NAMES_FILE, NAMES_HEAD, READS, VIDEOS, result_name, result_suffix
 from .report import FIRST_LINE
-from .settings import MACRO_MODES
+from .settings import MACRO_MODES, Settings
 
 
 UNREADABLE = "it cannot be read"
@@ -109,8 +109,22 @@ def gather(paths: Iterable[Path], not_in: Iterable[Path | None] = ()) -> tuple[l
     return found, skipped
 
 
-def neutral(places: list[PurePath], macros: str = "clean") -> list[PurePath]:
-    """New names in the same folders. The name of a file or a folder can name somebody too."""
+def result_places(places: list[PurePath], settings: Settings) -> list[PurePath]:
+    """Where each result goes: in the same folders, under its own name or under one that says nothing."""
+    if settings.anonymize_file_names:
+        return _neutral(places, settings)
+    out, taken = [], set()
+    for place in places:
+        number = 1
+        # contract.docx and contract.pdf would share one report.
+        while (key := str(report_of(Path(name := place.with_name(result_name(place, settings, number))))).casefold()) in taken:
+            number += 1
+        taken.add(key)
+        out.append(name)
+    return out
+
+
+def _neutral(places: list[PurePath], settings: Settings) -> list[PurePath]:
     folders: dict[PurePath, PurePath] = {}
 
     def folder(old: PurePath) -> PurePath:
@@ -122,7 +136,7 @@ def neutral(places: list[PurePath], macros: str = "clean") -> list[PurePath]:
         return folders[old]
 
     return [
-        folder(place.parent) / f"{'video' if place.suffix.lower() in VIDEOS else 'document'}-{number}-anonymized{result_suffix(Path(place), macros)}"
+        folder(place.parent) / f"{'video' if place.suffix.lower() in VIDEOS else 'document'}-{number}-anonymized{result_suffix(Path(place), settings.macros)}"
         for number, place in enumerate(places, 1)
     ]
 

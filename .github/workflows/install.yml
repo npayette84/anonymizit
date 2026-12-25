@@ -1,0 +1,89 @@
+# Runs the install scripts the way somebody would, on computers that have never seen Anonymizit. Only when something they use changes.
+name: Installation
+
+on:
+  pull_request:
+    paths: [install.sh, install.ps1, pyproject.toml, tests/constraints.txt, src/anonymizit/download.py, .github/workflows/install.yml]
+  push:
+    branches: [keep-names-and-installer]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ANONYMIZIT_YES: 1  # to the question about the models
+  NOTE: "Boreal Freight signed on March 4, 2024. Call Paul Tremblay, Senior Logistics Coordinator, at 514-555-0142."
+
+jobs:
+  # These two have no C++ compiler and no Python, so the script has to get both.
+  linux:
+    name: ${{ matrix.system }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.system }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: "debian:12", curl: "apt-get update -q && apt-get install -qy curl" }
+          - { system: "fedora:43", curl: "true" }
+    steps: &steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ${{ matrix.curl || 'true' }}
+      - name: Install, and once more over it
+        shell: bash
+        run: |
+          export ANONYMIZIT_SOURCE=$PWD
+          for turn in 1 2; do bash < install.sh; done
+      - name: Use it from a new terminal
+        shell: bash
+        run: |
+          cd "$(mktemp -d)"
+          echo "$NOTE" > note.txt
+          export PATH="$PATH:$HOME/.local/bin"
+          anonymizit note.txt
+          cat note-anonymizit.txt note-anonymizit.report.md
+          if grep -E "Paul|Tremblay|Coordinator|2024|0142" note-anonymizit.txt; then exit 1; fi
+          if grep -E "list and fixed patterns|GLiNER" note-anonymizit.report.md; then exit 1; fi
+          "$(uv tool dir)/anonymizit/bin/python" -c "import pyworld, av, cv2, rapidocr"
+
+  # On its own, because GitHub cancels it when no Mac is free.
+  mac:
+    name: macos-15
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps: *steps
+
+  windows:
+    name: windows-2025
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Windows comes with version 5 of PowerShell, which is what most people have.
+      - name: Install, and once more over it
+        shell: powershell
+        run: |
+          $env:ANONYMIZIT_SOURCE = $PWD
+          foreach ($turn in 1, 2) { Get-Content -Raw install.ps1 | Invoke-Expression }
+      - name: Use it from a new terminal
+        shell: powershell
+        run: |
+          $env:Path += ";$HOME\.local\bin"
+          cd (New-Item -ItemType Directory "$env:RUNNER_TEMP\try")
+          Set-Content note.txt $env:NOTE
+          anonymizit note.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Content note-anonymizit.txt, note-anonymizit.report.md
+          if (Select-String -Path note-anonymizit.txt -Pattern 'Paul|Tremblay|Coordinator|2024|0142') { exit 1 }
+          if (Select-String -Path note-anonymizit.report.md -Pattern 'list and fixed patterns|GLiNER') { exit 1 }
+          & "$(uv tool dir)\anonymizit\Scripts\python.exe" -c "import pyworld, av, cv2, rapidocr"
+          exit $LASTEXITCODE

@@ -85,7 +85,7 @@ def test_uneven_frame_times_are_kept(tmp_path):
 def test_other_containers_and_odd_sizes(tmp_path):
     source, boxes = one_person(tmp_path, seconds=0.4, name="in.mkv")
     result = anonymize(source, **FAST)
-    assert result.output.name == "video-anonymized.mp4"
+    assert result.output.name == "in-anonymizit.mp4"
     assert worst(source, result.output, boxes) < 0.2
 
 

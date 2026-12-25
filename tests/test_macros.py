@@ -722,9 +722,9 @@ def test_a_line_that_gets_too_long_goes_on_below(go):
 def test_the_command(tmp_path):
     source = projects.workbook(tmp_path / "in.xlsm", ROWS, projects.project({"ThisWorkbook": "", "Sheet1": "", "Module1": SUB.format('x = "Boreal"')}))
     assert main([str(source), "--name", "Boreal", "--no-models"]) == 0
-    assert "Boreal" not in projects.code(tmp_path / "document-anonymized.xlsm")["Module1"]
+    assert "Boreal" not in projects.code(tmp_path / "in-anonymizit.xlsm")["Module1"]
     assert main([str(source), "--name", "Boreal", "--no-models", "--macros", "remove"]) == 0
-    assert "xl/vbaProject.bin" not in parts(tmp_path / "document-anonymized.xlsx")
+    assert "xl/vbaProject.bin" not in parts(tmp_path / "in-anonymizit.xlsx")
     assert main([str(source), "--name", "Boreal", "--no-models", "--macros", "remove"]) == 0  # its own result may be replaced
 
 

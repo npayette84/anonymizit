@@ -39,6 +39,8 @@ class Settings:
     hide_details: bool = True
     # Which of these stay, by their names in KEEP. All of them is the same as hide_details=False.
     keep: set[str] = field(default_factory=set)
+    # Results keep the name of their file, with "-anonymizit" behind it. True gives them, and folders, names that say nothing.
+    anonymize_file_names: bool = False
     # Exact values that stay, of any kind: "Phase 2" or one name. "Marie" does not keep "Marie Roy".
     keep_values: list[str] = field(default_factory=list)
     # Workbooks. "compared" keeps every gap between two numbers, like budget and actual, and lets profits and balances move.
