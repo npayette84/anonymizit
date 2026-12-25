@@ -130,7 +130,7 @@ def _is_a_title(value: str) -> bool:
     return len(words) >= 2 and sum(word[:1].isupper() for word in words) >= 2 and words[1][:1].isupper()
 
 
-_OF_COURSES = re.compile(r"(?:(?:course|class) ?(?:code|number|no|#)?|cours|sigle|(?:code|numero|no) (?:de|du) cours|credits?|ects|grades?|notes?|semesters?|sessions?|prerequisites?|prealables?)")
+_OF_COURSES = re.compile(r"(?:(?:course|class) ?(?:code|number|no|#)?|cours|sigle|(?:code|numero|no) (?:de|du) cours|credits?|ects|prerequisites?|prealables?)")
 
 
 class Names:

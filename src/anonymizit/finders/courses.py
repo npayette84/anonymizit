@@ -15,7 +15,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 
 from ..labels import COMPANY_SUFFIXES, NAME_KINDS
-from . import gliner, names, titles
+from . import cells, gliner, names, titles
 from .base import Span
 
 # "NKRT 130,50 $" and "NKRT 1500 points" are prices.
@@ -44,21 +44,23 @@ _TAIL = r"(?:\d{3,5}[A-Z]{0,2}\d?(?:[-./][A-Z0-9]{1,4}){0,2}(?:\([a-z]\))?|\d[A-
 SHAPE = re.compile(
     rf"(?<![^\W_]|[@/.-])(?:(?P<letters>\d?[A-Z]{{2,8}})(?:-[A-Z]{{2}}(?=[ \u00a0])|-[A-Z]{{1,2}}(?=-))?(?P<gap>[ \u00a0-]?)(?!(?<=[ \u00a0])\d{{5}}(?!\d)){_TAIL}"
     r"|[A-Z]{1,3}\d[A-Z]{1,3}\d{3}|\d{3}-(?=[\d-]*[A-Z])[A-Z0-9]{3}-[A-Z0-9]{2,3})"
-    r"(?![^\W_]|@|-(?![a-zà-ÿ]{3})|[.,]\d|[ \u00a0]?[$€£%]|[ \u00a0]\d{3}(?!\d)|[ \u00a0](?i:points?|pts?|dollars?|euros?|actions?|shares?)\b)"
+    r"(?![^\W_]|@|-(?![a-zà-ÿ]{3})|[.,]\d|[ \u00a0]?[$€£%]|[ \u00a0]\d{3}(?!\d)|[ \u00a0](?i:points?|pts?|dollars?|euros?|actions?|shares?|staff|employees|people|units|employ[ée]s|personnes|unit[ée]s|postes|hrs)\b)"
 )
 _YEAR = re.compile(r"(?:199|20[0-3])\d")
+# Not "in due course", "the ordinary course of business", "training course", "au cours de", "le cours de l'action" or "examen du dossier".
 _TEACHING = re.compile(
-    r"\b(?:[ée]tudiante?s?|students?|enseignante?s?|professeure?s?|professors?|pr[ée]alables?|prerequisites?|corequis|syllabus|semesters?|semestres?|trimestres?|lectures?|exams?|examens?"
-    r"|(?<!of )(?<!due )courses?|(?<!en )cours|teach(?:es|ing)?|taught|enseigne(?:nt|r)?|electives?|homework|midterms?|syllabi|essays?|night class(?:es)?|partiels? de|facult[ée]|faculty|universit(?:y|[ée])|c[ée]gep|college|coll[èe]ge)\b", re.I
+    r"\b(?:[ée]tudiante?s?|students?|enseignante?s?|professeure?s?|professors?|pr[ée]alables?|prerequisites?|corequis|syllabus|syllabi|semesters?|semestres?|trimestres? d['’](?:automne|hiver|[ée]t[ée])"
+    r"|(?<!of )(?<!due )(?<!ordinary )(?<!normal )(?<!usual )(?<!golf )(?<!race )(?<!training )courses?(?! (?:of|corrections?)\b)|(?<!en )(?<!au )cours(?! (?:du\b|de l['’]))|teach(?:es|ing)?|taught|enseigne(?:nt|r)?"
+    r"|electives?|homework|midterms?|essays?|exams?|night class(?:es)?|lecture (?:list|notes|hall)|lecturers?|facult[ée] d|universit(?:y|[ée])|c[ée]gep)\b", re.I
 )
 # How a course is called, whatever its subject: "Introduction to ...", "Fondements de ...", "Calculus II", "the seminar on ...".
 _TITLE_STARTS = re.compile(
     r"(?<!\w)(?:(?:introduction|initiation) (?:to|[àa]|aux?)|(?:principles|foundations?|fundamentals|elements|topics|issues|methods|readings|seminar|workshop|practicum|history|theory|philosophy|sociology) (?:of|in|on)"
     r"|(?:principes|fondements|[ée]l[ée]ments|notions|m[ée]thodes|s[ée]minaire|atelier|histoire|th[ée]ories?|philosophie|sociologie|didactique) (?:de|du|des|d['’]|en|sur)"
-    r"|(?:courses?|class|seminar|module|lecture|cours|s[ée]minaire|unit[ée] d['’]enseignement)(?: (?:in|on|of|called|titled|de|du|en|sur|intitul[ée]))?[ \u00a0]?:?[ \u00a0]?[\"“«]?[ \u00a0]?)[^.;:!?()\n]{0,50}$", re.I
+    r"|(?:(?:courses?|class|seminar|module|lecture)(?: (?:in|on|called|titled))|(?:cours|s[ée]minaire|unit[ée] d['’]enseignement)(?: (?:de|en|sur|intitul[ée]))?)[ \u00a0]?:?[ \u00a0]?[\"“«]?[ \u00a0]?)[^.;:!?()\n]{0,50}$", re.I
 )
 _TAUGHT = re.compile(
-    r"\b(?:teach(?:es|ing)?|taught|enseigne(?:nt|r)?|enrolled in|registered for|inscrite?s? (?:[àa]|en|aux?)|passed|failed|dropped|r[ée]ussi|[ée]chou[ée])[ \u00a0](?:[A-ZÀ-Ý][\w'’-]*|and|et|of|de|du|des|the|le|la|les|[ \u00a0,])*$"
+    r"\b(?:teach(?:es|ing)?|taught|enseigne(?:nt|r)?|enrolled in|registered for|inscrite?s? (?:[àa]|en|aux?)|passed|failed|dropped|r[ée]ussi|[ée]chou[ée])[ \u00a0](?:(?:[A-ZÀ-Ý][\w'’-]*+|and|et|of|de|du|des|the|le|la|les)(?:,?[ \u00a0]))*$"
 )
 _LEVEL = re.compile(r"[ \u00a0](?:I{1,3}|IV|V)$")
 _FIRM_WORDS = re.compile(
@@ -68,7 +70,7 @@ _FIRM_WORDS = re.compile(
 # "USD 1500" says how much, and "LOT 1500" which one. Short words like LAW and BIO are left out, because they are courses too.
 _NO_LETTERS = set(
     "CAD USD EUR GBP CHF TEL FAX EXT POSTE BP CP PO KM KG KW ML MW PM AM NET MAX MIN QTY QTE LOT PAGE ROOM UNIT ITEM FORM LINE CODE PLAN NOTE YEAR WEEK STEP TAX TVA TPS TVQ GST HST QST VAT APT BOX RUE LIGNE LOCAL AVEC POUR SUR DANS PAR"
-    " WITH FROM THE AND FOR OVER UNDER PAID SOLD DATE JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC JANV AVR MAI JUIN JUIL SOX ISO IFRS IAS".split()
+    " KPI BLDG FLR STE HRS HR AT TO IN ON BY OF OR NB REV MOQ SQM SQFT EBIT WITH FROM THE AND FOR OVER UNDER PAID SOLD DATE JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC JANV AVR MAI JUIN JUIL SOX ISO IFRS IAS".split()
 )
 _ACTS = re.compile(
     r"[ \u00a0](?:(?:has |have |will |shall |a |ont |nous a )?(?:sign|agree|sent|suppl|bill|invoic|deliver|paid|pays|owe|suppl|fourni|factur|livr|pay|envoy|embauch|hire)|shall|will|s['’]engage|doit)", re.I
@@ -153,9 +155,10 @@ def corrected(
     if called:
         spans = _as_courses(text, spans, called, details)
     taken = {m.start() for m in called}
-    others = [m for m in SHAPE.finditer(text) if m.start() not in taken and (m["letters"] or "") not in can_be_names and _plain(m.group()) not in companies]
-    spans = _as_references(text, spans, others, like_courses, teaching)
-    return [replace(s, kind="REFERENCE", priority=71) if _is_a_title(text, s, header, teaching) else s for s in spans]
+    others = [m for m in SHAPE.finditer(text) if m.start() not in taken and _plain(m.group()) not in companies]
+    spans = _as_references(text, spans, others, like_courses, can_be_names, teaching)
+    here = about_teaching(text)  # a title needs it in the same text, because any contract can mention students somewhere
+    return [replace(s, kind="REFERENCE", priority=71) if _is_a_title(text, s, header, here) else s for s in spans]
 
 
 def _is_a_title(text: str, span: Span, header: str, teaching: bool) -> bool:
@@ -168,18 +171,22 @@ def _is_a_title(text: str, span: Span, header: str, teaching: bool) -> bool:
     if span.kind == "PERSON" and not any(word.islower() and word not in _LINKS for word in words):
         return False  # "Sarah Miller" is made of everyday words too
     before, after = text[max(0, span.start - 80) : span.start], text[span.end : span.end + 30]
+    if _DEFINED.match(after) or _A_FIRM_IS.search(before) or _WITH.search(before) or _ACTS.match(after):
+        return False  # "Green Leaf ("Leaf")", "our supplier Green Leaf", "Green Leaf signed"
     beside = any(m.end() == len(before) for m in re.finditer(rf"{SHAPE.pattern}\)?[ \u00a0]?[-–—:|,]?[ \u00a0]?[\"“«]?[ \u00a0]?", before)) or re.match(rf"[ \u00a0]?[-–—|,]?[ \u00a0]?\(?{SHAPE.pattern}", after)
     if span.kind == "JOB_TITLE":
         # "dean" and "Professor" are jobs. "Nursing Leadership" is none, and no rule calls it one.
         return " " in span.value and span.value[0].isupper() and not titles.titles(span.value) and span.priority == gliner.ASKED["job title"][1] and bool(beside or teaching or _TITLE_STARTS.search(before + span.value))
-    if teaching and span.kind != "PLACE":
-        return not (_A_FIRM_IS.search(before) or _WITH.search(before) or _ACTS.match(text, span.end))
-    return bool(beside or _TITLE_STARTS.search(before + span.value) or _TAUGHT.search(before) or _LEVEL.search(span.value) or header and _TEACHING.search(header))
+    if beside or span.kind == "PLACE":
+        return bool(beside)
+    return bool(teaching or _TITLE_STARTS.search(before + span.value) or _TAUGHT.search(before) or _LEVEL.search(span.value) or header and _TEACHING.search(header))
 
 
-def _as_references(text: str, spans: list[Span], codes: list[re.Match], like_courses: set[str], teaching: bool) -> list[Span]:
+def _as_references(text: str, spans: list[Span], codes: list[re.Match], like_courses: set[str], can_be_names: set[str], teaching: bool) -> list[Span]:
     """Whatever looks like a course and was found, in whole or in part, goes as a whole, as a reference. Nothing that was hidden shows."""
     out = list(spans)
+    rest = SHAPE.sub(" ", text) if codes else ""
+    in_capitals = rest.isupper() and len(re.findall(r"[^\W\d_]{3,}", rest)) > 1
     for m in codes:
         start, end = m.span()
         letters = m["letters"] or ""
@@ -204,10 +211,10 @@ def _as_references(text: str, spans: list[Span], codes: list[re.Match], like_cou
         number += [s for s in touching if s.kind == "AMOUNT" and s.priority == 40 and letters not in _NO_LETTERS and s.end == end and s.start >= start]
         if any(s not in inside and s not in wider and s not in number for s in touching):
             continue  # a price, a date, an address, or a longer name like "NKRT360 Capital"
-        rest = SHAPE.sub(" ", text)
-        shouted = len(letters) > 4 or (rest.isupper() and len(re.findall(r"[^\W\d_]{3,}", rest)) > 1)  # there any word is in capitals
-        if not (inside or wider) and (not number or letters in _NO_LETTERS or shouted and len(letters) > 2 and names.ordinary(letters) and not teaching):
-            continue  # "TOTAL 1500" is a word and a number
+        if not (inside or wider):
+            a_word = letters in _NO_LETTERS or letters.casefold() in cells.ORDINARY or (len(letters) > 4 or in_capitals) and names.ordinary(letters) and not teaching
+            if not number or a_word or letters in can_be_names or any(s.kind == "AMOUNT" for s in number):
+                continue  # "TOTAL 1500" and "COGS 3000" are a word and a number
         out = [s for s in out if s not in inside and s not in wider] + [piece for s in wider for piece in _around(text, s, [m])]
         out.append(Span(start, end, "REFERENCE", 71, text[start:end]))
     return out
@@ -219,8 +226,8 @@ def _is_apart(text: str, span: Span, code: re.Match, teaching: bool) -> bool:
         return True
     if _FORM.search(span.value) or _FIRM_WORDS.search(span.value):
         return False
-    if not re.search(r"[^\W\d_]{3}", SHAPE.sub(" ", span.value)):
-        return True  # "MAT 1400 A" and "DRT 1234, MAT 1400"
+    if " " not in span.value or not re.search(r"[^\W\d_]{3}", SHAPE.sub(" ", span.value)):
+        return True  # "INF1563_plan.pdf", "MAT 1400 A" and "DRT 1234, MAT 1400"
     return teaching or bool(re.match(r"[ \u00a0]?[-–—:|,(]", text[code.end() : span.end]) or re.search(r"[-–—:|,()][ \u00a0]?$", text[span.start : code.start()]))
 
 

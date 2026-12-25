@@ -1,6 +1,7 @@
 """What needs the language models or OCR. Skipped when they are not installed."""
 
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,7 @@ REPORTED = "In a document, a university course number (DRT1234) was flagged as a
     ("BIOL 101L lab report", "REFERENCE_1 lab report"),
     ("HIST 2020 and HIST 3001 are full.", "REFERENCE_1 and REFERENCE_2 are full."),
     ("PSYC2011_quiz.xlsx", "REFERENCE_1.xlsx"),
+    ("The DRT program offers DRT1234.", "The COMPANY_1 program offers REFERENCE_1."),
     ("Thank you for the slides from LAW 6022.", "Thank you for the slides from REFERENCE_1."),
 ])
 def test_a_course_number_is_a_reference_in_any_sentence(text, expected):
@@ -135,6 +137,45 @@ def test_the_title_of_a_course_is_no_company(text, expected):
 def test_names_and_jobs_beside_students_keep_their_label(text):
     assert "REFERENCE" not in clean(text)
     assert clean(text) != text
+
+
+def lines(*texts, **settings):
+    finder = Finder(Settings(**settings))
+    blocks = [Block(text) for text in texts]
+    finder.learn(blocks)
+    return [finder.clean(text) for text in texts]
+
+
+@models
+@pytest.mark.parametrize("details", [True, False])
+def test_the_short_name_of_a_company_goes_in_a_text_about_teaching(details):
+    now = lines("Our clients are colleges and universities.", "Green Leaf (“Leaf”) will supply the students.", "Leaf was late with the invoice.", hide_details=details)
+    assert "Leaf" not in " ".join(now)
+    now = lines("The university is near.", "Our students had lunch at First Light yesterday.", "Light was full.", hide_details=details)
+    assert "Light" not in " ".join(now)
+
+
+@models
+def test_a_company_in_one_file_that_looked_like_a_course_goes_in_the_next():
+    finder = Finder(Settings())
+    finder.learn([Block("NKRT 1000 was sold.")])
+    finder.learn([Block("NKRT called.")])
+    assert "NKRT" not in finder.clean("NKRT called.")
+
+
+@models
+@pytest.mark.parametrize("text", ["The board passed RESOLUTION APPROVING ACQUISITION: Harvest Moon joins in June.", "Students failed ENVIRONMENTAL SUSTAINABILITY REQUIREMENTS: Green Valley, Blue Mountain."])
+def test_a_heading_in_capitals_is_read_quickly(text):
+    clean("Warm up.")
+    started = time.monotonic()
+    clean(text)
+    assert time.monotonic() - started < 10
+
+
+@models
+@pytest.mark.parametrize("text, stays", [("COGS 3000", "COGS"), ("KPI 100", "KPI"), ("AT 1500 HRS", "AT"), ("TOTAL 1500", "TOTAL")])
+def test_an_everyday_abbreviation_before_a_number_stays(text, stays):
+    assert stays in clean(text)
 
 
 @models
