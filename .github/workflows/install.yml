@@ -1,4 +1,5 @@
 # Runs the install scripts the way somebody would, on computers that have never seen Anonymizit. Only when something they use changes.
+# The Macs and Windows computers of GitHub come with a C++ compiler, so only Linux shows that the script gets one.
 name: Installation
 
 on:
@@ -24,6 +25,8 @@ jobs:
     name: ${{ matrix.system }}
     runs-on: ubuntu-24.04
     container: ${{ matrix.system }}
+    env:
+      SHELL: /bin/bash
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -46,17 +49,26 @@ jobs:
         run: |
           cd "$(mktemp -d)"
           echo "$NOTE" > note.txt
-          export PATH="$PATH:$HOME/.local/bin"
+          cat > try.sh <<'END'
+          set -e
           anonymizit note.txt
+          anonymizit *.txt -o out/ --name "Boreal Freight Inc. | Boreal | BFI"
+          "$(uv tool dir)/anonymizit/bin/python" -c "import pyworld, av, cv2, rapidocr"
+          anonymizit ui --no-browser --port 8765 &
+          for turn in 1 2 3 4 5 6 7 8 9 10; do sleep 3; curl -fsS http://127.0.0.1:8765/ | grep "Drop files" && break; done
+          kill $!
+          END
+          $SHELL -ilc "bash try.sh"
           cat note-anonymizit.txt note-anonymizit.report.md
           if grep -E "Paul|Tremblay|Coordinator|2024|0142" note-anonymizit.txt; then exit 1; fi
           if grep -E "list and fixed patterns|GLiNER" note-anonymizit.report.md; then exit 1; fi
-          "$(uv tool dir)/anonymizit/bin/python" -c "import pyworld, av, cv2, rapidocr"
 
   # On its own, because GitHub cancels it when no Mac is free.
   mac:
     name: macos-15
     runs-on: macos-15
+    env:
+      SHELL: /bin/zsh
     timeout-minutes: 20
     steps: *steps
 
@@ -77,7 +89,7 @@ jobs:
       - name: Use it from a new terminal
         shell: powershell
         run: |
-          $env:Path += ";$HOME\.local\bin"
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
           cd (New-Item -ItemType Directory "$env:RUNNER_TEMP\try")
           Set-Content note.txt $env:NOTE
           anonymizit note.txt
@@ -85,5 +97,19 @@ jobs:
           Get-Content note-anonymizit.txt, note-anonymizit.report.md
           if (Select-String -Path note-anonymizit.txt -Pattern 'Paul|Tremblay|Coordinator|2024|0142') { exit 1 }
           if (Select-String -Path note-anonymizit.report.md -Pattern 'list and fixed patterns|GLiNER') { exit 1 }
+          anonymizit *.txt -o out/ --name "Boreal Freight Inc. | Boreal | BFI"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $page = Start-Process anonymizit -ArgumentList 'ui --no-browser --port 8765' -PassThru -NoNewWindow
+          foreach ($turn in 1..10) { Start-Sleep 3; try { $there = (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/).Content -match 'Drop files'; break } catch { } }
+          Stop-Process $page
+          if (-not $there) { exit 1 }
           & "$(uv tool dir)\anonymizit\Scripts\python.exe" -c "import pyworld, av, cv2, rapidocr"
           exit $LASTEXITCODE
+      - name: TEMPORARY tests on Windows
+        if: always()
+        shell: powershell
+        run: |
+          $env:Path += ";$HOME\.local\bin"
+          uv venv -q --python cpython-3.12-windows-x86_64 v
+          uv pip install -q --python v ".[dev,ocr]" -c tests/constraints.txt
+          v\Scripts\python -m pytest -q tests/test_ui.py tests/test_cli.py

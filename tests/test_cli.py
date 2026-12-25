@@ -70,6 +70,21 @@ def test_a_file_name_that_tells_is_said(note, tmp_path):
     assert "Brindle" not in reports["Offer_Brindle_Foods"]
 
 
+@pytest.mark.parametrize("name, tells", [("BrindleFoods2024", True), ("Brindle offer", True), ("5145550134", True), ("Doe", False), ("tremblay_cv", True), ("Food offer 2024", False)])
+def test_what_a_file_name_tells(tmp_path, name, tells):
+    source = tmp_path / f"{name}.txt"
+    source.write_text("Brindle Foods, 514-555-0134, asked in 2024. Marie Tremblay signed.", encoding="utf-8")
+    assert main([str(source), "--no-models", "--name", "Brindle Foods", "--name", "person: Marie Tremblay"]) == 0
+    assert ("name of the file" in (tmp_path / f"{name}-anonymizit.report.md").read_text(encoding="utf-8")) == tells
+
+
+def test_a_star_that_no_shell_replaced(note, tmp_path):
+    (tmp_path / "other.txt").write_text(TEXT, encoding="utf-8")
+    assert main([str(tmp_path / "*.txt"), "-o", str(tmp_path / "out"), "--no-models"]) == 0
+    assert len(list((tmp_path / "out").glob("*.txt"))) == 2
+    assert main([str(tmp_path / "*.pdf"), "-o", str(tmp_path / "out"), "--no-models"]) == 1
+
+
 def test_two_files_with_one_name_get_a_report_each(note, tmp_path):
     (tmp_path / "note.md").write_text("Call 514-555-0134.", encoding="utf-8")
     for _ in range(2):

@@ -8,13 +8,13 @@ from pathlib import Path, PurePath
 
 from .errors import AnonymizitError, LeakFound, Unsupported
 from .finders import Finder
-from .labels import DETAIL_KINDS, plain
+from .labels import DETAIL_KINDS, company_core, plain
 from .report import Report
 from .settings import KEEP, Settings
 
 NAMES_FILE = "possible-names.txt"  # in the review folder
 NAMES_HEAD = "# Words that stayed in the text and could be names"
-NAME_TELLS = "The name of the file holds something that was hidden. Rename it before you share it, or use --anonymize-file-names."
+NAME_TELLS = "The name of the file holds something that was hidden. Rename it and this report before you share them, or use --anonymize-file-names."
 VIDEOS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
 PICTURES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 READS = {".docx", ".pptx", ".xlsx", ".xlsm", ".xls", ".pdf", ".txt", ".md"} | PICTURES | VIDEOS
@@ -39,10 +39,17 @@ def result_name(source: PurePath, settings: Settings, number: int = 1) -> str:
 
 
 def _name_tells(output: Path, finder: Finder) -> bool:
-    """Whether the name of the file itself holds a name, an address or a number that was hidden."""
-    words = f" {plain(output.stem.replace('_', ' '))} "
-    hidden = (plain(known.value.replace("_", " ")) for known in finder.labels.originals.values() if known.kind not in DETAIL_KINDS)
-    return any(len(value) > 2 and f" {value} " in words for value in hidden)
+    """Whether the name of the file itself holds something that was hidden, also when it is written together."""
+    stem = plain(output.stem.replace("_", " "))
+    words, together = stem.split(), stem.replace(" ", "")
+    for known in finder.labels.originals.values():
+        if known.kind in DETAIL_KINDS:
+            continue
+        value = plain(known.value.replace("_", " "))
+        parts = {"PERSON": value.split(), "COMPANY": plain(company_core(known.value)).split()[:1]}.get(known.kind, [])  # a surname, or "Boreal" of Boreal Freight
+        if f" {value} " in f" {stem} " and len(value) > 2 or len(value) > 5 and value.replace(" ", "") in together or any(len(part) > 3 and part in words for part in parts):
+            return True
+    return False
 
 
 @dataclass

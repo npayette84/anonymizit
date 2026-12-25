@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import sys
 from pathlib import Path
@@ -56,9 +57,15 @@ def _finder(args: argparse.Namespace) -> Finder:
     )
 
 
+def _expand(paths: list[Path]) -> list[Path]:
+    """Windows hands over *.pdf as it was typed."""
+    return [Path(found) for path in paths for found in (not os.path.lexists(path) and "*" in path.name and sorted(glob.glob(str(path))) or [path])]
+
+
 def _jobs(args: argparse.Namespace, settings: Settings) -> tuple[list[Job], bool]:
     """What to write where, and whether a folder could not be read. No source is ever replaced, and no other file without a word."""
     jobs = []
+    args.files = _expand(args.files)
     files, skipped = gather(args.files, not_in=(args.output, args.review))
     for path, why in skipped:
         print(f"{path}: skipped, {why}", file=sys.stderr)

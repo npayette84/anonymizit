@@ -36,18 +36,15 @@ can_compile() {
 get_compiler() {
   local root=""
   if [ "$(uname -s)" = Darwin ]; then
-    xcode-select --install >/dev/null 2>&1
+    { : </dev/tty; } 2>/dev/null || return 1  # nobody there to press the button
+    xcode-select --install >/dev/null 2>&1 || return 1  # no window either
     say "Your Mac opens a window for Apple's command line tools. Choose Install there. This goes on by itself when they are ready."
-    local minutes=0
+    local turns=0
     until can_compile; do
-      [ $minutes -lt 240 ] || return 1  # 240 times 15 seconds is an hour
-      minutes=$((minutes + 1))
-      if { : </dev/tty; } 2>/dev/null; then
-        [ $minutes -gt 1 ] || printf 'To go on without them, press Enter. '
-        read -r -t 15 _ </dev/tty && return 1
-      else
-        sleep 15
-      fi
+      [ $turns -lt 240 ] || return 1  # an hour
+      turns=$((turns + 1))
+      [ $turns -gt 1 ] || printf 'To go on without them, press Enter. '
+      read -r -t 15 _ </dev/tty && return 1
     done
     return 0
   fi
@@ -65,7 +62,7 @@ get_compiler() {
 }
 
 main() {
-  local before=$PATH system code versions extras=names,titles,ocr,video python="" models="" with=() ready_made=() one bin
+  local uv system code versions extras=names,titles,ocr,video python="" models="" with=() ready_made=() one bin
   system=$(uname -s)
   case "$system" in Darwin | Linux) ;; *) stop "This script is for a Mac or Linux. For Windows, see the README." ;; esac
   command -v curl >/dev/null 2>&1 || stop "It needs curl. Install that first, then run this again."
@@ -74,13 +71,14 @@ main() {
   [ -z "${ANONYMIZIT_SOURCE:-}" ] || versions=$ANONYMIZIT_SOURCE/tests/constraints.txt
 
   # 1. uv, which brings Python and keeps Anonymizit apart from other programs
-  export PATH="$PATH:$HOME/.local/bin"
-  if ! command -v uv >/dev/null 2>&1; then
+  uv=$(command -v uv || echo "$HOME/.local/bin/uv")
+  if ! "$uv" tool install --managed-python --help >/dev/null 2>&1; then  # none, or one from before it knew this
     say "Getting uv, which installs Python programs"
     curl -fsSL "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-installer.sh" | env UV_NO_MODIFY_PATH=1 UV_INSTALL_DIR="$HOME/.local/bin" sh || stop "uv could not be fetched."
-    command -v uv >/dev/null 2>&1 || stop "uv could not be installed."
+    uv=$HOME/.local/bin/uv
+    [ -x "$uv" ] || stop "uv could not be installed."
   fi
-  python="$(uv tool dir)/anonymizit/bin/python"
+  python="$("$uv" tool dir)/anonymizit/bin/python"
 
   # 2. The models: the question comes now, so that nobody has to wait for it later
   has_languages() { [ -x "$python" ] && "$python" -c "import en_core_web_md, fr_core_news_md" >/dev/null 2>&1; }
@@ -108,14 +106,14 @@ main() {
 
   # 4. Anonymizit itself
   say "Installing Anonymizit. This takes a few minutes."
-  install() { uv tool install --force --managed-python --python 3.12 --refresh-package anonymizit --reinstall-package anonymizit "$@" ${with[@]+"${with[@]}"} "anonymizit[$extras] @ $code" </dev/null; }
+  install() { "$uv" tool install --force --managed-python --python 3.12 --refresh-package anonymizit --reinstall-package anonymizit "$@" ${with[@]+"${with[@]}"} "anonymizit[$extras] @ $code" </dev/null; }
   if ! install --constraints "$versions"; then
     # An older Mac cannot use the newest versions that were tested.
     say "The tested versions do not fit this computer. Trying others."
     for one in $READY_MADE; do ready_made+=(--no-build-package "$one"); done
     install "${ready_made[@]}" || stop "The lines above say why.$([ "$system" != Darwin ] || echo " It needs macOS 14 or later.")"
   fi
-  bin=$(uv tool dir --bin)
+  bin=$("$uv" tool dir --bin)
   "$bin/anonymizit" --version >/dev/null || stop "It is there, but it does not start."
   if [ "$models" = wanted ]; then
     say "Getting the last model"
@@ -124,9 +122,11 @@ main() {
 
   say "Anonymizit $("$bin/anonymizit" --version) is installed."
   [ -n "$models" ] || echo "Without the language models it only finds the names on your list and fixed patterns, such as emails. To get them, run this script again."
-  case ":$before:" in
+  case ":$PATH:" in
     *":$bin:"*) echo "To start it, type:  anonymizit ui" ;;
-    *) uv tool update-shell >/dev/null 2>&1; echo "To start it, open a new terminal window and type:  anonymizit ui" ;;
+    *)
+      if "$uv" tool update-shell >/dev/null 2>&1; then echo "To start it, open a new terminal window and type:  anonymizit ui"
+      else echo "To start it, type:  $bin/anonymizit ui"; fi ;;
   esac
 }
 

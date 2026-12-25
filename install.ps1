@@ -24,16 +24,18 @@
     }
 
     # 1. uv, which brings Python and keeps Anonymizit apart from other programs
-    $before = $env:Path
-    $env:Path += ";$HOME\.local\bin"
-    if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+    $uv = (Get-Command uv -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if (-not $uv) { $uv = "$HOME\.local\bin\uv.exe" }
+    # None, or one from before it knew this
+    if (-not (Test-Path $uv) -or -not ((& $uv help tool install | Out-String) -match '--managed-python')) {
         Say 'Getting uv, which installs Python programs'
         $env:UV_NO_MODIFY_PATH = '1'
         $env:UV_INSTALL_DIR = "$HOME\.local\bin"
         Invoke-RestMethod "https://github.com/astral-sh/uv/releases/download/$uvVersion/uv-installer.ps1" | Invoke-Expression
-        if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw 'Anonymizit is not installed: uv could not be fetched.' }
+        $uv = "$HOME\.local\bin\uv.exe"
+        if (-not (Test-Path $uv)) { throw 'Anonymizit is not installed: uv could not be fetched.' }
     }
-    $python = Join-Path (uv tool dir) 'anonymizit\Scripts\python.exe'
+    $python = Join-Path (& $uv tool dir) 'anonymizit\Scripts\python.exe'
 
     # 2. The models: the question comes now, so that nobody has to wait for it later
     $hasLanguages = Works $python 'import en_core_web_md, fr_core_news_md'
@@ -56,9 +58,9 @@
 
     # 4. Anonymizit itself
     Say 'Installing Anonymizit. This takes a few minutes.'
-    uv tool install --force --managed-python --python cpython-3.12-windows-x86_64 --refresh-package anonymizit --reinstall-package anonymizit --constraints $versions @with "anonymizit[names,titles,ocr,video,voice] @ $code"
+    & $uv tool install --force --managed-python --python cpython-3.12-windows-x86_64 --refresh-package anonymizit --reinstall-package anonymizit --constraints $versions @with "anonymizit[names,titles,ocr,video,voice] @ $code"
     if ($LASTEXITCODE -ne 0) { throw 'Anonymizit is not installed. The lines above say why. If it is running, quit it first.' }
-    $bin = uv tool dir --bin
+    $bin = & $uv tool dir --bin
     $version = & (Join-Path $bin 'anonymizit.exe') --version
     if ($LASTEXITCODE -ne 0) { throw 'Anonymizit is there, but it does not start.' }
     if ($models -eq 'wanted') {
@@ -69,6 +71,6 @@
 
     Say "Anonymizit $version is installed."
     if (-not $models) { Write-Host 'Without the language models it only finds the names on your list and fixed patterns, such as emails. To get them, run this script again.' }
-    if (($before -split ';') -contains $bin) { Write-Host 'To start it, type:  anonymizit ui' }
-    else { uv tool update-shell; Write-Host 'To start it, open a new terminal window and type:  anonymizit ui' }
+    if (($env:Path -split ';') -contains $bin) { Write-Host 'To start it, type:  anonymizit ui' }
+    else { & $uv tool update-shell; Write-Host 'To start it, open a new terminal window and type:  anonymizit ui' }
 }
