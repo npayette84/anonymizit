@@ -39,7 +39,67 @@ Call PERSON_1 at PHONE_1 or EMAIL_1 with questions.
 
 ## Installation
 
-You need Python 3.11 or later.
+One command installs everything. You don't need Python first.
+
+### Mac
+
+You need macOS 14 or later.
+
+1. Open **Terminal** (press Cmd + Space and type `Terminal`).
+2. Paste this and press Enter:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/npayette84/anonymizit/main/install.sh | bash
+   ```
+
+3. Press Enter when it asks whether to download the language models.
+4. If a window about command line developer tools opens, choose **Install**. They contain the C++ compiler.
+5. Open a new Terminal window and type `anonymizit ui`.
+
+### Linux
+
+It works on 64-bit Debian, Ubuntu, Fedora and similar systems.
+
+1. Open a terminal, paste this and press Enter. If it says that `curl` isn't there, run `sudo apt install curl` first (on Fedora, `sudo dnf install curl`).
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/npayette84/anonymizit/main/install.sh | bash
+   ```
+
+2. Press Enter when it asks whether to download the language models.
+3. If there's no C++ compiler yet, type your password when it asks for it.
+4. Open a new terminal and type `anonymizit ui`.
+
+### Windows
+
+You need 64-bit Windows 10 or 11.
+
+1. Open **PowerShell** from the Start menu.
+2. Paste this and press Enter:
+
+   ```powershell
+   powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/npayette84/anonymizit/main/install.ps1 | iex"
+   ```
+
+3. Press Enter when it asks whether to download the language models.
+4. If Windows asks whether the Visual C++ Redistributable from Microsoft may be installed, choose **Yes**. You only see this if it's missing.
+5. Open a new PowerShell window and type `anonymizit ui`.
+
+### What the script does
+
+- **[uv](https://docs.astral.sh/uv/):** gets it if it's missing. It brings its own Python and keeps Anonymizit apart from your other programs.
+- **Language models:** asks before it downloads them. It's about 670 MB, once, and they need about 1.5 GB of memory while they run. If you say no, Anonymizit still runs, but it only finds the names on your list and fixed patterns such as emails and phone numbers. The report tells you when that happens.
+- **C++ compiler:** gets one if it's missing, on a Mac or Linux. Only the option that changes voices in videos needs it, so everything else is installed even without one. Windows doesn't need it.
+- **The `anonymizit` command:** makes it available in new terminal windows.
+
+**To update,** or to get the language models later, run the same command again. **To remove it,** run `uv tool uninstall anonymizit` and delete the folder `.cache/anonymizit` in your home folder.
+
+To open old Excel files (`.xls`), you also need [LibreOffice](https://www.libreoffice.org).
+
+<details>
+<summary>Install it by hand</summary>
+
+This is also the way to use Anonymizit [from Python](#from-python) or to change its code. You need Git and Python 3.11 or later.
 
 ```bash
 git clone https://github.com/npayette84/anonymizit.git
@@ -47,17 +107,20 @@ cd anonymizit
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[names,titles,ocr,video]"
-```
-
-Then download the language models. You only do this once, and it's the only time Anonymizit needs the internet:
-
-```bash
 python -m spacy download en_core_web_md
 python -m spacy download fr_core_news_md
 python -m anonymizit.download
 ```
 
-The last command downloads the GLiNER model (600 MB) to `~/.cache/anonymizit`. Set `ANONYMIZIT_MODELS` to use another folder. The model needs about 1.5 GB of memory while it runs.
+On Windows, use these instead of the third and fourth lines:
+
+```powershell
+py -m venv .venv
+Set-ExecutionPolicy -Scope Process Bypass
+.venv\Scripts\Activate.ps1
+```
+
+The last command downloads the GLiNER model (600 MB) to `~/.cache/anonymizit`. Set `ANONYMIZIT_MODELS` to use another folder.
 
 The extras in the brackets are optional, so you can leave out what you don't need:
 
@@ -67,11 +130,9 @@ The extras in the brackets are optional, so you can leave out what you don't nee
 | `titles` | Finds more job titles and company names, using GLiNER |
 | `ocr` | Reads scans and images |
 | `video` | Reads and writes videos |
-| `voice` | Changes voices in videos. It's compiled during installation, so you need a C++ compiler |
+| `voice` | Changes voices in videos. On a Mac or Linux it's compiled during installation, so you need a C++ compiler |
 
-Without `names` and `titles`, or without the model downloads, Anonymizit still runs, but it only finds the names on your list and fixed patterns such as emails and phone numbers. The report tells you when that happens.
-
-To open old Excel files (`.xls`), you also need [LibreOffice](https://www.libreoffice.org).
+</details>
 
 ## Usage
 
@@ -81,7 +142,7 @@ To open old Excel files (`.xls`), you also need [LibreOffice](https://www.libreo
 anonymizit ui
 ```
 
-This opens a page where you can drop files or whole folders, choose what to hide, and download the results one by one or as a ZIP file. You can then check possible names and covered images, change your choices and run it again. Folders keep their structure, but files and folders get neutral names.
+This opens a page where you can drop files or whole folders, choose what to hide, and download the results one by one or as a ZIP file. You can then check possible names and covered images, change your choices and run it again. Results keep the names of their files and folders, so `contract.docx` becomes `contract-anonymizit.docx`. To hide those names too, check **Anonymize file and folder names** under **What to hide**.
 
 The page runs on your computer and only your computer can open it. Your files aren't uploaded anywhere. Temporary copies are deleted when you close or reload the page, choose **Quit** or stop the command, so save your results first.
 
@@ -94,7 +155,7 @@ anonymizit contract.docx -o out/contract.docx --name "Boreal Freight Inc. | Bore
 Here's how to get a good result:
 
 1. **List the names you already know.** This helps more than anything else. Use `--name` for a single name, with other spellings after a `|`, or `--known names.txt` for a file with one name per line. Names are treated as companies unless the line starts with `person:`, `product:`, `place:` or `address:`.
-2. **Read the report.** It's saved next to the result, as `contract.report.md`. It says what was replaced and what you should check, and it never contains the original values.
+2. **Read the report.** It's saved next to the result, as `contract.report.md`. It says what was replaced and what you should check, and it never contains the original values. Its own name is the name of your file, though.
 3. **Check the review folder.** `possible-names.txt` lists words that might be names. Add the real ones to your list and run the command again. `pictures.html` shows the images that were covered, each with a code you can pass to `--keep-picture` if you want it back. This folder contains original content, so keep it private and delete it when you're done.
 
 To anonymize several files or a whole folder, give a folder as the output:
@@ -104,7 +165,9 @@ anonymizit *.pdf -o out/ --known names.txt
 anonymizit clients/ -o out/ --known names.txt
 ```
 
-The results get neutral names, such as `folder-1/document-1-anonymized.pdf`, because the name of a file or a folder can also identify someone. Files that Anonymizit can't read are skipped and listed, and so are results and review folders from earlier runs.
+Each result keeps the name of its file, with `-anonymizit` added: `contract.pdf` becomes `contract-anonymizit.pdf`. Folders keep their names. The name of a file or a folder can also identify someone. Add `--anonymize-file-names` to get neutral names instead, such as `folder-1/document-1-anonymized.pdf`. The report warns you when it recognizes something it hid in the name of the file, but it can miss one, and it doesn't check the names of folders. If two results in a folder would get the same name, such as those of `contract.docx` and `contract.pdf`, the second one gets a number.
+
+In a folder, files that Anonymizit can't read are skipped and listed, and so are results and review folders from earlier runs.
 
 ### What gets replaced
 
@@ -120,6 +183,7 @@ In Word, PowerPoint, Excel and text files, each value is replaced with a label. 
 | Images inside documents, such as logos | Covered | `--keep-picture CODE` |
 | QR codes and barcodes | Covered | |
 | Metadata, comments, tracked changes and hidden text | Removed | |
+| Names of files and folders | **Not changed** | `--anonymize-file-names` replaces them |
 | Hidden slides, sheets, rows and columns | Anonymized, but still in the file | |
 
 For example, this keeps amounts and years readable and replaces everything else:
@@ -139,6 +203,7 @@ anonymizit contract.docx -o out/contract.docx --keep amounts --keep periods
 | `--keep KIND` | Keep one kind of detail, such as `amounts` or `dates` |
 | `--keep-value VALUE` | Keep one exact value |
 | `--keep-details` | Keep all details: job titles, amounts, dates, reference numbers and more |
+| `--anonymize-file-names` | Give results and folders neutral names |
 | `--text label\|remove\|box` | What to put in place of the text. The default is a label |
 | `--review FOLDER` | Save possible names and covered images for you to check |
 | `--keep-picture CODE` | Keep an image you've checked |
@@ -148,6 +213,8 @@ anonymizit contract.docx -o out/contract.docx --keep amounts --keep periods
 Run `anonymizit --help` for the full list. Spreadsheets and videos have a few options of their own, described in the pages below.
 
 ### From Python
+
+This needs the install by hand.
 
 ```python
 from anonymizit import anonymize

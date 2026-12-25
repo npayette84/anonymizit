@@ -12,7 +12,7 @@ import threading
 import time
 import zipfile
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import docx
 import pytest
@@ -87,7 +87,7 @@ def picture(color="red"):
 def test_files_in_folders_become_clean_files_in_neutral_folders(page, server):
     page.add("Brindle/2025/Jane Doe.txt", NOTE)
     page.add("Brindle/plan.txt", "Brindle Foods has a plan.")
-    now = page.run(known_names=["Brindle Foods", "person: Jane Doe"])
+    now = page.run(known_names=["Brindle Foods", "person: Jane Doe"], anonymize_file_names=True)
     assert [f["state"] for f in now["files"]] == ["done", "done"]
     assert [f["path"] for f in now["files"]] == ["Brindle/2025/Jane Doe.txt", "Brindle/plan.txt"]
     names = [f["output"] for f in now["files"]]
@@ -100,6 +100,15 @@ def test_files_in_folders_become_clean_files_in_neutral_folders(page, server):
         assert sorted(together.namelist()) == sorted(names)
     found = {one["label"]: one["values"] for one in now["result"]["found"]}
     assert "Jane Doe" in found["PERSON_1"]
+
+
+def test_files_keep_their_names_unless_asked(page):
+    page.add("Été/Jane Doe 'n° 1'.txt", NOTE)
+    file = page.run(known_names=["person: Jane Doe"])["files"][0]
+    assert file["output"] == "Été/Jane Doe 'n° 1'-anonymizit.txt"
+    status, headers, _ = page.send("GET", file["download"])
+    assert status == 200 and unquote(headers["Content-Disposition"]) == "attachment; filename*=UTF-8''Jane Doe 'n° 1'-anonymizit.txt"
+    assert [line for line in file["report"]["review"] if "name of the file" in line and "--" not in line]
 
 
 def test_choices_reach_the_files_and_can_change(page):
@@ -198,7 +207,7 @@ def test_files_that_are_not_read(page, path):
 def test_a_name_cannot_leave_the_folder(page, server):
     page.add("/etc/x\\..\\note\n.txt", NOTE)
     assert {p.parent.name for p in server.folder.rglob("*.txt")} == {"in"}
-    assert [f["output"] for f in page.run()["files"]] == ["folder-1/document-1-anonymized.txt"]
+    assert [f["output"] for f in page.run()["files"]] == ["etc/x_.._note_-anonymizit.txt"]
 
 
 @pytest.mark.parametrize(

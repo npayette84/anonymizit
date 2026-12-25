@@ -30,7 +30,7 @@ Watch the result from start to finish. If something needs fixing, run the comman
 | `mask` | The same words, names included, in a changed voice | Weak. People who know the voice may recognize it, and the change can be partly undone |
 | `full` | A new voice | Not available yet |
 
-`mask` needs the `voice` extra: `pip install -e ".[voice]"`.
+`mask` needs the `voice` extra. The install script adds it when there is a C++ compiler, or can get one. By hand, it's `pip install -e ".[voice]"`.
 
 ## Limitations
 

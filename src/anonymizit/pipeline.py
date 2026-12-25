@@ -4,15 +4,17 @@ import os
 import tempfile
 from collections import Counter
 from dataclasses import dataclass, fields
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from .errors import AnonymizitError, LeakFound, Unsupported
 from .finders import Finder
+from .labels import DETAIL_KINDS, company_core, plain
 from .report import Report
 from .settings import KEEP, Settings
 
 NAMES_FILE = "possible-names.txt"  # in the review folder
 NAMES_HEAD = "# Words that stayed in the text and could be names"
+NAME_TELLS = "The name of the file holds something that was hidden. Rename it and this report before you share them, or use --anonymize-file-names."
 VIDEOS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
 PICTURES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 READS = {".docx", ".pptx", ".xlsx", ".xlsm", ".xls", ".pdf", ".txt", ".md"} | PICTURES | VIDEOS
@@ -24,6 +26,30 @@ def result_suffix(source: Path, macros: str = "clean") -> str:
     if suffix == ".xls" or (suffix == ".xlsm" and macros == "remove"):
         return ".xlsx"
     return ".mp4" if suffix in VIDEOS else suffix
+
+
+def result_name(source: PurePath, settings: Settings, number: int = 1) -> str:
+    """The name of a result that nobody gave a name. A number is for a second result that would get the same one."""
+    suffix, again = result_suffix(Path(source), settings.macros), f"-{number}" if number > 1 else ""
+    if settings.anonymize_file_names:
+        return f"{'video' if source.suffix.lower() in VIDEOS else 'document'}{again}-anonymized{suffix}"
+    stem = os.fsencode(source.stem)
+    stem = source.stem if len(stem) <= 200 else stem[:200].decode("utf-8", "ignore")  # 255 is the most a system takes, and the report gets a longer name
+    return f"{stem}{again}-anonymizit{suffix}"
+
+
+def _name_tells(output: Path, finder: Finder) -> bool:
+    """Whether the name of the file itself holds something that was hidden, also when it is written together."""
+    stem = plain(output.stem.replace("_", " "))
+    words, together = stem.split(), stem.replace(" ", "")
+    for known in finder.labels.originals.values():
+        if known.kind in DETAIL_KINDS:
+            continue
+        value = plain(known.value.replace("_", " "))
+        parts = {"PERSON": value.split(), "COMPANY": plain(company_core(known.value)).split()[:1]}.get(known.kind, [])  # a surname, or "Boreal" of Boreal Freight
+        if f" {value} " in f" {stem} " and len(value) > 2 or len(value) > 5 and value.replace(" ", "") in together or any(len(part) > 2 and part in words for part in parts):
+            return True
+    return False
 
 
 @dataclass
@@ -90,8 +116,7 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
 
     suffix = result_suffix(source, settings.macros)
     if output is None:
-        # The file name can hold a name too, so it is not reused.
-        output = source.with_name(f"{'video' if source.suffix.lower() in VIDEOS else 'document'}-anonymized{suffix}")
+        output = source.with_name(result_name(source, settings))
     output = Path(output)
     if output.resolve() == source.resolve():
         raise AnonymizitError("the output would replace the source")
@@ -126,6 +151,8 @@ def anonymize(source: str | Path, output: str | Path | None = None, *, settings:
     finally:
         temporary.unlink(missing_ok=True)
     report.kept = _what_stayed(settings, finder)
+    if _name_tells(output, finder):
+        report.add(report.to_review, NAME_TELLS)
     if settings.review_folder and finder.candidates:
         settings.review_folder.mkdir(parents=True, exist_ok=True)
         lines = "".join(f"{name}\n" for name, _ in finder.candidates.most_common())

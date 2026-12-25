@@ -21,10 +21,10 @@ import zipfile
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from .. import __version__
-from ..batch import is_left_over, neutral, starts_with
+from ..batch import is_left_over, result_places, starts_with
 from ..engines.video import check_choices
 from ..errors import AnonymizitError
 from ..finders import Finder
@@ -36,7 +36,7 @@ from .worker import serve
 IDLE = 60 * 60  # seconds without a word from the page, after which its files go
 _BLOCK = 1 << 20
 _DEEPEST = 100  # folders in folders
-_CHOICES = {"text", "keep", "keep_values", "known_names", "keep_pictures", "gaps", "macros", "voice", "faces", "cover", "silence"}
+_CHOICES = {"text", "keep", "keep_values", "known_names", "keep_pictures", "gaps", "macros", "voice", "faces", "cover", "silence", "anonymize_file_names"}
 
 
 def _is_number(text: str) -> bool:
@@ -254,7 +254,7 @@ class Server(ThreadingHTTPServer):
                 raise Refused(503, "the work cannot start. The computer may be short of memory") from error
             work.forget_results()
             numbers = list(work.files)
-            for number, name in zip(numbers, neutral([PurePosixPath(work.files[n]["path"]) for n in numbers], settings.get("macros", "clean"))):
+            for number, name in zip(numbers, result_places([PurePosixPath(work.files[n]["path"]) for n in numbers], Settings(**settings))):
                 work.outputs[number] = work.folder / "out" / name
                 work.files[number]["output"] = name.as_posix()
             work.run += 1
@@ -422,7 +422,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise Refused(404, "this file is gone")
         with file:
             size = os.fstat(file.fileno()).st_size
-            more = {"Content_Disposition": f'attachment; filename="{name}"'} if name else {}
+            more = {"Content_Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}"} if name else {}
             self._head(200, "application/octet-stream" if name else "image/png", size, **more)
             shutil.copyfileobj(file, self.wfile, _BLOCK)
 

@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import sys
 from pathlib import Path
 
 from . import __version__
-from .batch import UNREADABLE, Job, gather, is_ours, neutral, report_of, run_all, tidy_when_stopped
+from .batch import UNREADABLE, Job, gather, is_ours, report_of, result_places, run_all, starts_with, tidy_when_stopped
 from .errors import AnonymizitError
 from .finders import Finder
-from .pipeline import anonymize
+from .pipeline import anonymize, result_name
+from .report import FIRST_LINE
 from .settings import FACE_MODES, GAP_MODES, KEEP, MACRO_MODES, TEXT_MODES, VOICE_MODES, Settings
 
 
@@ -30,6 +32,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--review", type=Path, metavar="FOLDER", help="write thumbnails of covered pictures here. They are originals: keep them private")
     parser.add_argument("--gaps", choices=GAP_MODES, default="compared", help="workbooks: compared keeps gaps like budget against actual and lets profits move, all keeps the real profits too (default: compared)")
     parser.add_argument("--macros", choices=MACRO_MODES, default="clean", help="workbooks with macros: clean keeps them without names, passwords and amounts, remove takes them out and writes .xlsx (default: clean)")
+    parser.add_argument("--anonymize-file-names", action="store_true", help="give results and their folders names that say nothing, like document-1-anonymized.docx (default: contract.docx becomes contract-anonymizit.docx)")
     video = parser.add_argument_group("video")
     video.add_argument("--voice", choices=VOICE_MODES, default="mute", help="mute takes the sound out, mask changes the voice, full is not built yet (default: mute)")
     video.add_argument("--faces", choices=FACE_MODES, default="blur", help="what goes over a face (default: blur)")
@@ -49,15 +52,25 @@ def _finder(args: argparse.Namespace) -> Finder:
     return Finder(
         Settings(
             text=args.text, hide_details=not args.keep_details, keep=set(args.keep), keep_values=args.keep_value, known_names=known, keep_pictures=set(args.keep_picture),
-            review_folder=args.review, find_names=False if args.no_models else "auto",
+            review_folder=args.review, find_names=False if args.no_models else "auto", anonymize_file_names=args.anonymize_file_names,
             gaps=args.gaps, macros=args.macros, voice=args.voice, faces=args.faces, logos=args.logo, cover=args.cover, silence=args.silence,
         )
     )
 
 
-def _jobs(args: argparse.Namespace) -> tuple[list[Job], bool]:
+def _expand(paths: list[Path]) -> list[Path]:
+    """Windows hands over *.pdf as it was typed. Results and reports of an earlier run are no sources then."""
+    out = []
+    for path in paths:
+        found = sorted(map(Path, glob.glob(str(path)))) if "*" in path.name and not os.path.lexists(path) else []
+        out += [one for one in found if not is_ours(one) and not one.name.endswith(".report.json") and not starts_with(one, FIRST_LINE)] or [path]
+    return out
+
+
+def _jobs(args: argparse.Namespace, settings: Settings) -> tuple[list[Job], bool]:
     """What to write where, and whether a folder could not be read. No source is ever replaced, and no other file without a word."""
     jobs = []
+    args.files = _expand(args.files)
     files, skipped = gather(args.files, not_in=(args.output, args.review))
     for path, why in skipped:
         print(f"{path}: skipped, {why}", file=sys.stderr)
@@ -68,11 +81,11 @@ def _jobs(args: argparse.Namespace) -> tuple[list[Job], bool]:
     if folders and (args.output is None or args.output.is_file()):
         raise AnonymizitError("choose a folder for the results with -o")
     many = len(files) > 1 or folders
-    names = neutral([inside for _, inside in files], args.macros)
+    names = result_places([inside for _, inside in files], settings)
     into_folder = args.output is not None and (many or args.output.is_dir() or args.output_text.endswith(("/", "\\")))
     for (source, _), name in zip(files, names):
         if not many:
-            name = name.with_name(name.name.replace("-1-", "-"))
+            name = result_name(source, settings)
         output = args.output if args.output and not into_folder else (args.output or source.parent) / name
         beside = [output, report_of(output), report_of(output).with_suffix(".json")]
         if sources & {path.resolve() for path in beside}:
@@ -82,7 +95,7 @@ def _jobs(args: argparse.Namespace) -> tuple[list[Job], bool]:
         jobs.append(Job(source, output))
     if into_folder:
         now = {job.output for job in jobs}
-        old = sorted(path for path in args.output.rglob("*-anonymized.*") if path not in now and is_ours(path))
+        old = sorted(path for end in ("anonymizit", "anonymized") for path in args.output.rglob(f"*-{end}.*") if path not in now and is_ours(path))
         if old:
             print(f"{args.output}: {OLD}: {', '.join(str(path.relative_to(args.output)) for path in old[:5])}{f' and {len(old) - 5} more' if len(old) > 5 else ''}", file=sys.stderr)
     return jobs, any(why == UNREADABLE for _, why in skipped)
@@ -120,7 +133,7 @@ def _all(args: argparse.Namespace) -> int:
     args.output = Path(args.output_text) if args.output_text else None  # a path forgets the slash behind a folder
     try:
         finder = _finder(args)
-        jobs, unread = _jobs(args)
+        jobs, unread = _jobs(args, finder.settings)
     except (AnonymizitError, OSError, UnicodeDecodeError) as error:
         print(f"anonymizit: {error}", file=sys.stderr)
         return 2

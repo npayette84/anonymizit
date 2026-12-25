@@ -15,6 +15,7 @@ from ..errors import AnonymizitError
 # Reports speak to somebody who types commands. On the page the same things have a place of their own.
 _ON_THE_PAGE = (
     (r"The review folder has a code for each, to keep the harmless ones with --keep-picture\.", "You can keep the harmless ones below."),
+    (r"or use --anonymize-file-names\.", 'or check "Anonymize file and folder names" under What to hide.'),
     (r"The review folder lists them\.", "They are listed below."),
     (r"possible-faces\.html in the review folder shows them\.", "They are shown below."),
     (r"silence those moments with --silence", "add those moments under Videos"),

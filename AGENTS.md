@@ -12,6 +12,7 @@ If you cannot do a step, such as resolving a thread or merging, say which one an
 
 - `src/anonymizit/cli.py` and `pipeline.py`: the command, and one file from start to end. `batch.py`: several files or folders in one go, for the command and the page.
 - `src/anonymizit/ui/`: the page in the browser. `page.html` is the whole page, with nothing loaded from elsewhere. `server.py` answers it and only listens on this computer. `worker.py` does the work in a process of its own, so that it can be stopped.
+- `install.sh` and `install.ps1`: what people run to install it, on a Mac or Linux and on Windows. `.github/workflows/install.yml` runs both. Only its Linux containers start without a compiler: the Macs and Windows computers of GitHub have one. `ANONYMIZIT_SOURCE=.` installs the code in this folder.
 - `src/anonymizit/engines/`: one file per type, `office.py`, `sheet.py`, `pdf.py`, `image.py`, `text.py`, `video.py`.
   - `ooxml.py` opens Word, PowerPoint and Excel files and keeps only the kinds of parts on its list. `office_hidden.py` takes out what no reader sees. `format_words.py` lists the words of the file format, which are never names.
   - `pdf_read.py` finds out which instruction draws each letter, `pdf_text.py` writes the page without some of them, `pdf_fonts.py` builds the fonts without theirs, `pdf_hidden.py` takes out what is behind the pages and looks at the result.
