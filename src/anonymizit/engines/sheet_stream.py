@@ -70,7 +70,7 @@ _VALUE_TAG_RE = re.compile(r"<v>([^<]*)</v>")
 _INLINE_T_RE = re.compile(r"(<t\b[^>]*>)(.*?)(</t>)", re.DOTALL)
 _SI_RE = re.compile(r"<si\b[^>]*>(.*?)</si>", re.DOTALL)
 _PIVOT_RECORD_CHILD_RE = re.compile(r'<([a-zA-Z]+)\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)(?:/>|>(.*?)</\1>)', re.DOTALL)
-_PIVOT_N_TAG_RE = re.compile(r'<n\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)(/>|>)', re.DOTALL)
+_PIVOT_N_TAG_RE = re.compile(r'<n\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)(/>|>.*?</n>)', re.DOTALL)
 _PIVOT_S_TAG_RE = re.compile(r'<s\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)(/>|>)', re.DOTALL)
 _ATTR_V_RE = re.compile(r'\bv="([^"]*)"')
 _ATTR_MIN_RE = re.compile(r'\bminValue="([^"]*)"')
@@ -80,6 +80,7 @@ _LOOSE_FORMULA_RE = re.compile(r"(<(?:\w+:)?(?:f|formula|formula1|formula2|defin
 _HYPERLINK_RE = re.compile(r"<(?:\w+:)?hyperlink\b[^>]*>")
 _PAGE_HEADER_RE = re.compile(r"([^<>]*)(?=</(?:\w+:)?(?:odd|even|first)(?:Header|Footer)>)")
 # What a filter shows, and a typed list of what a cell may hold.
+_NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?")
 _LISTED_RE = re.compile(r'<(?:\w+:)?(?:customF|f)ilter\b[^>]*>|<(?:\w+:)?formula1>(?:"|&quot;)[^<]*')
 _NUMERIC_ONLY_RE = re.compile(r"^[\s\d.,+\-%$()]+$")
 
@@ -100,7 +101,11 @@ _BANNER_PII_LABELS = (
 _KEPT = ALLOWED_IN_WORKBOOKS | {MACRO_WORKBOOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml"}
 _DRAWINGS = ("chart+xml", "chartex+xml", "chartshapes+xml", "drawing+xml", "diagramData+xml", "diagramDrawing+xml")
 _DEAD_LINK_RE = re.compile(r'<((?:\w+:)?\w+)\b[^>]*?\sr:(?:id|embed|link|pict)="([^"]*)"[^>]*?(?:/>|>.*?</\1>)', re.DOTALL)
-_EMPTY_LIST_RE = re.compile(r"<((?:\w+:)?(?:customProperties|oleObjects|controls))\b[^>]*>\s*</\1>")
+# What is left empty once an element went, from the inside out: Package.tidy and drop do the same with the tree.
+_EMPTY_RES = tuple(
+    re.compile(rf"<((?:\w+:)?(?:{names}))\b[^>]*>\s*</\1>")
+    for names in ("Choice|Fallback", "AlternateContent", "customProperties|oleObjects|controls|externalReferences|slicerCaches|slicerList|timelineCacheRefs|timelineRefs", "ext", "extLst")
+)
 _PIVOT_TEXT_RE = re.compile(r'(\s(?:n|name|\w*[cC]aption|stringValue\d)=")([^"]*)(?=")')
 _PIVOT_OWN_NAME_RE = re.compile(r"Pivot(?:Table|Style)\w*")  # the names Excel gives, which look like codes
 _MACRO_PARTS_RE = re.compile(r"^xl/(?:vbaProject\.bin|vbaData\.xml|vbaProjectSignature\.bin)$", re.I)
@@ -514,11 +519,12 @@ def _patch_worksheet_stream(
     kept_numbers: Counter,
     id_floors: dict[str, int],
     shared_strings: list[str],
-    scaled_cols: set[str],
+    cells: _SourceCells,
     dead: set[str],
 ) -> None:
     changed_text_map = adapter.changed_mapping
     hide_details = settings.hide_details
+    member = zip_info.filename
     beside: tuple[str, str] = ("", "")  # the last text, and its row: "SIN:" in front of a number
 
     def _patch_cell(m: re.Match[str]) -> str:
@@ -544,6 +550,9 @@ def _patch_worksheet_stream(
                     new_body = new_body[: fm.start(2)] + _xml_escape(updated) + new_body[fm.end(2) :]
 
             if "<v>" in new_body:
+                vm, rm = _VALUE_TAG_RE.search(new_body), _ATTR_R_RE.search(attrs)
+                if vm and rm and _NUMBER_RE.fullmatch(vm.group(1)):
+                    cells.note(member, rm.group(1), rm.group(2), float(vm.group(1)), "formula")
                 new_body, n_sub = _VALUE_TAG_RE.subn("", new_body, count=1)
                 if n_sub:
                     counters["cached_stripped"] += 1
@@ -603,6 +612,8 @@ def _patch_worksheet_stream(
             if (hide_details or id_role == ColumnRole.PII_TEXT) and is_id_number(val, fmt_kind, id_role, floor):
                 new_id = str(id_pseudonymizer.pseudonymize_int(int(val)))
                 counters["REFERENCE"] += 1
+                if rm:
+                    cells.note(member, col, rm.group(2), val, "id")
                 new_body = body[: vm.start(1)] + new_id + body[vm.end(1) :]
                 return f"<c{attrs}>{new_body}</c>"
 
@@ -612,9 +623,12 @@ def _patch_worksheet_stream(
                 factor = uniform_factor if (mode == "scale" and uniform_factor is not None) else rng.uniform(_SCALE_MIN, _SCALE_MAX)
                 new_val = _format_scaled_number(val * factor)
                 counters["NUMBER_MOVED"] += 1
-                scaled_cols.add(f"{safe_sheet_name}!{col}")
+                if rm:
+                    cells.note(member, col, rm.group(2), val, "scaled")
                 new_body = body[: vm.start(1)] + new_val + body[vm.end(1) :]
                 return f"<c{attrs}>{new_body}</c>"
+            if rm:
+                cells.note(member, col, rm.group(2), val, "kept")
             if val and fmt_kind not in (NumberFormatKind.DATE, NumberFormatKind.PERCENT) and col_role != ColumnRole.NON_FINANCIAL:
                 kept_numbers[f"{safe_sheet_name}!{col}"] += 1
 
@@ -661,46 +675,103 @@ def _patch_listed(xml: str, ids: IDPseudonymizer) -> str:
     return _LISTED_RE.sub(lambda m: re.sub(r"(?<![\w.])\d{4,18}(?![\w.])", lambda n: ids.known(n[0]), m[0]), xml)
 
 
-_PivotField = tuple[ColumnRole, str, int | None, bool]  # role, kind of name, smallest ID, whether its numbers move
+_Source = tuple[str, int, int, int, int]  # the part of the sheet, first column, first row, last column, last row
+_Done = dict[float, set[str]]  # what the sheet did with each number of a column
+_PivotField = tuple[ColumnRole, str, int | None, _Done | None]  # role, kind of name, smallest ID, what its column did
+_LEFT_OUT = ""  # a number that a pivot cache cannot keep in any way that agrees with the sheet
+
+
+class _SourceCells:
+    """What the sheets did with each number that a pivot cache copies: "scaled", "kept", "id", or "formula", which Excel works out anew."""
+
+    def __init__(self, sources: list[_Source | None]) -> None:
+        self._rows: dict[tuple[str, str], tuple[int, int]] = {}
+        self._done: dict[tuple[str, str], _Done] = {}
+        for member, first, top, last, bottom in filter(None, sources):
+            for column in range(first, last + 1):
+                low, high = self._rows.get((member, column_letters(column)), (top, bottom))
+                self._rows[(member, column_letters(column))] = (min(low, top), max(high, bottom))
+
+    def note(self, member: str, column: str, row: str, value: float, what: str) -> None:
+        rows = self._rows.get((member, column))
+        if rows and rows[0] < int(row) <= rows[1]:
+            self._done.setdefault((member, column), {}).setdefault(value, set()).add(what)
+
+    def columns(self, source: _Source | None) -> list[_Done] | None:
+        if source is None:
+            return None
+        member, first, _, last, _ = source
+        return [self._done.get((member, column_letters(column)), {}) for column in range(first, last + 1)]
+
+
+def _named_ranges(zf: zipfile.ZipFile, sheets: list[tuple[str, str, bool]], by_sheet: dict[str, str]) -> dict[str, tuple[str | None, str]]:
+    """The tables and the defined names of a workbook, which share one list of names: the part of their sheet and their cells."""
+    named: dict[str, tuple[str | None, str]] = {}
+    for name, text in re.findall(r'<(?:\w+:)?definedName\b[^>]*?\bname="([^"]*)"[^>]*>([^<]*)<', zf.read("xl/workbook.xml").decode("utf-8", "replace")):
+        sheet, _, ref = _xml_unescape(text).rpartition("!")
+        sheet = sheet[1:-1].replace("''", "'") if sheet.startswith("'") else sheet
+        named[_xml_unescape(name).casefold()] = (by_sheet.get(sheet.casefold()), ref)
+    for _, member, _ in sheets:
+        try:
+            rels = ET.fromstring(zf.read(Package.rels_name(member)))
+        except KeyError:
+            continue
+        for rel in rels:
+            if rel.attrib.get("Type", "").endswith("/table") and rel.attrib.get("TargetMode") != "External":
+                try:
+                    table = ET.fromstring(zf.read(Package.resolve(member, rel.attrib.get("Target", "")))).attrib
+                except KeyError:
+                    continue
+                for key in ("name", "displayName"):
+                    if key in table:
+                        named[table[key].casefold()] = (member, table.get("ref", ""))
+    return named
+
+
+def _pivot_source(raw_xml: bytes, by_sheet: dict[str, str], named: dict[str, tuple[str | None, str]]) -> _Source | None:
+    """The cells that a pivot cache copies: a range on a sheet, a table or a defined name. None for anything else."""
+    tag = re.search(rb"<(?:\w+:)?worksheetSource\b[^>]*>", raw_xml)
+    attrs = {key.decode(): _xml_unescape(value.decode("utf-8")) for key, value in re.findall(rb'\b([\w:]+)="([^"]*)"', tag[0])} if tag else {}
+    if "r:id" in attrs:  # another file
+        return None
+    member, ref = (by_sheet.get(attrs["sheet"].casefold()), attrs.get("ref", "")) if "sheet" in attrs else named.get(attrs.get("name", "").casefold(), (None, ""))
+    cells = re.fullmatch(r"\$?([A-Za-z]{1,3})\$?(\d+):\$?([A-Za-z]{1,3})\$?(\d+)", ref)
+    if not member or not cells:
+        return None
+    return member, column_number(cells[1]), int(cells[2]), column_number(cells[3]), int(cells[4])
 
 
 class _PivotNumbers:
-    """The numbers of a pivot cache. Each field gets one decision, the same as the column of cells that it copies."""
+    """The numbers of a pivot cache. Each one is treated like the same number in the cells it copies, or left out."""
 
-    def __init__(self, ids: IDPseudonymizer, settings: Settings, rng: random.Random, uniform_factor: float | None, counters: Counter, kept: Counter) -> None:
-        self._ids, self._hide, self._rng, self._factor, self._counters, self._kept = ids, settings.hide_details, rng, uniform_factor, counters, kept
+    def __init__(self, ids: IDPseudonymizer, settings: Settings, rng: random.Random, uniform_factor: float | None, counters: Counter, kept: Counter, left_out: Counter) -> None:
+        self._ids, self._hide, self._rng, self._factor = ids, settings.hide_details, rng, uniform_factor
+        self._counters, self._kept, self._left_out = counters, kept, left_out
 
     def new(self, raw: str, field: _PivotField, place: str | None) -> str | None:
-        """The new value of a number, or None when it stays. Only a number with a place is counted: a smallest or largest value is a copy."""
+        """The new value of a number, None when it stays, or _LEFT_OUT. Only a number with a place is counted: a smallest or largest value is a copy."""
         try:
             value = float(raw)
         except ValueError:
             return None
-        role, _, floor, scale = field
-        if is_id_number(value, NumberFormatKind.GENERAL, role, floor):
+        role, _, floor, done = field
+        seen = done.get(value) if done is not None else None
+        if is_id_number(value, NumberFormatKind.GENERAL, role, floor) or seen == {"id"}:
             self._counters["REFERENCE"] += place is not None
             return str(self._ids.pseudonymize_int(int(value)))
-        if not math.isfinite(value) or not value:
+        if not math.isfinite(value) or not value or not self._hide:
             return None
-        if scale:
+        if seen == {"scaled"}:
             self._counters["pivot_numbers"] += place is not None
             factor = self._factor if self._factor is not None else self._rng.uniform(_SCALE_MIN, _SCALE_MAX)
             return _format_scaled_number(value * factor)
-        if place is not None and self._hide and role != ColumnRole.NON_FINANCIAL:
-            self._kept[place] += 1
-        return None
-
-
-def _source_scaled(raw_xml: bytes, safe_by_name: dict[str, str], scaled_cols: set[str]) -> list[bool] | None:
-    """For each column that a pivot cache copies from a sheet, whether the numbers of that column moved."""
-    tag = re.search(rb"<(?:\w+:)?worksheetSource\b[^>]*>", raw_xml)
-    ref = tag and re.search(rb'\bref="\$?([A-Za-z]{1,3})\$?\d+:\$?([A-Za-z]{1,3})\$?\d+"', tag[0])
-    sheet = tag and re.search(rb'\bsheet="([^"]*)"', tag[0])
-    safe = sheet and safe_by_name.get(_xml_unescape(sheet[1].decode("utf-8")).casefold())
-    if not (ref and safe):
-        return None
-    first, last = column_number(ref[1].decode()), column_number(ref[2].decode())
-    return [f"{safe}!{column_letters(column)}" in scaled_cols for column in range(first, last + 1)]
+        if seen == {"kept"}:
+            if place is not None and role != ColumnRole.NON_FINANCIAL:
+                self._kept[place] += 1
+            return None
+        if place is not None:
+            self._left_out[place] += 1
+        return _LEFT_OUT
 
 
 def _patch_pivot_cache_definition(
@@ -709,7 +780,7 @@ def _patch_pivot_cache_definition(
     adapter: _FinderTextAdapter,
     numbers: _PivotNumbers,
     settings: Settings,
-    scaled_fields: list[bool] | None,
+    columns: list[_Done] | None,
     place: str,
 ) -> tuple[bytes, list[_PivotField]]:
     text = raw_xml.decode("utf-8", errors="replace")
@@ -735,8 +806,7 @@ def _patch_pivot_cache_definition(
         kind = "REFERENCE" if role == ColumnRole.PSEUDONYM_ID else header_classifier.pii_kind(fname)
         floor = header_classifier.id_floor(fname) if hide_details or role == ColumnRole.PII_TEXT else None
         index = len(field_meta)
-        moved = scaled_fields[index] if scaled_fields is not None and index < len(scaled_fields) else role in (ColumnRole.FINANCIAL, ColumnRole.UNKNOWN)
-        field = (role, kind, floor, hide_details and moved)
+        field = (role, kind, floor, columns[index] if columns is not None and index < len(columns) else None)
         field_meta.append(field)
         where = f"{place} field {index + 1}"
 
@@ -744,11 +814,18 @@ def _patch_pivot_cache_definition(
             attrs, close = nm_match.group(1), nm_match.group(2)
             vm = _ATTR_V_RE.search(attrs)
             new = numbers.new(vm.group(1), field, where) if vm else None
+            if new == _LEFT_OUT:
+                return "<m/>"
             return nm_match.group(0) if new is None else f"<n{attrs[: vm.start(1)]}{new}{attrs[vm.end(1) :]}{close}"
 
-        inner = _PIVOT_N_TAG_RE.sub(_n, inner)
-        inner = _ATTR_MIN_RE.sub(lambda am: am.group(0) if (new := numbers.new(am.group(1), field, None)) is None else f'minValue="{new}"', inner)
-        inner = _ATTR_MAX_RE.sub(lambda am: am.group(0) if (new := numbers.new(am.group(1), field, None)) is None else f'maxValue="{new}"', inner)
+        def _limit(am: re.Match[str]) -> str:
+            new = numbers.new(am.group(1), field, None)
+            return am.group(0) if new is None else "" if new == _LEFT_OUT else f'{am.group(0).split("=")[0]}="{new}"'
+
+        patched = _PIVOT_N_TAG_RE.sub(_n, inner)
+        if patched.count("<m/>") > inner.count("<m/>"):
+            patched = re.sub(r"<sharedItems\b", '<sharedItems containsBlank="1"', re.sub(r'\s+containsBlank="[^"]*"', "", patched, count=1), count=1)
+        inner = _ATTR_MAX_RE.sub(_limit, _ATTR_MIN_RE.sub(_limit, patched))
 
         # Always run string sharedItems through Finder (forced for PII/ID columns, pattern/known-name for others).
         force = role == ColumnRole.PII_TEXT or (hide_details and role == ColumnRole.PSEUDONYM_ID)
@@ -780,7 +857,7 @@ def _patch_pivot_cache_records_stream(
     record_re = re.compile(r"<r>(.*?)</r>", re.DOTALL)
     num_fields = len(field_meta)
     hide_details = settings.hide_details
-    unknown_field: _PivotField = (ColumnRole.UNKNOWN, "NAME", None, hide_details)
+    unknown_field: _PivotField = (ColumnRole.UNKNOWN, "NAME", None, None)
 
     def _patch_record(rm: re.Match[str]) -> str:
         inner = rm.group(1)
@@ -797,6 +874,8 @@ def _patch_pivot_cache_records_stream(
             if tag == "n":
                 vm = _ATTR_V_RE.search(attrs)
                 new = numbers.new(vm.group(1), field, f"{place} field {idx + 1}") if vm else None
+                if new == _LEFT_OUT:
+                    return "<m/>"
                 return cm.group(0) if new is None else f"<n{attrs[: vm.start(1)]}{new}{attrs[vm.end(1) :]}{tail}"
 
             if tag == "s":
@@ -903,7 +982,10 @@ def _drop_dead_links(xml: str, dead: set[str]) -> str:
     """Like Package.tidy: an element that points to a part that is gone goes too, and so does a list that it leaves empty."""
     if not dead:
         return xml
-    return _EMPTY_LIST_RE.sub("", _DEAD_LINK_RE.sub(lambda m: "" if m[2] in dead else m[0], xml))
+    xml = _DEAD_LINK_RE.sub(lambda m: "" if m[2] in dead else m[0], xml)
+    for empty in _EMPTY_RES:
+        xml = empty.sub("", xml)
+    return xml
 
 
 def _patch_pivot_table(raw_xml: bytes, adapter: _FinderTextAdapter) -> bytes:
@@ -916,8 +998,8 @@ def _patch_pivot_table(raw_xml: bytes, adapter: _FinderTextAdapter) -> bytes:
     return _PIVOT_TEXT_RE.sub(_text, raw_xml.decode("utf-8", errors="replace")).encode("utf-8")
 
 
-def _patch_workbook_xml(raw_xml: bytes, sheet_names: _SheetNames) -> bytes:
-    text = sheet_names.loose_formulas(raw_xml.decode("utf-8", errors="replace"))
+def _patch_workbook_xml(raw_xml: bytes, sheet_names: _SheetNames, dead: set[str]) -> bytes:
+    text = sheet_names.loose_formulas(_drop_dead_links(raw_xml.decode("utf-8", errors="replace"), dead))
     text = re.sub(
         r"<(?:\w+:)?sheet\b[^>]*>",
         lambda tag: re.sub(r'(\bname=")([^"]*)(?=")', lambda m: m[1] + _xml_escape(sheet_names.name(_xml_unescape(m[2]))), tag[0]),
@@ -1131,7 +1213,7 @@ def run(
         hardcoded_places: list[str] = []
         kept_numbers: Counter = Counter()
         drawings = {n for n, kind in types.items() if kind.endswith(_DRAWINGS) and n not in dropped_parts}
-        scaled_cols: set[str] = set()
+        left_out: Counter = Counter()
 
         # 4. Pre-scan headers & PII shared-string indices across all sheets (including hidden).
         shared_strings = _load_shared_strings(zf_in)
@@ -1176,7 +1258,11 @@ def run(
         pivot_def_to_rec = {d: r for d, r in _map_pivot_def_to_records(zf_in).items() if d not in dropped_parts and r not in dropped_parts}
         pivot_defs = sorted(n for n in names - dropped_parts if types[n].endswith("pivotCacheDefinition+xml"))
         pivot_records = {n for n in names - dropped_parts if types[n].endswith("pivotCacheRecords+xml")}
-        pivot_numbers = _PivotNumbers(id_pseudonymizer, settings, rng, uniform_factor, counters, kept_numbers)
+        pivot_numbers = _PivotNumbers(id_pseudonymizer, settings, rng, uniform_factor, counters, kept_numbers, left_out)
+        by_sheet = {name.casefold(): member for name, member, _ in sheets if member in sheet_meta}
+        named = _named_ranges(zf_in, sheets, by_sheet)
+        pivot_sources = {d: _pivot_source(zf_in.read(d), by_sheet, named) for d in pivot_defs}
+        source_cells = _SourceCells(list(pivot_sources.values()))
 
         # 6. Stream-write sanitized ZIP archive. Pivot caches come last, once the cells they copy have been decided.
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf_out:
@@ -1191,7 +1277,7 @@ def run(
                     _write_entry(zf_out, fname, _clean_rels(fname, zf_in.read(fname), dropped_parts, sheet_names))
                     continue
                 if fname == "xl/workbook.xml":
-                    _write_entry(zf_out, fname, _patch_workbook_xml(zf_in.read(fname), sheet_names))
+                    _write_entry(zf_out, fname, _patch_workbook_xml(zf_in.read(fname), sheet_names, _dead_links(zf_in, fname, dropped_parts)))
                     continue
                 if fname == "xl/sharedStrings.xml" and patched_shared_strings is not None:
                     _write_entry(zf_out, fname, patched_shared_strings)
@@ -1210,7 +1296,7 @@ def run(
                         zf_in, zf_out, info, sname, col_roles, col_headers, header_row_by_col,
                         style_classifier, header_classifier, adapter, id_pseudonymizer,
                         settings, mode, rng, uniform_factor, counters, hardcoded_places, sheet_names, kept_numbers, id_floors, shared_strings,
-                        scaled_cols, _dead_links(zf_in, fname, dropped_parts),
+                        source_cells, _dead_links(zf_in, fname, dropped_parts),
                     )
                     continue
                 if types[fname].lower().startswith("image/"):
@@ -1230,13 +1316,12 @@ def run(
                     continue
                 _write_entry(zf_out, fname, zf_in.read(fname))
 
-            safe_by_name = {name.casefold(): sheet_meta[member][0] for name, member, _ in sheets if member in sheet_meta}
             pivot_rec_meta: dict[str, list[_PivotField]] = {}
             places: dict[str, str] = {}
             for number, def_path in enumerate(pivot_defs, 1):
                 raw = zf_in.read(def_path)
                 patched_def, meta = _patch_pivot_cache_definition(
-                    raw, header_classifier, adapter, pivot_numbers, settings, _source_scaled(raw, safe_by_name, scaled_cols), f"PivotCache{number}",
+                    raw, header_classifier, adapter, pivot_numbers, settings, source_cells.columns(pivot_sources[def_path]), f"PivotCache{number}",
                 )
                 _write_entry(zf_out, def_path, re.sub(
                     rb'(<(?:\w+:)?worksheetSource\b[^>]*?\bsheet=")([^"]*)(?=")',
@@ -1281,6 +1366,10 @@ def run(
         shown = ", ".join(f"{place} ({count})" for place, count in kept_numbers.most_common(8))
         extra = f" and {len(kept_numbers) - 8} more columns" if len(kept_numbers) > 8 else ""
         report.add(report.to_review, f"Numbers that are still the real ones, because neither their heading nor their format says they are amounts: {shown}{extra}. Check that none is an amount or points to a person.")
+    if left_out:
+        shown = ", ".join(f"{place} ({count})" for place, count in left_out.most_common(8))
+        extra = f" and {len(left_out) - 8} more fields" if len(left_out) > 8 else ""
+        report.add(report.to_review, f"Numbers left out of pivot caches, because their cells were worked out by a formula, were not all treated one way, or could not be found: {shown}{extra}. Excel fills them in again when the pivot table is refreshed.")
     if any(n.startswith("xl/charts/") for n in names):
         report.add(report.to_review, "Charts have no saved copy of their cells, so original amounts cannot leak; Excel draws them from the cells when it opens the file.")
 

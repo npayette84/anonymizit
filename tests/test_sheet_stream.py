@@ -624,7 +624,7 @@ def test_id_numbers_in_a_pivot_cache_are_replaced() -> None:
     settings = Settings(find_names=False)
     ids = IDPseudonymizer("salt")
     raw = b'<pivotCacheDefinition><cacheFields><cacheField name="SIN"><sharedItems minValue="123456782" maxValue="123456782"><n v="123456782"/></sharedItems></cacheField></cacheFields></pivotCacheDefinition>'
-    numbers = sheet_stream._PivotNumbers(ids, settings, sheet_stream.random.Random(1), 1.5, Counter(), Counter())
+    numbers = sheet_stream._PivotNumbers(ids, settings, sheet_stream.random.Random(1), 1.5, Counter(), Counter(), Counter())
     new, _ = sheet_stream._patch_pivot_cache_definition(
         raw, HeaderClassifier(), sheet_stream._FinderTextAdapter(Finder(settings), Report()), numbers, settings, None, "PivotCache1")
     assert b"123456782" not in new and new.count(str(ids.pseudonymize_int(123456782)).encode()) == 3
