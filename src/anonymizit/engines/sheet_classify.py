@@ -369,6 +369,9 @@ class HeaderClassifier:
         # "Prior Year Revenue" is an amount, and so is "Period 1" over amounts: only a heading of nothing else holds no amount.
         if any(pat.fullmatch(norm.strip(" :#.()")) for pat in self._qualifier):
             return ColumnRole.QUALIFIER
+        # "Company" or "Client" alone heads a column of names, as with --numbers shift. "Customer #" heads numbers, "Client:" a title.
+        if words.name_head(norm) == "COMPANY" and not names_a_number(norm) and not norm.endswith(":"):
+            return ColumnRole.PII_TEXT
         return ColumnRole.UNKNOWN
 
     def id_floor(self, header_text: str) -> int | None:
@@ -395,7 +398,7 @@ class HeaderClassifier:
             return "COMPANY"
         if any(kw in norm for kw in _ADDRESS_PII_KEYWORDS):
             return "ADDRESS"
-        return "NAME"
+        return "COMPANY" if words.name_head(norm) == "COMPANY" else "NAME"
 
 
 _LONG_ID = 10_000  # shorter invoice and line numbers say little and stay, like with --numbers shift

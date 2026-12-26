@@ -28,6 +28,7 @@ from PIL import Image
 
 from ..errors import Unsupported
 from ..finders import Block, Finder
+from ..finders.engine import all_ordinary
 from ..finders.patterns import contact_left
 from ..pictures import ReviewSheet, picture_id
 from ..pipeline import stop_on_leaks
@@ -411,11 +412,13 @@ def _scan_sheet_headers_and_pii_indices(
                             data_row = row_cells[0][1]
 
                 if row_cells and len(row_cells) <= 4:
-                    first_norm = row_cells[0][2].strip().lower().rstrip(":")
+                    first = row_cells[0][2].strip().lower()
+                    first_norm = first.rstrip(":")
                     if any(lbl in first_norm for lbl in _BANNER_PII_LABELS):
                         banner_kind = "PERSON" if any(w in first_norm for w in ("prepared", "reviewed", "approved", "owner")) else "COMPANY"
-                        for _, _, _, sidx, _ in row_cells[1:]:
-                            if sidx is not None:
+                        for _, _, text, sidx, _ in row_cells[1:]:
+                            # "Client: Acme" is a title, and so is "Client | Acme". "Company | Amount" heads two columns.
+                            if sidx is not None and (first.endswith(":") or not all_ordinary(text)):
                                 pii_ss_kinds.setdefault(sidx, banner_kind)
 
                 in_a_row = len(row_cells) > 1

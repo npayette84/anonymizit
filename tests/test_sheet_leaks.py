@@ -1342,3 +1342,22 @@ def test_a_language_tag_made_dates_amounts(tmp_path, numbers):
     if numbers == "scale":
         factor = after[0][4] / before[0][4]
         assert [row[3] for row in after] == pytest.approx([row[3] * factor for row in before], rel=1e-6)
+
+
+@pytest.mark.parametrize("numbers", ["scale", "jitter"])
+@pytest.mark.parametrize("heads", [["Company", "Amount"], ["Client", "Revenue"], ["Client", "Region"]])
+def test_a_row_of_headings_was_taken_for_the_title_of_a_client(tmp_path, numbers, heads):
+    """"Company | Amount" read like "Company: Acme", so "Amount" became a company and the companies under "Company" stayed."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    sheet.write_row(0, 0, ["Client:", "Harbourline"])
+    sheet.write_row(2, 0, heads)
+    sheet.write_row(3, 0, ["Acme Holdings", 1234.56 if heads[1] != "Region" else "North"])
+    sheet.write_row(4, 0, ["Brightwater Partners", 987.65 if heads[1] != "Region" else "South"])
+    book.close()
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=numbers, find_names=False, ocr=False)
+    rows = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output).active.iter_rows()]
+    assert rows[2] == heads
+    assert rows[0][0] == "Client:" and rows[0][1].startswith("COMPANY_")
+    assert not {"Acme Holdings", "Brightwater Partners", "Harbourline"} & {value for row in rows for value in row}
+    assert all(row[0].startswith("COMPANY_") and not str(row[1]).startswith("COMPANY_") for row in rows[3:5])
