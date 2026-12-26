@@ -353,6 +353,7 @@ def _scan_sheet_headers_and_pii_indices(
     qualified: set[str] = set()  # columns where only a word like "Month" was found so far: the heading below it decides
     data_row = 0  # the last row with numbers that are no headings
     pending = 0  # a row of years under headings of their own: a heading only if a row of text below it decides
+    headed: set[str] = set()  # columns with a text above, in a row of more than one cell
 
     with zf.open(member) as f:
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -400,7 +401,7 @@ def _scan_sheet_headers_and_pii_indices(
 
                 numbers = [(col, n) for col, _, _, _, n in row_cells if n is not None]
                 accepted = all(_heads_a_column(n) for _, n in numbers)
-                heading_numbers = accepted and len(numbers) > 1 and any(col not in col_headers for col, _ in numbers)
+                heading_numbers = accepted and len(numbers) > 1 and any(col not in headed for col, _ in numbers)
                 if numbers:
                     after_pending, data_row, pending = pending, max(data_row, pending), 0
                     if not heading_numbers:
@@ -419,7 +420,7 @@ def _scan_sheet_headers_and_pii_indices(
 
                 in_a_row = len(row_cells) > 1
                 for col, row_num, text, _, number in row_cells:
-                    below = in_a_row and col in qualified and data_row <= header_row_by_col[col]
+                    below = in_a_row and col in qualified and data_row <= header_row_by_col[col] and pending != row_num
                     if number is not None and below and heading_numbers:
                         col_roles[col] = ColumnRole.UNKNOWN
                     if not text or (col in col_headers and not below and not (in_a_row and col in titled)):
@@ -427,7 +428,7 @@ def _scan_sheet_headers_and_pii_indices(
                     role = header_classifier.classify_header(text)
                     floor = header_classifier.id_floor(text)
                     if role == ColumnRole.UNKNOWN and (floor is None or not in_a_row):
-                        if below:
+                        if below and not pending:
                             col_roles[col] = role  # "Jan" under "Month" holds no months, and may still hold amounts
                         continue
                     if below and role == ColumnRole.QUALIFIER:
@@ -441,6 +442,8 @@ def _scan_sheet_headers_and_pii_indices(
                         id_floors[col] = floor
                 if not numbers:
                     data_row, pending = max(data_row, pending), 0
+                if in_a_row:
+                    headed.update(col for col, _, text, _, _ in row_cells if text.strip())
 
     target_roles = {ColumnRole.PII_TEXT}
     if pseudonymize_ids:

@@ -1269,7 +1269,7 @@ def test_years_in_a_row_under_a_heading_kept_the_real_amounts(tmp_path):
     assert not any("Sheet1!E" in line or "Sheet1!G" in line for line in result.report.to_review)
 
 
-@pytest.mark.parametrize("heads", [["Date", "Year", "Customer"], ["Posting Date", "Fiscal Year", "Name"]])
+@pytest.mark.parametrize("heads", [["Date", "Year", "Customer"], ["Posting Date", "Fiscal Year", "Name"], ["Order Date", "Year", "Shipped"]])
 def test_two_columns_of_years_were_taken_for_a_row_of_headings(tmp_path, heads):
     """A date and a year in each row of a table looked like a heading row, so the years were listed as real amounts."""
     book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
@@ -1278,7 +1278,11 @@ def test_two_columns_of_years_were_taken_for_a_row_of_headings(tmp_path, heads):
     sheet.write_row(0, 0, heads)
     for row, name in enumerate(["Acme", "Beta", "Cora"], 1):
         sheet.write_number(row, 0, 45291 + row, day)
-        sheet.write_row(row, 1, [2021 + row, name])
+        sheet.write_number(row, 1, 2021 + row)
+        if heads[2] == "Shipped":
+            sheet.write_number(row, 2, 45299 + row, day)
+        else:
+            sheet.write_string(row, 2, name)
     sheet.write_row(4, 1, ["Total revenue", "All"])
     book.close()
     result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", find_names=False, ocr=False)
@@ -1304,3 +1308,16 @@ def test_one_year_between_two_headings_kept_the_real_amounts(tmp_path, first, be
     factor = rows[0][3] / 8000.25
     assert factor != pytest.approx(1)
     assert [row[1] for row in rows] == pytest.approx([5100 * factor, 6200 * factor], rel=1e-6)
+
+
+def test_a_text_below_one_row_of_years_made_them_amounts(tmp_path):
+    """"Year | Customer" over "2023 | Acme" over "FY2024 | Beta": the text under the first year took the column for one of amounts."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    for row, values in enumerate([["Year", "Customer"], [2023, "Acme"], ["FY2024", "Beta"], [2024, "Cora"], [2025, "Dune"]]):
+        sheet.write_row(row, 0, values)
+    book.close()
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", find_names=False, ocr=False)
+    column = [row[0].value for row in openpyxl.load_workbook(result.output).active.iter_rows(min_row=2)]
+    assert [value for value in column if not isinstance(value, str)] == [2023, 2024, 2025]
+    assert not any("Sheet1!A" in line for line in result.report.to_review)
