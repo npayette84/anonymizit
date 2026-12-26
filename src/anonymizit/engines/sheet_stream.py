@@ -783,6 +783,7 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
         ranged = field.find(f"{{{S}}}fieldGroup/{{{S}}}rangePr") is not None
         places: dict[int, int] = {}
         shared_kept.append(set())
+        taken = {item.get("v", "").casefold() for item in groups} if groups is not None else set()
         for holder in (shared, groups):
             if holder is None:
                 continue
@@ -795,7 +796,9 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
                 if local(item) == "s":
                     text = item.get("v", "")
                     if holder is groups and re.search(r"\d", text) and not re.fullmatch(r"Group\d+", text):
-                        text = f"Group{index + 1}"  # a name that a person gave to a group can hold a number of the cells
+                        # A name that a person gave to a group can hold a number of the cells. Names of groups are one of a kind.
+                        text = next(f"Group{n}" for n in range(1, len(taken) + 2) if f"group{n}" not in taken)
+                        taken.add(text.casefold())
                     item.set("v", adapter.anonymize(text, force_pii=force, kind=kind))
                 if holder is (groups if groups is not None else shared):
                     places[index] = kept
@@ -810,7 +813,7 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
             for key in _NUMBERS_IN_GROUPS:
                 limits.attrib.pop(key, None)
         moved.append(places)
-    for field in fields:
+    for number, field in enumerate(fields):
         group, chosen = field.find(f"{{{S}}}fieldGroup"), field.find(f"{{{S}}}fieldGroup/{{{S}}}discretePr")
         if chosen is None or not 0 <= int(group.get("base", "-1")) < len(fields):
             continue
@@ -818,6 +821,10 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
             if index not in shared_kept[int(group.get("base"))]:
                 chosen.remove(x)
         chosen.set("count", str(len(chosen)))
+        if not len(chosen):  # groups of numbers that went: the table loses the groups, and Excel can make them again
+            for element in list(group):
+                group.remove(element)
+            moved[number] = {}
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True), moved, inside
 
 

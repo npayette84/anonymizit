@@ -1030,11 +1030,12 @@ GROUPED_TABLE = [["Client", "Year", "Sales"], *([c, 2023 + i % 2, 1000 + 137 * i
 
 @pytest.mark.parametrize("mode", ["scale", "jitter"])
 def test_groups_that_somebody_made(tmp_path, mode):
-    """Every name of a group with a digit went, "Group2" too, and the list of which item is in which group was left as it was."""
-    clients = {"Zentrix": "Friends of Odile", "Marlow": "Group2", "Odile": "Group2", "Quill": "Friends of Odile"}
+    """A name of a group with a digit of the data in it stayed, and another took the name of a group that was there; Excel names its own "Group2".
+    The list of which item is in which group was left as it was, and over numbers that went it was left with nothing in it."""
+    clients = {"Zentrix": "Friends of Odile", "Marlow": "Group2", "Odile": "Region 9", "Quill": "Friends of Odile"}
     years = {2023: "Up to 2023", 2024: "Group2"}
     made = {
-        "Client2": Made("Client", ["Friends of Odile", "Group2"], clients.get, '<discretePr count="4"><x v="0"/><x v="1"/><x v="1"/><x v="0"/></discretePr>'),
+        "Client2": Made("Client", ["Friends of Odile", "Region 9", "Group2"], clients.get, '<discretePr count="4"><x v="0"/><x v="2"/><x v="1"/><x v="0"/></discretePr>'),
         "Year2": Made("Year", ["Up to 2023", "Group2"], years.get, '<discretePr count="2"><x v="0"/><x v="1"/></discretePr>'),  # over numbers, which go
     }
     path = make(tmp_path / "in.xlsx", GROUPED_TABLE, Pivot(["Client2", "Year2"], [("Sales", "sum")], made=made))
@@ -1048,12 +1049,14 @@ def test_groups_that_somebody_made(tmp_path, mode):
         chosen = field.find(f".//{{{MAIN}}}discretePr")
         if chosen is not None:  # one group for each item that the base field still has, and only groups that are there
             base = fields[int(field.find(f"{{{MAIN}}}fieldGroup").get("base"))].find(f"{{{MAIN}}}sharedItems")
-            assert int(chosen.get("count")) == len(chosen) == len(base)
+            assert int(chosen.get("count")) == len(chosen) == len(base) > 0  # the schema wants at least one
             assert all(int(x.get("v")) < listed for x in chosen)
         for item in list(table.iter(f"{{{MAIN}}}pivotField"))[number].iter(f"{{{MAIN}}}item"):
             assert item.get("x") is None or int(item.get("x")) < listed
         if groups is not None:
-            assert not any("Odile" in group.get("v") or "2023" in group.get("v") for group in groups)
+            assert not any("Odile" in group.get("v") or "2023" in group.get("v") or "Region" in group.get("v") for group in groups)
+            assert len({group.get("v").casefold() for group in groups}) == len(groups)  # Excel wants each name once
+    assert [len(field.find(f"{{{MAIN}}}fieldGroup")) for field in fields[-2:]] == [2, 0]  # the groups of years went with the years
     assert "Odile" not in cache.get("refreshedBy", "")
     if mode == "scale" and shutil.which("soffice"):
         again = tmp_path / "again"
