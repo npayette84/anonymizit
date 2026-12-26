@@ -352,6 +352,7 @@ def _scan_sheet_headers_and_pii_indices(
     titled: set[str] = set()
     qualified: set[str] = set()  # columns where only a word like "Month" was found so far: the heading below it decides
     data_row = 0  # the last row with numbers that are no headings
+    pending = 0  # a row of years under headings of their own: a heading only if a row of text below it decides
 
     with zf.open(member) as f:
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -397,10 +398,16 @@ def _scan_sheet_headers_and_pii_indices(
                         text = _xml_unescape("".join(m.group(2) for m in _INLINE_T_RE.finditer(body)))
                     row_cells.append((col, row_num, text, ss_idx, number))
 
-                numbers = [n for *_, n in row_cells if n is not None]
-                heading_numbers = len(numbers) > 1 and all(map(_heads_a_column, numbers))
-                if numbers and not heading_numbers:
-                    data_row = row_cells[0][1]
+                numbers = [(col, n) for col, _, _, _, n in row_cells if n is not None]
+                accepted = all(_heads_a_column(n) for _, n in numbers)
+                heading_numbers = accepted and len(numbers) > 1 and any(col not in col_headers for col, _ in numbers)
+                if numbers:
+                    after_pending, data_row, pending = pending, max(data_row, pending), 0
+                    if not heading_numbers:
+                        if accepted and not after_pending:
+                            pending = row_cells[0][1]
+                        else:
+                            data_row = row_cells[0][1]
 
                 if row_cells and len(row_cells) <= 4:
                     first_norm = row_cells[0][2].strip().lower().rstrip(":")
@@ -432,6 +439,8 @@ def _scan_sheet_headers_and_pii_indices(
                     (titled.discard if in_a_row else titled.add)(col)
                     if floor is not None and (in_a_row or role == ColumnRole.PSEUDONYM_ID or names_a_number(text)):
                         id_floors[col] = floor
+                if not numbers:
+                    data_row, pending = max(data_row, pending), 0
 
     target_roles = {ColumnRole.PII_TEXT}
     if pseudonymize_ids:

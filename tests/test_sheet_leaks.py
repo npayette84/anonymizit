@@ -1267,3 +1267,40 @@ def test_years_in_a_row_under_a_heading_kept_the_real_amounts(tmp_path):
     assert [row[4] for row in rows] == [row[6] for row in rows] == [2021, 2022, 2023]
     assert [row[7] for row in rows] == pytest.approx([(9002.5 + row) * factor for row in range(3)], rel=1e-6)
     assert not any("Sheet1!E" in line or "Sheet1!G" in line for line in result.report.to_review)
+
+
+@pytest.mark.parametrize("heads", [["Date", "Year", "Customer"], ["Posting Date", "Fiscal Year", "Name"]])
+def test_two_columns_of_years_were_taken_for_a_row_of_headings(tmp_path, heads):
+    """A date and a year in each row of a table looked like a heading row, so the years were listed as real amounts."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    day = book.add_format({"num_format": "yyyy-mm-dd"})
+    sheet.write_row(0, 0, heads)
+    for row, name in enumerate(["Acme", "Beta", "Cora"], 1):
+        sheet.write_number(row, 0, 45291 + row, day)
+        sheet.write_row(row, 1, [2021 + row, name])
+    sheet.write_row(4, 1, ["Total revenue", "All"])
+    book.close()
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", find_names=False, ocr=False)
+    rows = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output).active.iter_rows(min_row=2, max_row=4)]
+    assert [row[1] for row in rows] == [2022, 2023, 2024]
+    assert [row[0].date() for row in rows] == [datetime.date(2024, 1, d) for d in (1, 2, 3)]
+    assert not any("Sheet1!A" in line or "Sheet1!B" in line for line in result.report.to_review)
+
+
+@pytest.mark.parametrize("first,beside", [("Year", 2023), ("Customer", "x")])
+def test_one_year_between_two_headings_kept_the_real_amounts(tmp_path, first, beside):
+    """"Fiscal Year" over 2024 over "Revenue": the lower heading decides, also when 2024 is not the only number of its row."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    sheet.write_row(0, 0, [first, "Fiscal Year", "Region", "Amount"])
+    sheet.write_row(1, 0, [beside, 2024, "Group"])
+    sheet.write_row(2, 0, ["Name", "Revenue", "Area"])
+    for row, (name, value) in enumerate([("Acme", 5100), ("Beta", 6200)], 3):
+        sheet.write_row(row, 0, [name, value, "North", 8000.25])
+    book.close()
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", find_names=False, ocr=False)
+    rows = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output).active.iter_rows(min_row=4)]
+    factor = rows[0][3] / 8000.25
+    assert factor != pytest.approx(1)
+    assert [row[1] for row in rows] == pytest.approx([5100 * factor, 6200 * factor], rel=1e-6)
