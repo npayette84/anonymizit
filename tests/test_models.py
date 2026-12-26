@@ -169,6 +169,13 @@ def test_only_the_label_changes_so_every_short_name_is_still_found(first, then, 
 
 
 @models
+@pytest.mark.parametrize("first, then", [("She works at the Department of History.", "The student passed HISTORY 3001."), ("Bio Lab Inc. sponsored the course.", "BIO 1153")])
+def test_a_subject_in_the_name_of_a_company_is_still_a_course(first, then):
+    now = lines(first, then)[1]
+    assert "REFERENCE_1" in now and "COMPANY" not in now and "NUMBER" not in now
+
+
+@models
 def test_a_known_name_in_capitals_before_a_number_keeps_its_label():
     texts = ["Acme Inc. signed the lease.", "ACME 2500", "ACME 3100"]
     assert lines(*texts)[1:] == ["COMPANY_1 NUMBER_1", "COMPANY_1 NUMBER_2"]

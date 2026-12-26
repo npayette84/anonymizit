@@ -14,7 +14,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import replace
 
-from ..labels import COMPANY_SUFFIXES, NAME_KINDS
+from ..labels import COMPANY_SUFFIXES, NAME_KINDS, company_core
 from . import cells, gliner, names, titles
 from .base import Span
 
@@ -113,9 +113,19 @@ def firms(texts: Iterable[str]) -> set[str]:
     }
 
 
-def words_of_names(value: str) -> set[str]:
-    """In small letters, without those written in capitals: these can be the letters of a course."""
-    return {word.casefold() for word in re.findall(r"[^\W\d_]{3,}", value) if not word.isupper()}
+def words_of_names(kind: str, value: str) -> set[str]:
+    """In small letters, the words that stand for somebody: Acme of "Acme Inc.", and both words of Sarah Miller.
+
+    Not the history of "Department of History" or the bio of "Bio Lab Inc.", and nothing in capitals: these can be the letters of a course.
+    """
+    if kind == "PERSON":
+        words = re.findall(r"[^\W\d_]{3,}", value)
+    else:
+        core = company_core(value)
+        words = core.split()[:1]
+        if words and names.ordinary(words[0]) and (" " in core or core == value.strip()):
+            words = []
+    return {word.casefold() for word in words if not word.isupper()}
 
 
 def families(texts: Iterable[str]) -> set[str]:

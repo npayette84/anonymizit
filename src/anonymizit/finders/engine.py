@@ -137,7 +137,7 @@ class Finder:
 
     def _alias(self, kind: str, label: str, value: str, listed: bool = False) -> None:
         """Register a value and the shorter ways people write it."""
-        self._proper |= courses.words_of_names(value)
+        self._proper |= courses.words_of_names(kind, value)
         shorts = [value]
         if kind == "COMPANY":
             core = company_core(value)
@@ -252,7 +252,7 @@ class Finder:
         new, alone = [], set()
         found = {block: self._detect(block, views[block], names.language(block.text, overall)) for block in blocks if block not in self._cache}
         for spans, _ in found.values():
-            self._proper |= {word for s in spans if s.kind in NAME_KINDS for word in courses.words_of_names(s.value)}
+            self._proper |= {word for s in spans if s.kind in NAME_KINDS for word in courses.words_of_names(s.kind, s.value)}
         for block, (spans, stay) in found.items():
             view = views[block]
             # This waits until the whole document is read, because the letters of a course can stand alone somewhere, as a name.
