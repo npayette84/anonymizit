@@ -331,7 +331,7 @@ def _parse_workbook_sheets(zf: zipfile.ZipFile) -> list[tuple[str, str, bool]]:
 
 def _heads_a_column(number: float) -> bool:
     """Whether a number can stand in a row of headings: a year, or a day of this century the way Excel counts days."""
-    return number == math.trunc(number) and (1900 <= number <= 2100 or 36526 <= number <= 73050)
+    return number.is_integer() and (1900 <= number <= 2100 or 36526 <= number <= 73050)
 
 
 def _scan_sheet_headers_and_pii_indices(
@@ -366,7 +366,7 @@ def _scan_sheet_headers_and_pii_indices(
             while "</row>" in buf and rows_seen < max_header_rows:
                 row_xml, buf = buf.split("</row>", 1)
                 rows_seen += 1
-                row_cells: list[tuple[str, int, str, int | None]] = []
+                row_cells: list[tuple[str, int, str, int | None, float | None]] = []
                 for cm in _CELL_RE.finditer(row_xml):
                     attrs, body = cm.group(1), cm.group(2)
                     rm = _ATTR_R_RE.search(attrs)
@@ -377,10 +377,11 @@ def _scan_sheet_headers_and_pii_indices(
                     cell_type = tm.group(1) if tm else ""
                     text = ""
                     ss_idx: int | None = None
+                    number: float | None = None
                     if cell_type in ("", "n") and (vm := _VALUE_TAG_RE.search(body)):
                         try:
-                            data_row = data_row if _heads_a_column(float(vm.group(1))) else row_num
-                        except (ValueError, OverflowError):
+                            number = float(vm.group(1))
+                        except ValueError:
                             pass
                     if cell_type == "s":
                         vm = _VALUE_TAG_RE.search(body)
@@ -394,19 +395,26 @@ def _scan_sheet_headers_and_pii_indices(
                                 pass
                     elif cell_type == "inlineStr":
                         text = _xml_unescape("".join(m.group(2) for m in _INLINE_T_RE.finditer(body)))
-                    row_cells.append((col, row_num, text, ss_idx))
+                    row_cells.append((col, row_num, text, ss_idx, number))
+
+                numbers = [n for *_, n in row_cells if n is not None]
+                heading_numbers = len(numbers) > 1 and all(map(_heads_a_column, numbers))
+                if numbers and not heading_numbers:
+                    data_row = row_cells[0][1]
 
                 if row_cells and len(row_cells) <= 4:
                     first_norm = row_cells[0][2].strip().lower().rstrip(":")
                     if any(lbl in first_norm for lbl in _BANNER_PII_LABELS):
                         banner_kind = "PERSON" if any(w in first_norm for w in ("prepared", "reviewed", "approved", "owner")) else "COMPANY"
-                        for _, _, _, sidx in row_cells[1:]:
+                        for _, _, _, sidx, _ in row_cells[1:]:
                             if sidx is not None:
                                 pii_ss_kinds.setdefault(sidx, banner_kind)
 
                 in_a_row = len(row_cells) > 1
-                for col, row_num, text, _ in row_cells:
+                for col, row_num, text, _, number in row_cells:
                     below = in_a_row and col in qualified and data_row <= header_row_by_col[col]
+                    if number is not None and below and heading_numbers:
+                        col_roles[col] = ColumnRole.UNKNOWN
                     if not text or (col in col_headers and not below and not (in_a_row and col in titled)):
                         continue
                     role = header_classifier.classify_header(text)

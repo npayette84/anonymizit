@@ -1246,3 +1246,24 @@ def test_a_heading_in_two_rows_kept_the_real_amounts(tmp_path, heads, values, go
     else:
         assert after == before
     assert any("Sheet1!B" in line for line in result.report.to_review) is (goes == "listed")
+
+
+def test_years_in_a_row_under_a_heading_kept_the_real_amounts(tmp_path):
+    """2023, 2024 and 2025 under "Fiscal Year" kept the amounts of the first year real beside the scaled ones of the others."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    sheet.merge_range(0, 1, 0, 3, "Fiscal Year")
+    sheet.write_row(0, 4, ["Year", "Region", "Year", "Amount"])
+    sheet.write_row(1, 1, [2023, 2024, 2025])
+    amounts = [[5100.5, 6200.25, 7300.75], [4100.5, 5200.25, 6300.75], [3100.5, 4200.25, 5300.75]]
+    for row, (values, year, region) in enumerate(zip(amounts, [2021, 2022, 2023], ["North", "South", "West"]), 2):
+        sheet.write_row(row, 1, [*values, year, region, year, 9000.5 + row])
+    book.close()
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", find_names=False, ocr=False)
+    rows = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output).active.iter_rows(min_row=3)]
+    factor = rows[0][1] / 5100.5
+    assert factor != pytest.approx(1)
+    assert [row[1:4] for row in rows] == [pytest.approx([value * factor for value in values], rel=1e-6) for values in amounts]
+    assert [row[4] for row in rows] == [row[6] for row in rows] == [2021, 2022, 2023]
+    assert [row[7] for row in rows] == pytest.approx([(9002.5 + row) * factor for row in range(3)], rel=1e-6)
+    assert not any("Sheet1!E" in line or "Sheet1!G" in line for line in result.report.to_review)
