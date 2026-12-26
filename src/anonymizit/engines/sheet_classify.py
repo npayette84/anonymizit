@@ -40,9 +40,11 @@ _BUILTIN_PERCENT_IDS = frozenset({9, 10})
 _BUILTIN_FINANCIAL_IDS = frozenset({2, 3, 4, 5, 6, 7, 8, 37, 38, 39, 40, 41, 42, 43, 44})
 _BUILTIN_INTEGER_IDS = frozenset({1})
 
-_QUOTED_OR_BRACKETED_RE = re.compile(r'"[^"]*"|\[[^\]]*\]|\\.')
-_DATE_TOKEN_RE = re.compile(r"(?:yy|dd|hh|ss|am/pm|a/p|m/d|d/m|d-m|m-d|yyyy)", re.IGNORECASE)
-_CURRENCY_OR_ACCOUNTING_RE = re.compile(r"(?:\$|€|£|¥|#,##0|0\.00|\(#,##0|_\(\*)")
+_NO_CODE_RE = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]')
+_LOCALE_TAG_RE = re.compile(r"\[\$-[^\]]*\]")
+_ELAPSED_RE = re.compile(r"\[(?:h+|m+|s+)\]", re.IGNORECASE)
+_DATE_ONLY_RE = re.compile(r"[ymdhs/\-.,:;@\s]*[ymdhs][ymdhs/\-.,:;@\s]*", re.IGNORECASE)
+_AM_PM_RE = re.compile(r"am/pm|a/p|(?<=s)\.0+", re.IGNORECASE)
 
 # Sensitive identifier columns pseudonymized 1-to-1 across all sheets and PivotCaches.
 _DEFAULT_PSEUDONYM_ID_KEYWORDS = (
@@ -243,17 +245,15 @@ PROTECTED_TOKENS = frozenset(
 def classify_format_code(num_fmt_id: int, format_code: str | None) -> NumberFormatKind:
     """Classify an Excel number format ID and optional custom formatCode."""
     if format_code:
-        if "%" in format_code:
-            return NumberFormatKind.PERCENT
-        if _CURRENCY_OR_ACCOUNTING_RE.search(format_code):
-            return NumberFormatKind.FINANCIAL_FMT
-        stripped = _QUOTED_OR_BRACKETED_RE.sub("", format_code)
-        if _DATE_TOKEN_RE.search(stripped):
+        stripped = _NO_CODE_RE.sub("", format_code)
+        if _ELAPSED_RE.search(format_code) or _DATE_ONLY_RE.fullmatch(_AM_PM_RE.sub("", stripped)):
             return NumberFormatKind.DATE
+        if "%" in stripped:
+            return NumberFormatKind.PERCENT
+        if re.search(r"[$€£¥]", _LOCALE_TAG_RE.sub("", format_code)) or "#,##" in stripped or "0.0" in stripped:
+            return NumberFormatKind.FINANCIAL_FMT
         if re.fullmatch(r"[0#]+", stripped.strip()):
             return NumberFormatKind.INTEGER_FMT
-        if "0.0" in stripped or "#,##" in stripped:
-            return NumberFormatKind.FINANCIAL_FMT
         if stripped.strip().lower() == "general":
             return NumberFormatKind.GENERAL
 

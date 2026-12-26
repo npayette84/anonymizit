@@ -1321,3 +1321,24 @@ def test_a_text_below_one_row_of_years_made_them_amounts(tmp_path):
     column = [row[0].value for row in openpyxl.load_workbook(result.output).active.iter_rows(min_row=2)]
     assert [value for value in column if not isinstance(value, str)] == [2023, 2024, 2025]
     assert not any("Sheet1!A" in line for line in result.report.to_review)
+
+
+@pytest.mark.parametrize("numbers", ["scale", "jitter"])
+def test_a_language_tag_made_dates_amounts(tmp_path, numbers):
+    """[$-409]m/d/yyyy has a $ in its tag, so the dates were scaled like amounts and gave the factor away."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    codes = ["[$-409]m/d/yyyy", "[$-F800]dddd, mmmm dd, yyyy", "[h]:mm", '#,##0.00" (100%)"', "#,##0.00"]
+    formats = [book.add_format({"num_format": code}) for code in codes]
+    sheet.write_row(0, 0, ["Posted", "Due", "Time spent", "Revenue", "Amount"])
+    for row in range(1, 4):
+        for col, (value, fmt) in enumerate(zip([45291 + row, 45320 + row, 1.25 * row, 5100.5 * row, 8000.25 * row], formats)):
+            sheet.write_number(row, col, value, fmt)
+    book.close()
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=numbers, find_names=False, ocr=False)
+    before, after = ([[cell.value for cell in row] for row in openpyxl.load_workbook(path).active.iter_rows(min_row=2)] for path in (tmp_path / "in.xlsx", result.output))
+    assert [row[:3] for row in after] == [row[:3] for row in before]
+    assert all(new[3] != old[3] and new[4] != old[4] for new, old in zip(after, before))
+    if numbers == "scale":
+        factor = after[0][4] / before[0][4]
+        assert [row[3] for row in after] == pytest.approx([row[3] * factor for row in before], rel=1e-6)

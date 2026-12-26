@@ -671,3 +671,44 @@ def test_every_number_of_one_length_in_use(ids: range) -> None:
         new = [pseudonymizer.pseudonymize_int(value) for value in ids]
         assert sorted(new) == list(ids)  # one to one, and of the same length
         assert all(n != old for n, old in zip(new[:-1], ids[:-1], strict=True))  # only the last can be left without another
+
+
+@pytest.mark.parametrize("code,kind", [
+    ("[$-409]m/d/yyyy", "DATE"),
+    ("[$-409]mmm-yy", "DATE"),
+    ("[$-F800]dddd, mmmm dd, yyyy", "DATE"),
+    ("[$-409]h:mm:ss AM/PM", "DATE"),
+    ("[$-409]mmmmm", "DATE"),
+    ("[$-1009]mmmm d, yyyy", "DATE"),
+    ('yyyy"$"', "DATE"),
+    ("mmm", "DATE"),
+    ("mmmm", "DATE"),
+    ("d", "DATE"),
+    ("[h]:mm", "DATE"),
+    ("mm:ss.0", "DATE"),
+    ("m/d/yyyy;@", "DATE"),
+    ('#,##0.00" (100%)"', "FINANCIAL_FMT"),
+    ("0.00%", "PERCENT"),
+    ("0 [$kr-41D]", "FINANCIAL_FMT"),
+    ("[$USD] 0", "FINANCIAL_FMT"),
+    ("[$€-407] #,##0.00", "FINANCIAL_FMT"),
+    ('#,##0.00 "$"', "FINANCIAL_FMT"),
+    ("\\$#,##0", "FINANCIAL_FMT"),
+    ("#,##0", "FINANCIAL_FMT"),
+    ("0.00", "FINANCIAL_FMT"),
+    ("_-* #,##0.00_-", "FINANCIAL_FMT"),
+    ("[Red]-#,##0", "FINANCIAL_FMT"),
+    ("$#,##0;($#,##0)", "FINANCIAL_FMT"),
+    ("[$-409]#,##0", "FINANCIAL_FMT"),
+    ('#,##0" days"', "FINANCIAL_FMT"),
+    ('$#,##0" per day"', "FINANCIAL_FMT"),
+    ('0.0"x"', "FINANCIAL_FMT"),
+    ("General", "GENERAL"),
+    ("0", "INTEGER_FMT"),
+    ("00000", "INTEGER_FMT"),
+])
+def test_what_a_number_format_says(code: str, kind: str) -> None:
+    """A language tag such as [$-409] made a date an amount, and a % in quotes made an amount a percent."""
+    from anonymizit.engines.sheet_classify import NumberFormatKind, classify_format_code
+
+    assert classify_format_code(164, code) == NumberFormatKind[kind]
