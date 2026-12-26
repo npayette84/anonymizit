@@ -1239,8 +1239,8 @@ def run(
         gone_areas: dict[str, list[tuple[int, int, int, int]]] = {}
         for member, areas, _, _ in gone_tables.values():
             gone_areas.setdefault(member, []).extend(areas)
-        names = set().union(*(_group_names(zf_in.read(c), [zf_in.read(n) for n, found in gone_tables.items() if found[2] == c]) for c in gone_caches))
-        labels = _GroupLabels(names, shared_strings)
+        group_names = set().union(*(_group_names(zf_in.read(c), [zf_in.read(n) for n, found in gone_tables.items() if found[2] == c]) for c in gone_caches))
+        labels = _GroupLabels(group_names, shared_strings)
 
         # 7. Stream-write sanitized ZIP archive.
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf_out:

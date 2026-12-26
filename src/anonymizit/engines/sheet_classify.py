@@ -43,7 +43,7 @@ _BUILTIN_INTEGER_IDS = frozenset({1})
 _NO_CODE_RE = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]')
 _LOCALE_TAG_RE = re.compile(r"\[\$-[^\]]*\]")
 _ELAPSED_RE = re.compile(r"\[(?:h+|m+|s+)\]", re.IGNORECASE)
-_DATE_ONLY_RE = re.compile(r"[ymdhs/\-.,:;@\s]*[ymdhs][ymdhs/\-.,:;@\s]*", re.IGNORECASE)
+_DATE_ONLY_RE = re.compile(r"[ymdhsegb/\-.,:;@\s]*[ymdhsegb][ymdhsegb/\-.,:;@\s]*", re.IGNORECASE)
 _AM_PM_RE = re.compile(r"am/pm|a/p|(?<=s)\.0+", re.IGNORECASE)
 
 # Sensitive identifier columns pseudonymized 1-to-1 across all sheets and PivotCaches.

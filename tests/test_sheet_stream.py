@@ -510,7 +510,9 @@ def _build_charted_xlsx(path: Path) -> None:
 def test_charts_and_sheet_names_are_cleaned(tmp_path: Path, mode: str) -> None:
     src, dst = tmp_path / "in.xlsx", tmp_path / "out.xlsx"
     _build_charted_xlsx(src)
-    anonymize(src, dst, numbers=mode, known_names=["Zentrix", "Marlow"], find_names=False, ocr=False)
+    result = anonymize(src, dst, numbers=mode, known_names=["Zentrix", "Marlow"], find_names=False, ocr=False)
+    assert any(line.startswith("Charts have no saved copy of their cells") for line in result.report.to_review)
+    assert any(line.startswith("Uniform scaling multiplies") for line in result.report.limits) is (mode == "scale")
 
     with zipfile.ZipFile(dst) as zf:
         held = {name: zf.read(name).decode("utf-8", "replace") for name in zf.namelist()}
@@ -687,6 +689,9 @@ def test_every_number_of_one_length_in_use(ids: range) -> None:
     ("[h]:mm", "DATE"),
     ("mm:ss.0", "DATE"),
     ("m/d/yyyy;@", "DATE"),
+    ('[$-411]ggge"年"m"月"d"日"', "DATE"),
+    ("[$-404]e/m/d", "DATE"),
+    ("0.00E+00", "FINANCIAL_FMT"),
     ('#,##0.00" (100%)"', "FINANCIAL_FMT"),
     ("0.00%", "PERCENT"),
     ("0 [$kr-41D]", "FINANCIAL_FMT"),
