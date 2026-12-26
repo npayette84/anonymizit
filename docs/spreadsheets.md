@@ -28,7 +28,7 @@ If you also want profits and balances to stay the same, use `--gaps all`. The re
 By default (`--numbers shift`), Anonymizit moves amounts by adding shifts so differences stay exact. For accounting ledgers that need **debits equal to credits**, reconciliation zeros, or ratios to stay intact — or for very large `.xlsx`/`.xlsm` workbooks with more than 40 MB of XML — use `--numbers scale` (or `--numbers jitter` for independent per-cell multipliers):
 
 ```bash
-anonymizit control-report.xlsx -o out/control-report.xlsx --numbers scale --seed 42
+anonymizit control-report.xlsx -o out/control-report.xlsx --numbers scale
 ```
 
 - **`--numbers scale`:** multiplies every financial figure and PivotCache number by one workbook-wide random factor, keeping `Debits == Credits`, subtotals, and ratios exact while streaming worksheet and PivotCache XML in 4 MB chunks.
@@ -41,7 +41,7 @@ anonymizit control-report.xlsx -o out/control-report.xlsx --numbers scale --seed
 - **Charts and text boxes:** streaming mode takes out their saved copies of cells. Excel reads the cells again when it opens the file. Until then, a preview or another program can show an empty chart.
 - **Sheet names:** a name in the name of a sheet is replaced, also in the formulas, links, rules, charts and pivot tables that point to the sheet.
 - **Numbers that stay:** streaming mode changes a whole number only when its heading or its format says it is an amount or an ID. The report lists the columns where numbers stayed for lack of either. Columns whose heading says date, count, rate or the like are not listed.
-- **Streaming limits:** comments, external links, slicers, and custom XML are stripped and unreviewed images are covered as usual. Embedded data models (`xl/model/`) are refused, and macros in streaming mode require `--macros remove`.
+- **Streaming limits:** streaming keeps the same kinds of parts as the other mode, so comments, external links, slicers, custom XML, ink and printer settings are stripped and unreviewed images are covered as usual. Pivot caches move like the columns they copy, and the report lists the fields whose numbers stayed by their place. Embedded data models (`xl/model/`) are refused, and macros in streaming mode require `--macros remove`.
 
 > [!WARNING]
 > The differences that stay exact are real numbers. Someone who knows one real amount in a table can use them to work out the others. When a difference is the same share of every amount, such as a 3% raise for everyone, the difference alone gives the amounts away. The report warns you about this. Uniform scaling (`--numbers scale`) has the same ratio tradeoff: knowing one real figure reveals the workbook scale factor.

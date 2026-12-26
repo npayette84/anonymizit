@@ -866,7 +866,7 @@ def test_a_chart_gives_away_the_factor(tmp_path, mode):
     sheet.insert_chart("D2", chart)
     sheet.insert_textbox("D20", "6200", {"textlink": "=Data!$B$3"})
     book.close()
-    held = parts(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=mode, seed=3, find_names=False, ocr=False).output)
+    held = parts(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=mode, find_names=False, ocr=False).output)
     for name, data in held.items():
         if name.startswith(("xl/charts/", "xl/drawings/", "xl/worksheets/")):
             assert not re.search(rb">(?:5100|6200|7300)(?:\.0)?<|val=\"(?:5100|7300)", data), name
@@ -882,5 +882,92 @@ def test_a_page_header_and_a_typed_insurance_number_stayed(tmp_path, mode):
     sheet.write_row(1, 0, [123456782, 5100])
     sheet.set_header("&CZentrix confidential")
     book.close()
-    held = parts(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=mode, seed=3, known_names=["Zentrix"], find_names=False, ocr=False).output)
+    held = parts(anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=mode, known_names=["Zentrix"], find_names=False, ocr=False).output)
     assert not any(b"Zentrix" in data or b"123456782" in data for data in held.values())
+
+
+R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def _add_parts(path, parts_to_add, types, sheet=None):
+    """Rewrite an xlsxwriter file with more parts in it, the way Excel writes them."""
+    held = parts(path)
+    for name, kind in types.items():
+        entry = f'<Default Extension="{name}" ContentType="{kind}"/>' if "/" not in name else f'<Override PartName="/{name}" ContentType="{kind}"/>'
+        held["[Content_Types].xml"] = held["[Content_Types].xml"].replace(b"</Types>", entry.encode() + b"</Types>")
+    held.update(parts_to_add)
+    if sheet:
+        held["xl/worksheets/sheet1.xml"] = sheet(held["xl/worksheets/sheet1.xml"])
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in held.items():
+            z.writestr(name, data)
+
+
+@pytest.mark.parametrize("mode", ["scale", "jitter"])
+def test_a_pivot_cache_keeps_amounts_whose_heading_says_nothing(tmp_path, mode):
+    """Only the format says these are amounts. The cells moved, and the copies in the pivot cache were the real ones."""
+    path = tmp_path / "in.xlsx"
+    book = xlsxwriter.Workbook(path)
+    sheet = book.add_worksheet("Data")
+    money = book.add_format({"num_format": "#,##0"})
+    sheet.write_row(0, 0, ["Item", "Jan", "Net", "Widgets"])
+    for row, (item, jan, net, widgets) in enumerate([("a", 5100, 51.25, 4321), ("b", 6200, 62.75, 8765)], 1):
+        sheet.write(row, 0, item)
+        sheet.write(row, 1, jan, money)
+        sheet.write_row(row, 2, [net, widgets])
+    book.close()
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    pivot = "application/vnd.openxmlformats-officedocument.spreadsheetml."
+    _add_parts(path, {
+        "xl/pivotCache/pivotCacheDefinition1.xml": f'''<pivotCacheDefinition xmlns="{main}" xmlns:r="{R_NS}" r:id="rId1"><cacheSource type="worksheet"><worksheetSource ref="A1:D3" sheet="Data"/></cacheSource><cacheFields count="4">
+<cacheField name="Item"><sharedItems><s v="a"/><s v="b"/></sharedItems></cacheField>
+<cacheField name="Jan"><sharedItems containsNumber="1" containsInteger="1" minValue="5100" maxValue="6200"><n v="5100"/><n v="6200"/></sharedItems></cacheField>
+<cacheField name="Net"><sharedItems containsNumber="1" minValue="51.25" maxValue="62.75"/></cacheField>
+<cacheField name="Widgets"><sharedItems containsNumber="1" containsInteger="1" minValue="4321" maxValue="8765"/></cacheField></cacheFields></pivotCacheDefinition>'''.encode(),
+        "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels": f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{R_NS}/pivotCacheRecords" Target="pivotCacheRecords1.xml"/></Relationships>'.encode(),
+        "xl/pivotCache/pivotCacheRecords1.xml": f'<pivotCacheRecords xmlns="{main}" count="2"><r><x v="0"/><x v="0"/><n v="51.25"/><n v="4321"/></r><r><x v="1"/><x v="1"/><n v="62.75"/><n v="8765"/></r></pivotCacheRecords>'.encode(),
+    }, {"xl/pivotCache/pivotCacheDefinition1.xml": pivot + "pivotCacheDefinition+xml", "xl/pivotCache/pivotCacheRecords1.xml": pivot + "pivotCacheRecords+xml"})
+    result = anonymize(path, tmp_path / "out.xlsx", numbers=mode, find_names=False, ocr=False)
+    held = parts(result.output)
+    cache = held["xl/pivotCache/pivotCacheDefinition1.xml"] + held["xl/pivotCache/pivotCacheRecords1.xml"]
+    assert not re.search(rb'"(?:5100|6200|51\.25|62\.75)"', cache)
+    assert re.findall(rb'"(?:4321|8765)"', cache)  # the cells of this column stay too
+    cells = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output)["Data"].iter_rows(min_row=2)]
+    if mode == "scale":  # one factor: the copies moved exactly like their cells
+        definition = held["xl/pivotCache/pivotCacheDefinition1.xml"]
+        assert [float(v) for v in re.findall(rb'<n v="([^"]+)"', definition)] == pytest.approx([cells[0][1], cells[1][1]])
+        assert float(re.findall(rb'maxValue="([^"]+)"', definition)[1]) == pytest.approx(cells[1][2])
+    [line] = [line for line in result.report.to_review if line.startswith("Numbers that are still the real ones")]
+    assert "PivotCache1 field 4" in line and "PivotCache1 field 2" not in line and "Widgets" not in line
+
+
+def test_parts_of_unknown_kinds_were_copied(tmp_path):
+    """SmartArt, ink, printer settings and the names in a pivot table were written as they were."""
+    path = tmp_path / "in.xlsx"
+    book = xlsxwriter.Workbook(path)
+    sheet = book.add_worksheet("Data")
+    sheet.write_row(0, 0, ["Item", "Amount"])
+    sheet.set_landscape()
+    book.close()
+    office = "application/vnd.openxmlformats-officedocument."
+    _add_parts(path, {
+        "xl/diagrams/data1.xml": b'<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt modelId="1"><dgm:t><a:bodyPr/><a:p><a:r><a:t>Zentrix Payroll</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>',
+        "xl/ink/ink1.xml": b"<inkml:ink xmlns:inkml='http://www.w3.org/2003/InkML'><inkml:annotation>Zentrix</inkml:annotation></inkml:ink>",
+        "xl/printerSettings/printerSettings1.bin": b"\\\\ZENTRIX-SRV\\Payroll printer",
+        "xl/worksheets/_rels/sheet1.xml.rels": f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="{R_NS}/printerSettings" Target="../printerSettings/printerSettings1.bin"/></Relationships>'.encode(),
+        "xl/pivotTables/pivotTable1.xml": b'<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="PivotTable1" dataCaption="Values" grandTotalCaption="Zentrix total"><pivotFields count="1"><pivotField><items count="1"><item n="Zentrix" x="0"/></items></pivotField></pivotFields><pivotTableStyleInfo name="PivotStyleLight16"/></pivotTableDefinition>',
+    }, {
+        "xl/diagrams/data1.xml": office + "drawingml.diagramData+xml",
+        "xl/ink/ink1.xml": "application/inkml+xml",
+        "bin": office + "spreadsheetml.printerSettings",
+        "xl/pivotTables/pivotTable1.xml": office + "spreadsheetml.pivotTable+xml",
+    }, sheet=lambda xml: re.sub(rb"<pageSetup ([^>]*)/>", rb'<pageSetup \1 r:id="rId9"/>', xml))
+    result = anonymize(path, tmp_path / "out.xlsx", numbers="scale", known_names=["Zentrix"], find_names=False, ocr=False)
+    held = parts(result.output)
+    assert not any(b"Zentrix" in data or b"ZENTRIX" in data for data in held.values())
+    assert "xl/ink/ink1.xml" not in held and "xl/printerSettings/printerSettings1.bin" not in held
+    assert b'name="PivotStyleLight16"' in held["xl/pivotTables/pivotTable1.xml"] and "Handwriting" in result.report.hidden_parts
+    # Nothing points to a part that is gone, so that Excel opens the file without repairing it.
+    assert b"r:id=" not in held["xl/worksheets/sheet1.xml"] and b"printerSettings" not in held["xl/worksheets/_rels/sheet1.xml.rels"]
+    assert b"/xl/ink/" not in held["[Content_Types].xml"]
+    openpyxl.load_workbook(result.output)

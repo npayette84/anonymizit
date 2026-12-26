@@ -457,16 +457,17 @@ class IDPseudonymizer:
         hi = (10**digits) - 1
         span = hi - lo + 1
 
-        attempt = 0
-        while True:
-            digest = hashlib.sha256(f"{self._salt}:ID:{abs_val}:{attempt}".encode()).digest()
-            candidate = lo + (int.from_bytes(digest[:8], "big") % span)
-            signed_cand = sign * candidate
-            if (signed_cand != value or span <= 1) and signed_cand not in self._used:
-                self._map[value] = signed_cand
-                self._used.add(signed_cand)
-                return signed_cand
-            attempt += 1
+        digest = hashlib.sha256(f"{self._salt}:ID:{abs_val}".encode()).digest()
+        start = int.from_bytes(digest[:8], "big") % span
+        new = value  # when every other number of its length is taken
+        for step in range(span):
+            candidate = sign * (lo + (start + step) % span)
+            if candidate != value and candidate not in self._used:
+                new = candidate
+                break
+        self._map[value] = new
+        self._used.add(new)
+        return new
 
 
 # --- Formula string-literal sync & hardcoded constant detection ---

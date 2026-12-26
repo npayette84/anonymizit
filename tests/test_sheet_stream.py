@@ -47,6 +47,10 @@ def _build_accounting_xlsx(path: Path, *, with_macros: bool = False, with_model:
   <Override PartName="/xl/calcChain.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"/>
   <Override PartName="/xl/comments1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/>
   <Override PartName="/xl/externalLinks/externalLink1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"/>
+  <Override PartName="/xl/pivotCache/pivotCacheDefinition1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml"/>
+  <Override PartName="/xl/pivotCache/pivotCacheRecords1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml"/>
+  <Override PartName="/xl/persons/person.xml" ContentType="application/vnd.ms-excel.person+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
 </Types>"""
 
     wb_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -261,15 +265,15 @@ def test_scale_mode_preserves_balance_formulas_and_security(tmp_path: Path) -> N
 
     res1 = anonymize(
         src, dst1,
-        numbers="scale", seed=42, known_names=["Boreal Freight Inc. | Boreal"],
+        numbers="scale", known_names=["Boreal Freight Inc. | Boreal"],
         find_names=False, ocr=False,
     )
     anonymize(
         src, dst2,
-        numbers="scale", seed=42, known_names=["Boreal Freight Inc. | Boreal"],
+        numbers="scale", known_names=["Boreal Freight Inc. | Boreal"],
         find_names=False, ocr=False,
     )
-    # Deterministic output with fixed seed and zeroed ZIP timestamps.
+    # Deterministic output with zeroed ZIP timestamps.
     assert dst1.read_bytes() == dst2.read_bytes()
     assert res1.report.replaced["NUMBER_MOVED"] == 2
     assert res1.report.replaced["REFERENCE"] == 2
@@ -343,7 +347,7 @@ def test_jitter_mode_scales_cells_independently(tmp_path: Path) -> None:
     dst = tmp_path / "out.xlsx"
     _build_accounting_xlsx(src)
 
-    anonymize(src, dst, numbers="jitter", seed=123, find_names=False, ocr=False)
+    anonymize(src, dst, numbers="jitter", find_names=False, ocr=False)
     with zipfile.ZipFile(dst, "r") as zf:
         root = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
         cells = {c.attrib["r"]: c for c in root.findall(f".//{{{NS_MAIN}}}c")}
@@ -358,7 +362,7 @@ def test_erp_four_digit_co_code_and_gl_vlookup_consistency(tmp_path: Path, mode:
     dst = tmp_path / f"gl_{mode}.xlsx"
     _build_gl_vlookup_xlsx(src)
 
-    anonymize(src, dst, numbers=mode, seed=99, find_names=False, ocr=False)
+    anonymize(src, dst, numbers=mode, find_names=False, ocr=False)
     with zipfile.ZipFile(dst, "r") as zf:
         c1 = {c.attrib["r"]: c for c in ET.fromstring(zf.read("xl/worksheets/sheet1.xml")).findall(f".//{{{NS_MAIN}}}c")}
         c2 = {c.attrib["r"]: c for c in ET.fromstring(zf.read("xl/worksheets/sheet2.xml")).findall(f".//{{{NS_MAIN}}}c")}
@@ -381,7 +385,7 @@ def test_streaming_keep_picture_and_review_folder(tmp_path: Path) -> None:
 
     res = anonymize(
         src, dst,
-        numbers="scale", seed=11, keep_pictures={picture_id(img_bytes)},
+        numbers="scale", keep_pictures={picture_id(img_bytes)},
         review_folder=review, find_names=False, ocr=False,
     )
     assert res.report.pictures_kept == ["xl/media/image1.png"]
@@ -415,7 +419,7 @@ def test_large_xml_auto_routes_to_streaming_mode(tmp_path: Path, monkeypatch: py
     _build_accounting_xlsx(src)
 
     monkeypatch.setattr(sheet_stream, "MAX_XML", 100)
-    res = anonymize(src, dst, numbers="shift", seed=42, find_names=False, ocr=False)
+    res = anonymize(src, dst, numbers="shift", find_names=False, ocr=False)
     assert any("streaming mode" in line for line in res.report.limits)
     with zipfile.ZipFile(dst, "r") as zf:
         cells = {c.attrib["r"]: c for c in ET.fromstring(zf.read("xl/worksheets/sheet1.xml")).findall(f".//{{{NS_MAIN}}}c")}
@@ -424,12 +428,12 @@ def test_large_xml_auto_routes_to_streaming_mode(tmp_path: Path, monkeypatch: py
         assert e2 + e3 == pytest.approx(0.0, abs=1e-5)
 
 
-def test_cli_numbers_and_seed_flags(tmp_path: Path) -> None:
+def test_cli_numbers_flag(tmp_path: Path) -> None:
     src = tmp_path / "cli_src.xlsx"
     dst = tmp_path / "cli_out.xlsx"
     _build_accounting_xlsx(src)
 
-    code = cli_main([str(src), "-o", str(dst), "--numbers", "scale", "--seed", "7", "--no-models"])
+    code = cli_main([str(src), "-o", str(dst), "--numbers", "scale", "--no-models"])
     assert code == 0
     assert dst.is_file()
     with zipfile.ZipFile(dst, "r") as zf:
@@ -482,7 +486,7 @@ def _build_charted_xlsx(path: Path) -> None:
 def test_charts_and_sheet_names_are_cleaned(tmp_path: Path, mode: str) -> None:
     src, dst = tmp_path / "in.xlsx", tmp_path / "out.xlsx"
     _build_charted_xlsx(src)
-    anonymize(src, dst, numbers=mode, seed=5, known_names=["Zentrix", "Marlow"], find_names=False, ocr=False)
+    anonymize(src, dst, numbers=mode, known_names=["Zentrix", "Marlow"], find_names=False, ocr=False)
 
     with zipfile.ZipFile(dst) as zf:
         held = {name: zf.read(name).decode("utf-8", "replace") for name in zf.namelist()}
@@ -511,7 +515,7 @@ def test_two_sheets_of_one_name_stay_apart(tmp_path: Path) -> None:
         book.add_worksheet(name).write("A1", 1)
     book.get_worksheet_by_name("Total").write_formula("A1", "=Zentrix!A1+'Zentrix Corp'!A1+SUM('Zentrix:Zentrix Corp'!A1)")
     book.close()
-    anonymize(src, dst, numbers="scale", seed=5, known_names=["Zentrix Corp | Zentrix"], find_names=False, ocr=False)
+    anonymize(src, dst, numbers="scale", known_names=["Zentrix Corp | Zentrix"], find_names=False, ocr=False)
     book = openpyxl.load_workbook(dst)
     one, two, _ = book.sheetnames
     assert one != two and "Zentrix" not in one + two
@@ -521,7 +525,7 @@ def test_two_sheets_of_one_name_stay_apart(tmp_path: Path) -> None:
 def test_whole_numbers_that_stay_are_reported(tmp_path: Path) -> None:
     src = tmp_path / "in.xlsx"
     _build_charted_xlsx(src)
-    report = anonymize(src, tmp_path / "out.xlsx", numbers="scale", seed=5, known_names=["Zentrix", "Marlow"], find_names=False, ocr=False).report
+    report = anonymize(src, tmp_path / "out.xlsx", numbers="scale", known_names=["Zentrix", "Marlow"], find_names=False, ocr=False).report
     [line] = [line for line in report.to_review if line.startswith("Numbers that are still the real ones")]
     assert "Sheet1!C (2)" in line
     assert not any(place in line for place in ("Sheet1!B", "Sheet1!D", "Sheet1!E"))  # scaled, said to be a count, a date
@@ -585,7 +589,7 @@ def _build_ids_xlsx(path: Path) -> None:
 @pytest.mark.parametrize("mode", ["scale", "jitter"])
 def test_id_numbers_stored_as_numbers_are_replaced(tmp_path: Path, mode: str) -> None:
     _build_ids_xlsx(tmp_path / "in.xlsx")
-    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=mode, seed=5, find_names=False, ocr=False)
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=mode, find_names=False, ocr=False)
     with zipfile.ZipFile(result.output) as zf:
         for name in zf.namelist():
             for real in (b"123456782", b"123456790", b"234567897", b"5145550199", b"70112", b"8812"):
@@ -620,8 +624,9 @@ def test_id_numbers_in_a_pivot_cache_are_replaced() -> None:
     settings = Settings(find_names=False)
     ids = IDPseudonymizer("salt")
     raw = b'<pivotCacheDefinition><cacheFields><cacheField name="SIN"><sharedItems minValue="123456782" maxValue="123456782"><n v="123456782"/></sharedItems></cacheField></cacheFields></pivotCacheDefinition>'
+    numbers = sheet_stream._PivotNumbers(ids, settings, sheet_stream.random.Random(1), 1.5, Counter(), Counter())
     new, _ = sheet_stream._patch_pivot_cache_definition(
-        raw, HeaderClassifier(), sheet_stream._FinderTextAdapter(Finder(settings), Report()), ids, settings, "scale", sheet_stream.random.Random(1), 1.5, Counter())
+        raw, HeaderClassifier(), sheet_stream._FinderTextAdapter(Finder(settings), Report()), numbers, settings, None, "PivotCache1")
     assert b"123456782" not in new and new.count(str(ids.pseudonymize_int(123456782)).encode()) == 3
 
 
@@ -633,7 +638,7 @@ def test_a_title_does_not_hide_the_heading_of_an_id_column(tmp_path: Path, title
     for row, values in enumerate([["SIN", "Amount"], [123456782, 100], [123456790, 200]], 2):
         sheet.write_row(row, 0, values)
     book.close()
-    out = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", seed=5, find_names=False, ocr=False).output
+    out = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", find_names=False, ocr=False).output
     rows = [[cell.value for cell in row] for row in openpyxl.load_workbook(out).worksheets[0].iter_rows(min_row=4)]
     assert 123456782 not in rows[0] and rows[1][1] == pytest.approx(2 * rows[0][1])
     factor = rows[0][1] / 100
@@ -647,3 +652,15 @@ def test_which_headings_stand_over_ids() -> None:
     assert [floor(head) for head in ("SIN", "S.S.N. / SIN #", "Numéro d'assurance sociale", "NAS", "Manager", "Co Code")] == [1] * 6
     assert [floor(head) for head in ("Phone", "Employee #", "Passport number", "No", "Invoice number")] == [10_000] * 5
     assert [floor(head) for head in ("Social security", "Department budget", "Amount", "Contact count", "Units", "Year", "Widgets", "")] == [None] * 8
+
+
+@pytest.mark.parametrize("ids", [range(1, 10), range(10, 100)])
+def test_every_number_of_one_length_in_use(ids: range) -> None:
+    """When every number of a length is an ID, the last one can find only itself free. It used to look for another forever."""
+    from anonymizit.engines.sheet_classify import IDPseudonymizer
+
+    for salt in range(60):
+        pseudonymizer = IDPseudonymizer(str(salt))
+        new = [pseudonymizer.pseudonymize_int(value) for value in ids]
+        assert sorted(new) == list(ids)  # one to one, and of the same length
+        assert all(n != old for n, old in zip(new[:-1], ids[:-1], strict=True))  # only the last can be left without another

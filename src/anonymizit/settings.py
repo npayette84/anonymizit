@@ -30,8 +30,6 @@ class Settings:
     # Workbooks. "shift" moves numbers by additive shifts (keeps gaps exact), "scale" multiplies all financial figures by one
     # workbook-wide factor (keeps debits == credits and ratios intact, streams large workbooks), "jitter" scales each cell independently.
     numbers: str = "shift"
-    # Optional integer seed for reproducible workbook randomization (defaults to a hash of the workbook).
-    seed: int | None = None
     # Workbooks with macros. "clean" keeps the macros and takes names, passwords, paths and amounts out of them.
     # "remove" takes the macros out and writes an .xlsx file.
     macros: str = "clean"

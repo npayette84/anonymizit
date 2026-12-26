@@ -449,8 +449,7 @@ def run(source: Path, target: Path, finder: Finder, settings: Settings, report: 
     if macros:
         macros.rename(texts)
 
-    run_seed = seed or (hashlib.sha256(str(settings.seed).encode()).digest() if settings.seed is not None else _seed(package))
-    planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", run_seed)
+    planner = Planner(workbook.book, workbook.shapes, settings.gaps == "all", seed or _seed(package))
     codes = _codes(workbook, texts)
     texts.renumber(_new_codes(set(codes.values()), planner))
     if settings.hide_details:

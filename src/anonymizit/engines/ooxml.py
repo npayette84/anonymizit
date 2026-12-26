@@ -316,7 +316,16 @@ def is_picture(package: Package, name: str) -> bool:
 
 # Parts that hold nothing a reader misses: Excel makes them again.
 _REMADE = re.compile(r"calcChain|printerSettings", re.I)
+UNKNOWN_PARTS = "{} parts of the file are of a kind nobody here knows how to clean. They were taken out: check that nothing you need is gone."
 _MAIN = {".docx": f"{{{W}}}document", ".pptx": f"{{{P}}}presentation", ".xlsx": f"{{{S}}}workbook", ".xlsm": f"{{{S}}}workbook"}
+
+
+def tell_gone(report: Report, name: str, kind: str) -> int:
+    """Say in the report what a part that was taken out held. 1 for a part of a kind nobody here knows."""
+    what = next((line for pattern, line in _GONE if pattern.search(name) or pattern.search(kind)), None)
+    if what:
+        report.add(report.hidden_parts, what)
+    return 0 if what or _REMADE.search(name) else 1
 
 
 def open_clean(source: Path, extension: str, report: Report) -> Package:
@@ -342,13 +351,9 @@ def open_clean(source: Path, extension: str, report: Report) -> Package:
         package.remove_part(name)
         if kind == MACROS and name.casefold().endswith("vbaproject.bin"):
             continue
-        what = next((line for pattern, line in _GONE if pattern.search(name) or pattern.search(kind)), None)
-        if what:
-            report.add(report.hidden_parts, what)
-        elif not _REMADE.search(name):
-            unknown += 1
+        unknown += tell_gone(report, name, kind)
     if unknown:
-        report.add(report.to_review, f"{unknown} parts of the file are of a kind nobody here knows how to clean. They were taken out: check that nothing you need is gone.")
+        report.add(report.to_review, UNKNOWN_PARTS.format(unknown))
     package.read_all()
     # A film can hide behind any name. A film that is only linked to is an address, and addresses are removed later.
     if any(link_kind(rel) in _REFUSED_LINKS and rel.get("TargetMode") != "External" for _, _, rel in package.relationships()):
