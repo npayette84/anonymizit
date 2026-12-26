@@ -491,6 +491,33 @@ def _patch_shared_strings(
     return _SI_RE.sub(_replace_si, text).encode("utf-8")
 
 
+class _GroupLabels:
+    """The names of the groups of pivot tables that went, which are numbers and dates of the cells: "2023", "1000-1999", "2023 Total".
+
+    Only the shared texts that hold one are followed. Such a text goes from the list unless a cell outside those tables uses it."""
+
+    def __init__(self, names: set[str], shared_strings: list[str]) -> None:
+        words = "|".join(rf"(?<!\w){re.escape(name)}(?!\w)" for name in sorted(names, key=len, reverse=True))
+        self._re = re.compile(words) if names else None
+        self.candidates = {index for index, text in enumerate(shared_strings) if self.holds(text)}
+        self.outside: set[int] = set()
+
+    def holds(self, text: str) -> bool:
+        return bool(self._re and self._re.search(text))
+
+
+def _group_names(cache_xml: bytes, tables: list[bytes]) -> set[str]:
+    """The names with a digit of the groups of a pivot cache, and those that somebody gave them in its pivot tables."""
+    root = parse(cache_xml)
+    grouped = [field.find(f"{{{S}}}fieldGroup/{{{S}}}groupItems") is not None for field in root.iter(f"{{{S}}}cacheField")]
+    names = {item.get("v", "") for items in root.iter(f"{{{S}}}groupItems") for item in items}
+    for table in tables:
+        for number, field in enumerate(parse(table).iter(f"{{{S}}}pivotField")):
+            if number < len(grouped) and grouped[number]:
+                names |= {item.get("n") for item in field.iter(f"{{{S}}}item") if item.get("n")}
+    return {name for name in names if re.search(r"\d", name)}
+
+
 def _patch_worksheet_stream(
     zf_in: zipfile.ZipFile,
     zf_out: zipfile.ZipFile,
@@ -515,7 +542,7 @@ def _patch_worksheet_stream(
     shared_strings: list[str],
     pivot_areas: list[tuple[int, int, int, int]],
     gone_areas: list[tuple[int, int, int, int]],
-    blanked: set[int],
+    labels: _GroupLabels,
     dead: set[str],
 ) -> None:
     changed_text_map = adapter.changed_mapping
@@ -560,10 +587,10 @@ def _patch_worksheet_stream(
             vm, rm = _VALUE_TAG_RE.search(body), _ATTR_R_RE.search(attrs)
             if vm and rm and vm.group(1).isdigit() and int(vm.group(1)) < len(shared_strings):
                 beside = (rm.group(2), shared_strings[int(vm.group(1))])
-                # A pivot table that went names its groups after the numbers and dates of its cells: "1000-1999", "<1/1/2023".
-                if _inside(gone_areas, rm) and re.search(r"\d", beside[1]):
-                    blanked.add(int(vm.group(1)))
-                    return f"<c{_ATTR_T_RE.sub('', attrs)}></c>"
+                if int(vm.group(1)) in labels.candidates:
+                    if _inside(gone_areas, rm):
+                        return f"<c{_ATTR_T_RE.sub('', attrs)}></c>"
+                    labels.outside.add(int(vm.group(1)))
         if cell_type in ("s", "b", "e"):
             return m.group(0)
 
@@ -577,7 +604,7 @@ def _patch_worksheet_stream(
             is_pii = is_data_row and (crole == ColumnRole.PII_TEXT or (hide_details and crole == ColumnRole.PSEUDONYM_ID))
             kind = "REFERENCE" if crole == ColumnRole.PSEUDONYM_ID else header_classifier.pii_kind(col_headers.get(col, ""))
             full_text = "".join(_xml_unescape(im.group(2)) for im in _INLINE_T_RE.finditer(body))
-            if _inside(gone_areas, rm) and re.search(r"\d", full_text):
+            if _inside(gone_areas, rm) and labels.holds(full_text):
                 return f"<c{_ATTR_T_RE.sub('', attrs)}></c>"
             if full_text:
                 beside = (str(row_num), full_text)
@@ -1164,14 +1191,16 @@ def run(
             pivot_areas.setdefault(member, []).extend(areas)
         # A pivot table that cannot stay consistent without its numbers goes with its cache, and its cells stay as ordinary cells.
         gone_tables = {n: found for n, found in pivot_tables.items() if found[2] in pivot_caches and pivot_caches[found[2]] is None}
-        for part in [*(n for n, cache in pivot_caches.items() if cache is None), *gone_tables]:
+        gone_caches = [n for n, cache in pivot_caches.items() if cache is None]
+        for part in [*gone_caches, *gone_tables]:
             dropped_parts |= {part, Package.rels_name(part)}
         pivot_caches = {n: cache for n, cache in pivot_caches.items() if cache is not None}
         pivot_tables = {n: found for n, found in pivot_tables.items() if n not in gone_tables}
         gone_areas: dict[str, list[tuple[int, int, int, int]]] = {}
         for member, areas, _, _ in gone_tables.values():
             gone_areas.setdefault(member, []).extend(areas)
-        blanked: set[int] = set()
+        names = set().union(*(_group_names(zf_in.read(c), [zf_in.read(n) for n, found in gone_tables.items() if found[2] == c]) for c in gone_caches))
+        labels = _GroupLabels(names, shared_strings)
 
         # 7. Stream-write sanitized ZIP archive.
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf_out:
@@ -1204,7 +1233,7 @@ def run(
                         zf_in, zf_out, info, sname, col_roles, col_headers, header_row_by_col,
                         style_classifier, header_classifier, adapter, id_pseudonymizer,
                         settings, mode, rng, uniform_factor, counters, hardcoded_places, sheet_names, kept_numbers, id_floors, shared_strings,
-                        pivot_areas.get(fname, []), gone_areas.get(fname, []), blanked, _dead_links(zf_in, fname, dropped_parts),
+                        pivot_areas.get(fname, []), gone_areas.get(fname, []), labels, _dead_links(zf_in, fname, dropped_parts),
                     )
                     continue
                 if types[fname].lower().startswith("image/"):
@@ -1228,8 +1257,8 @@ def run(
                     continue
                 _write_entry(zf_out, fname, zf_in.read(fname))
             if patched_shared_strings is not None:
-                number = itertools.count()
-                texts = _SI_RE.sub(lambda m: "<si><t></t></si>" if next(number) in blanked else m[0], patched_shared_strings.decode("utf-8"))
+                number, gone = itertools.count(), labels.candidates - labels.outside
+                texts = _SI_RE.sub(lambda m: "<si><t></t></si>" if next(number) in gone else m[0], patched_shared_strings.decode("utf-8"))
                 _write_entry(zf_out, "xl/sharedStrings.xml", texts.encode("utf-8"))
 
     review.save()

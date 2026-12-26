@@ -1148,3 +1148,38 @@ def test_a_pivot_table_grouped_by_ranges(tmp_path, mode, grouped):
         assert "Jan" in openpyxl.load_workbook(result.output)["Report"]["A5"].value  # a name without a number stays
     [line] = [line for line in result.report.to_review if line.startswith("These pivot tables are ordinary cells now")]
     assert "Sheet2!A4" in line and "Sheet2!M4" not in line and "build them again" in line
+
+
+def _as_inline(*places):
+    """The same texts written in their cells instead of in the shared list."""
+    def change(held):
+        strings = [html.unescape(m) for m in re.findall(r"<si><t[^>]*>([^<]*)</t></si>", held["xl/sharedStrings.xml"].decode())]
+        for place in places:
+            held["xl/worksheets/sheet2.xml"] = re.sub(
+                rf'<c r="({place})"([^>]*?) t="s"([^>]*)><v>(\d+)</v></c>'.encode(),
+                lambda m: f'<c r="{m[1].decode()}"{m[2].decode()} t="inlineStr"{m[3].decode()}><is><t>{strings[int(m[4])]}</t></is></c>'.encode(),
+                held["xl/worksheets/sheet2.xml"],
+            )
+    return change
+
+
+@pytest.mark.parametrize("written", ["shared", "inline"])
+def test_names_of_groups_of_a_pivot_table_that_went(tmp_path, written):
+    """The names of its groups went from its cells, and with them every text with a digit in it: the same text in the cells of
+    its source, in another pivot table and anywhere else was emptied too, because Excel keeps each text once."""
+    caps = ["<1/9/2024", "2024", "2025", ">3/1/2025"]
+    table = [["Day", "Shop 2", "Sales"], *([45300 + 40 * i, ["Store 12", "Store 7"][i % 2], 1000 + 137 * i] for i in range(10))]
+    years = Made("Day", caps, lambda n: str(_day(n).year), '<rangePr groupBy="years" startDate="2024-01-09T00:00:00" endDate="2025-03-01T00:00:00"/>')
+    pivots = (Pivot(["Years", "Shop 2"], [("Sales", "sum")], made={"Years": years}, layout="outline"), Pivot(["Shop 2"], [("Sales", "sum")], at=(3, 12)))
+    beside = {"A30": "2024", "H2": "Store 12", "A9": "2024 Total"}  # A9 is in the table, as Excel writes the total of a group
+    change = _as_inline("A5", "A8", "A9", "A30") if written == "inline" else None
+    path = make(tmp_path / "in.xlsx", table, *pivots, looks={0: "yyyy-mm-dd"}, beside=beside, change=change)
+    out = anonymize(path, tmp_path / "out.xlsx", numbers="scale", find_names=False, ocr=False).output
+    book = openpyxl.load_workbook(out)
+    report, data = book["Report"], book["Data"]
+    assert [report[place].value for place in ("A5", "A8", "A9")] == [None, None, None]  # "2024", "2025", "2024 Total" went
+    assert (report["A30"].value, report["H2"].value, report["B4"].value) == ("2024", "Store 12", "Shop 2")  # outside, and a heading
+    assert (report["B6"].value, report["M5"].value, data["B2"].value, data["B1"].value) == ("Store 12", "Store 12", "Store 12", "Shop 2")
+    held = parts(out)
+    texts = [html.unescape(m) for m in re.findall(r"<t[^>]*>([^<]*)</t>", held["xl/sharedStrings.xml"].decode())]
+    assert "2025" not in texts and "2024 Total" not in texts  # nothing outside used them
