@@ -1031,14 +1031,15 @@ GROUPED_TABLE = [["Client", "Year", "Sales"], *([c, 2023 + i % 2, 1000 + 137 * i
 @pytest.mark.parametrize("mode", ["scale", "jitter"])
 def test_groups_that_somebody_made(tmp_path, mode):
     """A name of a group with a digit of the data in it stayed, and another took the name of a group that was there; Excel names its own "Group2".
-    The list of which item is in which group was left as it was, and over numbers that went it was left with nothing in it."""
+    The list of which item is in which group was left as it was, and over numbers that went it was left with nothing in it:
+    that pivot table goes now, and the other one stays whole."""
     clients = {"Zentrix": "Friends of Odile", "Marlow": "Group2", "Odile": "Region 9", "Quill": "Friends of Odile"}
     years = {2023: "Up to 2023", 2024: "Group2"}
     made = {
         "Client2": Made("Client", ["Friends of Odile", "Region 9", "Group2"], clients.get, '<discretePr count="4"><x v="0"/><x v="2"/><x v="1"/><x v="0"/></discretePr>'),
-        "Year2": Made("Year", ["Up to 2023", "Group2"], years.get, '<discretePr count="2"><x v="0"/><x v="1"/></discretePr>'),  # over numbers, which go
     }
-    path = make(tmp_path / "in.xlsx", GROUPED_TABLE, Pivot(["Client2", "Year2"], [("Sales", "sum")], made=made))
+    by_year = {"Year2": Made("Year", ["Up to 2023", "Group2"], years.get, '<discretePr count="2"><x v="0"/><x v="1"/></discretePr>')}  # over numbers, which go
+    path = make(tmp_path / "in.xlsx", GROUPED_TABLE, Pivot(["Client2"], [("Sales", "sum")], made=made), Pivot(["Year2"], [("Sales", "sum")], made=by_year, at=(3, 12)))
     result = anonymize(path, tmp_path / "out.xlsx", numbers=mode, known_names=["person: Odile"], find_names=False, ocr=False)
     held = parts(result.output)
     cache, table = ET.fromstring(held["xl/pivotCache/pivotCacheDefinition1.xml"]), ET.fromstring(held["xl/pivotTables/pivotTable1.xml"])
@@ -1047,6 +1048,12 @@ def test_groups_that_somebody_made(tmp_path, mode):
         groups, shared = field.find(f".//{{{MAIN}}}groupItems"), field.find(f"{{{MAIN}}}sharedItems")
         listed = len(groups) if groups is not None else len(shared) if shared is not None else 0
         chosen = field.find(f".//{{{MAIN}}}discretePr")
+        group = field.find(f"{{{MAIN}}}fieldGroup")
+        for key in ("par", "base"):  # a group points to a field that is there, and a parent to one that has groups
+            if group is not None and group.get(key) is not None:
+                assert int(group.get(key)) < len(fields)
+        if group is not None and group.get("par") is not None:
+            assert fields[int(group.get("par"))].find(f".//{{{MAIN}}}groupItems") is not None
         if chosen is not None:  # one group for each item that the base field still has, and only groups that are there
             base = fields[int(field.find(f"{{{MAIN}}}fieldGroup").get("base"))].find(f"{{{MAIN}}}sharedItems")
             assert int(chosen.get("count")) == len(chosen) == len(base) > 0  # the schema wants at least one
@@ -1056,7 +1063,18 @@ def test_groups_that_somebody_made(tmp_path, mode):
         if groups is not None:
             assert not any("Odile" in group.get("v") or "2023" in group.get("v") or "Region" in group.get("v") for group in groups)
             assert len({group.get("v").casefold() for group in groups}) == len(groups)  # Excel wants each name once
-    assert [len(field.find(f"{{{MAIN}}}fieldGroup")) for field in fields[-2:]] == [2, 0]  # the groups of years went with the years
+    assert len(field.find(f"{{{MAIN}}}fieldGroup")) == 2  # the groups of clients stay
+    # The table grouped by years is gone with its cache: no part, link, type or entry of the workbook points to them.
+    assert not [name for name in held if name.endswith(("pivotTable2.xml", "pivotCacheDefinition2.xml", "pivotTable2.xml.rels", "pivotCacheDefinition2.xml.rels"))]
+    assert not any(b"pivotTable2" in data or b"pivotCacheDefinition2" in data for name, data in held.items() if name.endswith((".rels", "].xml")))
+    ids = {rel.get("Id") for rel in ET.fromstring(held["xl/_rels/workbook.xml.rels"])}
+    caches = list(ET.fromstring(held["xl/workbook.xml"]).iter(f"{{{MAIN}}}pivotCache"))
+    assert len(caches) == 1 and caches[0].get(f"{{{OFFICE}}}id") in ids
+    report_cells = ET.fromstring(held["xl/worksheets/sheet2.xml"]).iter(f"{{{MAIN}}}c")  # openpyxl cannot read the groups of the other table
+    numbers = [cell.get("r") for cell in report_cells if cell.get("t") in (None, "n") and cell.find(f"{{{MAIN}}}v") is not None]
+    assert numbers == []  # the numbers of both tables stay out
+    [line] = [line for line in result.report.to_review if line.startswith("These pivot tables are ordinary cells now")]
+    assert "Sheet2!M4" in line and "Year" not in line
     assert "Odile" not in cache.get("refreshedBy", "")
     if mode == "scale" and shutil.which("soffice"):
         again = tmp_path / "again"

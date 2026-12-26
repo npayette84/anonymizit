@@ -97,7 +97,7 @@ _DEAD_LINK_RE = re.compile(r'<((?:\w+:)?\w+)\b[^>]*?\sr:(?:id|embed|link|pict)="
 # What is left empty once an element went, from the inside out: Package.tidy and drop do the same with the tree.
 _EMPTY_RES = tuple(
     re.compile(rf"<((?:\w+:)?(?:{names}))\b[^>]*>\s*</\1>")
-    for names in ("Choice|Fallback", "AlternateContent", "customProperties|oleObjects|controls|externalReferences|slicerCaches|slicerList|timelineCacheRefs|timelineRefs", "ext", "extLst")
+    for names in ("Choice|Fallback", "AlternateContent", "customProperties|oleObjects|controls|externalReferences|pivotCaches|slicerCaches|slicerList|timelineCacheRefs|timelineRefs", "ext", "extLst")
 )
 _PIVOT_TEXT_RE = re.compile(r'(\s(?:n|name|\w*[cC]aption|stringValue\d)=")([^"]*)(?=")')
 _PIVOT_OWN_NAME_RE = re.compile(r"Pivot(?:Table|Style)\w*")  # the names Excel gives, which look like codes
@@ -754,10 +754,11 @@ def _pivot_tables(zf: zipfile.ZipFile, members: list[str]) -> dict[str, tuple[st
 _NUMBERS_IN_GROUPS = ("startNum", "endNum", "startDate", "endDate", "autoStart", "autoEnd")
 
 
-def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_classifier: HeaderClassifier, sheet_names: _SheetNames, settings: Settings) -> tuple[bytes, list[dict[int, int]], bool]:
+def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_classifier: HeaderClassifier, sheet_names: _SheetNames, settings: Settings) -> tuple[bytes, list[dict[int, int]], bool] | None:
     """A pivot cache without its records and without any number or date. Excel fills it in from the cells when it refreshes.
 
-    Also gives, for each field, where each item that stays has moved, and whether the source is inside the workbook."""
+    Also gives, for each field, where each item that stays has moved, and whether the source is inside the workbook.
+    None when a group that somebody made is left with nothing in it, because its items were all numbers or dates."""
     root = parse(raw_xml)
     root.attrib.pop(f"{{{R}}}id", None)  # its records
     root.attrib.pop("refreshedBy", None)  # who refreshed it last
@@ -813,7 +814,7 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
             for key in _NUMBERS_IN_GROUPS:
                 limits.attrib.pop(key, None)
         moved.append(places)
-    for number, field in enumerate(fields):
+    for field in fields:
         group, chosen = field.find(f"{{{S}}}fieldGroup"), field.find(f"{{{S}}}fieldGroup/{{{S}}}discretePr")
         if chosen is None or not 0 <= int(group.get("base", "-1")) < len(fields):
             continue
@@ -821,10 +822,8 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
             if index not in shared_kept[int(group.get("base"))]:
                 chosen.remove(x)
         chosen.set("count", str(len(chosen)))
-        if not len(chosen):  # groups of numbers that went: the table loses the groups, and Excel can make them again
-            for element in list(group):
-                group.remove(element)
-            moved[number] = {}
+        if not len(chosen):
+            return None
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True), moved, inside
 
 
@@ -1156,6 +1155,12 @@ def run(
         pivot_areas: dict[str, list[tuple[int, int, int, int]]] = {}
         for member, areas, _, _ in pivot_tables.values():
             pivot_areas.setdefault(member, []).extend(areas)
+        # A pivot table that cannot stay consistent without its numbers goes with its cache, and its cells stay as ordinary cells.
+        gone_tables = {n: found for n, found in pivot_tables.items() if found[2] in pivot_caches and pivot_caches[found[2]] is None}
+        for part in [*(n for n, cache in pivot_caches.items() if cache is None), *gone_tables]:
+            dropped_parts |= {part, Package.rels_name(part)}
+        pivot_caches = {n: cache for n, cache in pivot_caches.items() if cache is not None}
+        pivot_tables = {n: found for n, found in pivot_tables.items() if n not in gone_tables}
 
         # 7. Stream-write sanitized ZIP archive.
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf_out:
@@ -1243,10 +1248,13 @@ def run(
         shown = ", ".join(f"{place} ({count})" for place, count in kept_numbers.most_common(8))
         extra = f" and {len(kept_numbers) - 8} more columns" if len(kept_numbers) > 8 else ""
         report.add(report.to_review, f"Numbers that are still the real ones, because neither their heading nor their format says they are amounts: {shown}{extra}. Check that none is an amount or points to a person.")
-    if pivot_tables:
-        def _place(member: str, corner: str) -> str:
-            return f"{sheet_meta[member][0]}!{corner}" if corner else sheet_meta[member][0]
+    def _place(member: str, corner: str) -> str:
+        return f"{sheet_meta[member][0]}!{corner}" if corner else sheet_meta[member][0]
 
+    if gone_tables:
+        shown = ", ".join(_place(member, corner) for member, _, _, corner in gone_tables.values())
+        report.add(report.to_review, f"These pivot tables are ordinary cells now, because their groups were made of numbers or dates, which cannot stay: {shown}. Their labels stay and their numbers are left out.")
+    if pivot_tables:
         shown = ", ".join(_place(member, corner) for member, _, _, corner in pivot_tables.values())
         report.add(report.to_review, f"Pivot tables keep their layout and labels, but no numbers: {shown}. In Excel, use Data > Refresh All, and once more after Excel has calculated the formulas.")
         outside = [_place(member, corner) for member, _, cache, corner in pivot_tables.values() if not (cache in pivot_caches and pivot_caches[cache][2])]
