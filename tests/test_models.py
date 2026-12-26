@@ -169,6 +169,14 @@ def test_only_the_label_changes_so_every_short_name_is_still_found(first, then, 
 
 
 @models
+def test_a_known_name_in_capitals_before_a_number_keeps_its_label():
+    texts = ["Acme Inc. signed the lease.", "ACME 2500", "ACME 3100"]
+    assert lines(*texts)[1:] == ["COMPANY_1 NUMBER_1", "COMPANY_1 NUMBER_2"]
+    assert lines(*texts, hide_details=False)[1:] == ["COMPANY_1 2500", "COMPANY_1 3100"]
+    assert lines("ACME 2500", known_names=["Acme Inc"], hide_details=False) == ["COMPANY_1 2500"]
+
+
+@models
 def test_a_company_in_one_file_that_looked_like_a_course_goes_in_the_next():
     finder = Finder(Settings())
     finder.learn([Block("NKRT 1000 was sold.")])

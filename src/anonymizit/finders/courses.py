@@ -113,6 +113,11 @@ def firms(texts: Iterable[str]) -> set[str]:
     }
 
 
+def words_of_names(value: str) -> set[str]:
+    """In small letters, without those written in capitals: these can be the letters of a course."""
+    return {word.casefold() for word in re.findall(r"[^\W\d_]{3,}", value) if not word.isupper()}
+
+
 def families(texts: Iterable[str]) -> set[str]:
     """Letters that come with a number that is no year. Beside HIST 3001, HIST 2020 is a course too."""
     return {m["letters"] for text in texts for m in SHAPE.finditer(text) if m["letters"] and not is_year(m)}
@@ -148,7 +153,7 @@ def _around(text: str, span: Span, inside: list[re.Match]) -> list[Span]:
 
 
 def corrected(
-    text: str, spans: list[Span], courses: set[tuple[str, str]], can_be_names: set[str], companies: set[str], like_courses: set[str], teaching: bool, details: bool, header: str = ""
+    text: str, spans: list[Span], courses: set[tuple[str, str]], can_be_names: set[str], companies: set[str], like_courses: set[str], proper: set[str], teaching: bool, details: bool, header: str = ""
 ) -> tuple[list[Span], set[str], set[str]]:
     """The findings, the values among them that are courses, and the letters that a model took for a name on their own.
 
@@ -160,7 +165,7 @@ def corrected(
         spans = _as_courses(text, spans, called, details)
     taken = {m.start() for m in called}
     others = [m for m in SHAPE.finditer(text) if m.start() not in taken and _plain(m.group()) not in companies]
-    spans, values, letters = _as_references(text, spans, others, like_courses, can_be_names, teaching)
+    spans, values, letters = _as_references(text, spans, others, like_courses, can_be_names, proper, teaching)
     here = about_teaching(text)  # a title needs it in the same text, because any contract can mention students somewhere
     titles_here = [s for s in spans if _is_a_title(text, s, header, here)]
     people = [s for s in spans if s.kind == "PERSON" and s not in titles_here]
@@ -189,7 +194,7 @@ def _is_a_title(text: str, span: Span, header: str, teaching: bool) -> bool:
     return bool(teaching or _TITLE_STARTS.search(before + span.value) or _TAUGHT.search(before) or _LEVEL.search(span.value) or header and _TEACHING.search(header))
 
 
-def _as_references(text: str, spans: list[Span], codes: list[re.Match], like_courses: set[str], can_be_names: set[str], teaching: bool) -> tuple[list[Span], set[str], set[str]]:
+def _as_references(text: str, spans: list[Span], codes: list[re.Match], like_courses: set[str], can_be_names: set[str], proper: set[str], teaching: bool) -> tuple[list[Span], set[str], set[str]]:
     """Whatever looks like a course and was found, in whole or in part, goes as a whole. Nothing that was hidden shows."""
     out, values, alone_too = list(spans), set(), set()
     rest = SHAPE.sub(" ", text) if codes else ""
@@ -207,6 +212,8 @@ def _as_references(text: str, spans: list[Span], codes: list[re.Match], like_cou
         number = [s for s in touching if s.kind in {"NUMBER", "REFERENCE"} and s.start >= start and s.end <= end]
         if m["short"] and not guesses:
             continue
+        if letters.casefold() in proper and not any(s.start <= start and s.end >= end for s in guesses):
+            continue  # the ACME of "Acme Inc.", and a number
         if is_year(m):
             whole = any(s.start <= start and s.end >= end for s in guesses)  # of "NKRT 2024" the models give NKRT alone
             if m["letters"] not in like_courses and not whole and not (teaching and guesses):
