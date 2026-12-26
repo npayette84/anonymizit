@@ -1377,3 +1377,25 @@ def test_a_title_of_a_client_headed_the_column_below_it(tmp_path, numbers):
     assert rows[0][0] == "Client" and rows[0][1].startswith("COMPANY_")
     assert rows[2] == ["Item", "Amount"]
     assert rows[3][0] == "Widgets"
+
+
+@pytest.mark.parametrize("numbers", ["scale", "jitter"])
+@pytest.mark.parametrize("title", [["Client", "Region"], ["Client", "General Services"]])
+def test_a_client_heading_named_the_table_below_it(tmp_path, numbers, title):
+    """"Client" headed column A to the end of the sheet, so "Item" and "Widgets" of the table after an empty row became companies."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    sheet.write_row(0, 0, title)
+    if title[1] == "Region":
+        sheet.write_row(1, 0, ["Acme Holdings", "North"])
+        sheet.write_row(2, 0, ["Brightwater Partners", "South"])
+    sheet.write_row(4, 0, ["Item", "Amount"])
+    sheet.write_row(5, 0, ["Widgets", 1234.56])
+    book.close()
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=numbers, find_names=False, ocr=False)
+    rows = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output).active.iter_rows()]
+    assert rows[0][0] == "Client"
+    assert rows[4] == ["Item", "Amount"]
+    assert rows[5][0] == "Widgets"
+    if title[1] == "Region":
+        assert all(row[0].startswith("COMPANY_") for row in rows[1:3])

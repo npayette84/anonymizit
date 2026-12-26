@@ -35,6 +35,7 @@ from ..pipeline import stop_on_leaks
 from ..report import Report
 from ..settings import Settings
 from ..sheets.formula import NotReadable, Piece, column_number, quote_sheet, rewrite, unquote_sheet
+from ..sheets.words import name_head
 from .office import chart_strings, loose_words, paragraphs
 from .ooxml import ALLOWED_IN_WORKBOOKS, MACRO_WORKBOOK, MAX_UNPACKED, MAX_XML, UNKNOWN_PARTS, WORKBOOK, Package, R, S, drop, local, parse, tell_gone
 from .sheet_charts import forget_cells
@@ -459,17 +460,27 @@ def _scan_sheet_headers_and_pii_indices(
             c: ("REFERENCE" if col_roles[c] == ColumnRole.PSEUDONYM_ID else header_classifier.pii_kind(col_headers.get(c, "")))
             for c in pii_cols
         }
+        # "Client" over a list, as with --numbers shift: an empty row ends the list, and a table below it lists no clients.
+        lists = {c for c in pii_cols if name_head(col_headers.get(c, ""))}
+        last_filled = 0
 
         def _collect(segment: str) -> None:
+            nonlocal last_filled
             for cm in _CELL_RE.finditer(segment):
                 attrs, body = cm.group(1), cm.group(2)
-                tm = _ATTR_T_RE.search(attrs)
-                if not tm or tm.group(1) != "s":
-                    continue
                 rm = _ATTR_R_RE.search(attrs)
                 if not rm:
                     continue
                 col, row_num = rm.group(1), int(rm.group(2))
+                if "<v>" in body or "<is>" in body or "<f" in body:
+                    if row_num > last_filled + 1:
+                        for c in [c for c in lists if last_filled >= header_row_by_col.get(c, 1)]:
+                            lists.discard(c)
+                            pii_cols.discard(c)
+                    last_filled = row_num
+                tm = _ATTR_T_RE.search(attrs)
+                if not tm or tm.group(1) != "s":
+                    continue
                 if col in pii_cols and row_num > header_row_by_col.get(col, 1):
                     vm = _VALUE_TAG_RE.search(body)
                     if vm:
