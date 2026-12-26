@@ -411,6 +411,7 @@ def _scan_sheet_headers_and_pii_indices(
                         else:
                             data_row = row_cells[0][1]
 
+                title = False  # "Client | Acme": its first cell names the row, not the column below it
                 if row_cells and len(row_cells) <= 4:
                     first = row_cells[0][2].strip().lower()
                     first_norm = first.rstrip(":")
@@ -420,9 +421,10 @@ def _scan_sheet_headers_and_pii_indices(
                             # "Client: Acme" is a title, and so is "Client | Acme". "Company | Amount" heads two columns.
                             if sidx is not None and (first.endswith(":") or not all_ordinary(text)):
                                 pii_ss_kinds.setdefault(sidx, banner_kind)
+                                title = True
 
                 in_a_row = len(row_cells) > 1
-                for col, row_num, text, _, number in row_cells:
+                for col, row_num, text, _, number in row_cells[title:]:
                     below = in_a_row and col in qualified and data_row <= header_row_by_col[col] and pending != row_num
                     if number is not None and below and heading_numbers:
                         col_roles[col] = ColumnRole.UNKNOWN

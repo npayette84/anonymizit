@@ -1361,3 +1361,19 @@ def test_a_row_of_headings_was_taken_for_the_title_of_a_client(tmp_path, numbers
     assert rows[0][0] == "Client:" and rows[0][1].startswith("COMPANY_")
     assert not {"Acme Holdings", "Brightwater Partners", "Harbourline"} & {value for row in rows for value in row}
     assert all(row[0].startswith("COMPANY_") and not str(row[1]).startswith("COMPANY_") for row in rows[3:5])
+
+
+@pytest.mark.parametrize("numbers", ["scale", "jitter"])
+def test_a_title_of_a_client_headed_the_column_below_it(tmp_path, numbers):
+    """"Client | Harbourline Group" headed column A, so the heading "Item" and the label "Widgets" of the table below became companies."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    sheet.write_row(0, 0, ["Client", "Harbourline Group"])
+    sheet.write_row(2, 0, ["Item", "Amount"])
+    sheet.write_row(3, 0, ["Widgets", 1234.56])
+    book.close()
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=numbers, find_names=False, ocr=False)
+    rows = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output).active.iter_rows()]
+    assert rows[0][0] == "Client" and rows[0][1].startswith("COMPANY_")
+    assert rows[2] == ["Item", "Amount"]
+    assert rows[3][0] == "Widgets"
