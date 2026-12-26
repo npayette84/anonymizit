@@ -336,6 +336,10 @@ def _heads_a_column(number: float) -> bool:
     return number.is_integer() and (1900 <= number <= 2100 or 36526 <= number <= 73050)
 
 
+def _no_names(breaks: dict[str, list[tuple[int, float]]], col: str, row_num: int) -> bool:
+    return any(top <= row_num <= bottom for top, bottom in breaks.get(col, ()))
+
+
 def _scan_sheet_headers_and_pii_indices(
     zf: zipfile.ZipFile,
     member: str,
@@ -344,7 +348,7 @@ def _scan_sheet_headers_and_pii_indices(
     *,
     pseudonymize_ids: bool,
     max_header_rows: int = 15,
-) -> tuple[dict[str, ColumnRole], dict[str, str], dict[str, int], dict[int, str], dict[str, int]]:
+) -> tuple[dict[str, ColumnRole], dict[str, str], dict[str, int], dict[int, str], dict[str, int], dict[str, list[tuple[int, float]]]]:
     """Detect column roles from top rows and map PII shared-string indices to label kinds."""
     col_roles: dict[str, ColumnRole] = {}
     col_headers: dict[str, str] = {}
@@ -455,39 +459,73 @@ def _scan_sheet_headers_and_pii_indices(
     if pseudonymize_ids:
         target_roles.add(ColumnRole.PSEUDONYM_ID)
     pii_cols = {c for c, role in col_roles.items() if role in target_roles}
+    breaks: dict[str, list[tuple[int, float]]] = {}  # rows of a column of names whose texts are no names, from and to
     if pii_cols:
         col_kind = {
             c: ("REFERENCE" if col_roles[c] == ColumnRole.PSEUDONYM_ID else header_classifier.pii_kind(col_headers.get(c, "")))
             for c in pii_cols
         }
-        # "Client" over a list, as with --numbers shift: an empty row ends the list, and a table below it lists no clients.
+        # "Client" over a list: an empty row does not end it, a table that starts after one does, unless it heads names there too.
         lists = {c for c in pii_cols if name_head(col_headers.get(c, ""))}
         last_filled = 0
+        row: list[tuple[str, int, str, int | None, float | None]] = []
+        waiting: list[tuple[str, int, str, int | None, float | None]] = []  # the first row after an empty one
+
+        def _take(cells: list[tuple[str, int, str, int | None, float | None]]) -> None:
+            for col, row_num, _, ss_idx, _ in cells:
+                if ss_idx is not None and col in pii_cols and row_num > header_row_by_col.get(col, 1) and not _no_names(breaks, col, row_num):
+                    pii_ss_kinds.setdefault(ss_idx, col_kind[col])
+
+        def _row(cells: list[tuple[str, int, str, int | None, float | None]]) -> None:
+            nonlocal last_filled, waiting
+            if not cells:
+                return
+            if waiting:
+                # A row of headings, one of them known, over a number under one of them.
+                texts = {col: text for col, _, text, _, _ in waiting if text.strip()}
+                if len(texts) > 1 and len(texts) == len(waiting) and any(n is not None and col in texts for col, _, _, _, n in cells):
+                    top = waiting[0][1]
+                    for c in [c for c in lists if any(col != c and header_classifier.classify_header(t) != ColumnRole.UNKNOWN for col, t in texts.items())]:
+                        if name_head(texts.get(c, "")):
+                            breaks.setdefault(c, []).append((top, top))
+                        else:
+                            lists.discard(c)
+                            breaks.setdefault(c, []).append((top, math.inf))
+                _take(waiting)
+                waiting = []
+            row_num = cells[0][1]
+            if row_num > last_filled + 1 and any(last_filled >= header_row_by_col.get(c, 1) for c in lists):
+                waiting = cells
+            else:
+                _take(cells)
+            last_filled = row_num
 
         def _collect(segment: str) -> None:
-            nonlocal last_filled
+            nonlocal row
             for cm in _CELL_RE.finditer(segment):
                 attrs, body = cm.group(1), cm.group(2)
                 rm = _ATTR_R_RE.search(attrs)
-                if not rm:
+                if not rm or not ("<v>" in body or "<is>" in body or "<f" in body):
                     continue
                 col, row_num = rm.group(1), int(rm.group(2))
-                if "<v>" in body or "<is>" in body or "<f" in body:
-                    if row_num > last_filled + 1:
-                        for c in [c for c in lists if last_filled >= header_row_by_col.get(c, 1)]:
-                            lists.discard(c)
-                            pii_cols.discard(c)
-                    last_filled = row_num
+                if row and row[0][1] != row_num:
+                    _row(row)
+                    row = []
                 tm = _ATTR_T_RE.search(attrs)
-                if not tm or tm.group(1) != "s":
-                    continue
-                if col in pii_cols and row_num > header_row_by_col.get(col, 1):
-                    vm = _VALUE_TAG_RE.search(body)
-                    if vm:
-                        try:
-                            pii_ss_kinds.setdefault(int(vm.group(1)), col_kind[col])
-                        except ValueError:
-                            pass
+                cell_type = tm.group(1) if tm else ""
+                vm = _VALUE_TAG_RE.search(body)
+                text, ss_idx, number = "", None, None
+                if cell_type == "s" and vm and vm.group(1).isdigit() and int(vm.group(1)) < len(shared_strings):
+                    ss_idx = int(vm.group(1))
+                    text = shared_strings[ss_idx]
+                elif cell_type == "inlineStr":
+                    text = _xml_unescape("".join(m.group(2) for m in _INLINE_T_RE.finditer(body)))
+                elif cell_type in ("", "n") and vm:
+                    try:
+                        number = float(vm.group(1))
+                    except ValueError:
+                        pass
+                row.append((col, row_num, text, ss_idx, number))
 
         with zf.open(member) as f:
             decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -505,8 +543,10 @@ def _scan_sheet_headers_and_pii_indices(
                 buf = buf[last_end + 6 :]
             if buf:
                 _collect(buf)
+            _row(row)
+            _take(waiting)
 
-    return col_roles, col_headers, header_row_by_col, pii_ss_kinds, id_floors
+    return col_roles, col_headers, header_row_by_col, pii_ss_kinds, id_floors, breaks
 
 
 def _patch_shared_strings(
@@ -593,6 +633,7 @@ def _patch_worksheet_stream(
     sheet_names: _SheetNames,
     kept_numbers: Counter,
     id_floors: dict[str, int],
+    breaks: dict[str, list[tuple[int, float]]],
     shared_strings: list[str],
     pivot_areas: list[tuple[int, int, int, int]],
     gone_areas: list[tuple[int, int, int, int]],
@@ -655,7 +696,7 @@ def _patch_worksheet_stream(
             row_num = int(rm.group(2)) if rm else 0
             crole = col_roles.get(col)
             is_data_row = row_num > header_row_by_col.get(col, 1)
-            is_pii = is_data_row and (crole == ColumnRole.PII_TEXT or (hide_details and crole == ColumnRole.PSEUDONYM_ID))
+            is_pii = is_data_row and not _no_names(breaks, col, row_num) and (crole == ColumnRole.PII_TEXT or (hide_details and crole == ColumnRole.PSEUDONYM_ID))
             kind = "REFERENCE" if crole == ColumnRole.PSEUDONYM_ID else header_classifier.pii_kind(col_headers.get(col, ""))
             full_text = "".join(_xml_unescape(im.group(2)) for im in _INLINE_T_RE.finditer(body))
             if _inside(gone_areas, rm) and labels.holds(full_text):
@@ -1198,7 +1239,7 @@ def run(
         # 4. Pre-scan headers & PII shared-string indices across all sheets (including hidden).
         shared_strings = _load_shared_strings(zf_in)
         sheets = _parse_workbook_sheets(zf_in)
-        sheet_meta: dict[str, tuple[str, bool, dict[str, ColumnRole], dict[str, str], dict[str, int], dict[str, int]]] = {}
+        sheet_meta: dict[str, tuple[str, bool, dict[str, ColumnRole], dict[str, str], dict[str, int], dict[str, int], dict[str, list[tuple[int, float]]]]] = {}
         all_pii_ss_kinds: dict[int, str] = {}
         hidden_sheets = 0
 
@@ -1207,7 +1248,7 @@ def run(
                 continue
             if is_hidden:
                 hidden_sheets += 1
-            col_roles, col_headers, header_row_by_col, pii_kinds, id_floors = _scan_sheet_headers_and_pii_indices(
+            col_roles, col_headers, header_row_by_col, pii_kinds, id_floors, breaks = _scan_sheet_headers_and_pii_indices(
                 zf_in,
                 member,
                 shared_strings,
@@ -1215,7 +1256,7 @@ def run(
                 pseudonymize_ids=settings.hide_details,
             )
             safe_name = f"Sheet{sheet_idx}"
-            sheet_meta[member] = (safe_name, is_hidden, col_roles, col_headers, header_row_by_col, id_floors)
+            sheet_meta[member] = (safe_name, is_hidden, col_roles, col_headers, header_row_by_col, id_floors, breaks)
             for idx, kind in pii_kinds.items():
                 all_pii_ss_kinds.setdefault(idx, kind)
 
@@ -1284,11 +1325,11 @@ def run(
                     report.add(report.hidden_parts, "Document properties")
                     continue
                 if fname in sheet_meta:
-                    sname, _, col_roles, col_headers, header_row_by_col, id_floors = sheet_meta[fname]
+                    sname, _, col_roles, col_headers, header_row_by_col, id_floors, breaks = sheet_meta[fname]
                     _patch_worksheet_stream(
                         zf_in, zf_out, info, sname, col_roles, col_headers, header_row_by_col,
                         style_classifier, header_classifier, adapter, id_pseudonymizer,
-                        settings, mode, rng, uniform_factor, counters, hardcoded_places, sheet_names, kept_numbers, id_floors, shared_strings,
+                        settings, mode, rng, uniform_factor, counters, hardcoded_places, sheet_names, kept_numbers, id_floors, breaks, shared_strings,
                         pivot_areas.get(fname, []), gone_areas.get(fname, []), labels, _dead_links(zf_in, fname, dropped_parts),
                     )
                     continue

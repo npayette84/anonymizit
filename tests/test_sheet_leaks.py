@@ -1399,3 +1399,89 @@ def test_a_client_heading_named_the_table_below_it(tmp_path, numbers, title):
     assert rows[5][0] == "Widgets"
     if title[1] == "Region":
         assert all(row[0].startswith("COMPANY_") for row in rows[1:3])
+
+
+def _inline_texts(path):
+    """The same workbook with its texts written in their cells instead of in the shared list."""
+    with zipfile.ZipFile(path) as zf:
+        held = {name: zf.read(name) for name in zf.namelist()}
+    strings = [html.unescape(m) for m in re.findall(r"<si><t[^>]*>([^<]*)</t></si>", held["xl/sharedStrings.xml"].decode())]
+    held["xl/worksheets/sheet1.xml"] = re.sub(
+        rb'<c r="([A-Z]+\d+)"([^>]*?) t="s"([^>]*)><v>(\d+)</v></c>',
+        lambda m: f'<c r="{m[1].decode()}"{m[2].decode()} t="inlineStr"{m[3].decode()}><is><t>{html.escape(strings[int(m[4])])}</t></is></c>'.encode(),
+        held["xl/worksheets/sheet1.xml"],
+    )
+    held["xl/sharedStrings.xml"] = re.sub(rb"<si>.*?</si>", b"<si><t></t></si>", held["xl/sharedStrings.xml"])
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data in held.items():
+            zf.writestr(name, data)
+
+
+LISTS_WITH_A_GAP = {
+    "gap": ([["Client", "Region"], ["Acme Holdings", "North"], [], ["Brightwater Partners", "South"], ["Zentrix Dynamics", "East"]], []),
+    "gaps": ([["Client", "Region"], ["Acme Holdings", "North"], [], [], [], ["Brightwater Partners", "South"], ["Zentrix Dynamics", "East"]], []),
+    "amounts": ([["Client", "Amount"], ["Acme Holdings", 1234.56], [], ["Brightwater Partners", 987.65], ["Zentrix Dynamics", 500.25]], []),
+    "tbd": ([["Client", "Amount"], ["Acme Holdings", 1234.56], [], ["Brightwater Partners", "TBD"], ["Zentrix Dynamics", 500.25]], []),
+    "again": ([["Client", "Amount"], ["Acme Holdings", 1234.56], [], ["Client", "Amount"], ["Brightwater Partners", 987.65], ["Zentrix Dynamics", 500.25]], [3]),
+}
+
+
+@pytest.mark.parametrize("numbers", ["scale", "jitter"])
+@pytest.mark.parametrize("written", ["shared", "inline"])
+@pytest.mark.parametrize("chunk", [None, 64])
+@pytest.mark.parametrize("layout", list(LISTS_WITH_A_GAP))
+def test_an_empty_row_ended_a_list_of_clients(tmp_path, monkeypatch, numbers, written, chunk, layout):
+    """An empty row ended the list under "Client", so the clients after it stayed. Only a table that starts there ends it,
+    also when the rows around the gap are read in two pieces, and a heading "Client" of its own stays readable."""
+    if chunk:
+        monkeypatch.setattr("anonymizit.engines.sheet_stream._STREAM_CHUNK_SIZE", chunk)
+    rows, heads = LISTS_WITH_A_GAP[layout]
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    for number, row in enumerate(rows):
+        sheet.write_row(number, 0, row)
+    book.close()
+    if written == "inline":
+        _inline_texts(tmp_path / "in.xlsx")
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=numbers, find_names=False, ocr=False)
+    out = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output).active.iter_rows()]
+    assert not {"Acme Holdings", "Brightwater Partners", "Zentrix Dynamics"} & {value for row in out for value in row}
+    for number, row in enumerate(rows):
+        if number == 0 or number in heads:
+            assert out[number] == row
+        elif row:
+            assert out[number][0].startswith("COMPANY_")
+            assert row[1] == "TBD" or isinstance(row[1], float) or out[number][1] == row[1]
+
+
+@pytest.mark.parametrize("written", ["shared", "inline"])
+@pytest.mark.parametrize("chunk", [None, 64])
+@pytest.mark.parametrize("numbers", ["scale", "jitter"])
+def test_a_table_after_a_list_of_clients_lists_no_clients(tmp_path, monkeypatch, written, chunk, numbers):
+    """A table that starts after an empty row ends the list of clients above it, in its texts written in the cells too."""
+    if chunk:
+        monkeypatch.setattr("anonymizit.engines.sheet_stream._STREAM_CHUNK_SIZE", chunk)
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    for number, row in enumerate([["Client", "Region"], ["Acme Holdings", "North"], [], ["Item", "Amount"], ["Widgets", 1234.56]]):
+        sheet.write_row(number, 0, row)
+    book.close()
+    if written == "inline":
+        _inline_texts(tmp_path / "in.xlsx")
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers=numbers, find_names=False, ocr=False)
+    out = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output).active.iter_rows()]
+    assert out[1][0].startswith("COMPANY_")
+    assert out[3] == ["Item", "Amount"] and out[4][0] == "Widgets"
+
+
+def test_shift_still_ends_a_list_of_clients_at_an_empty_row(tmp_path):
+    """--numbers shift reads its workbooks another way, and this change leaves it as it was."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    for number, row in enumerate(LISTS_WITH_A_GAP["gap"][0]):
+        sheet.write_row(number, 0, row)
+    book.close()
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="shift", find_names=False, ocr=False)
+    out = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output).active.iter_rows()]
+    assert out[1][0].startswith("COMPANY_")
+    assert [row[0] for row in out[3:5]] == ["Brightwater Partners", "Zentrix Dynamics"]
