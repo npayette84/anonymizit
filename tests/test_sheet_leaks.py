@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 import openpyxl
 import pytest
 import xlsxwriter
-from pivot_files import Pivot, make
+from pivot_files import Made, Pivot, make
 
 from anonymizit import Settings, anonymize
 from anonymizit.engines.sheet_read import spelled
@@ -1023,3 +1023,62 @@ def test_a_pivot_table_gives_the_factor_away(tmp_path, mode, source):
         again = tmp_path / "again"
         subprocess.run(["soffice", f"-env:UserInstallation={(tmp_path / 'profile').as_uri()}", "--headless", "--convert-to", "xlsx:Calc MS Excel 2007 XML", "--outdir", str(again), str(result.output)], check=True, capture_output=True, timeout=600)
         assert openpyxl.load_workbook(again / result.output.name)["Report"]
+
+
+GROUPED_TABLE = [["Client", "Year", "Sales"], *([c, 2023 + i % 2, 1000 + 137 * i] for i, c in enumerate(["Zentrix", "Marlow", "Odile", "Quill"]))]
+
+
+@pytest.mark.parametrize("mode", ["scale", "jitter"])
+def test_groups_that_somebody_made(tmp_path, mode):
+    """Every name of a group with a digit went, "Group2" too, and the list of which item is in which group was left as it was."""
+    clients = {"Zentrix": "Friends of Odile", "Marlow": "Group2", "Odile": "Group2", "Quill": "Friends of Odile"}
+    years = {2023: "Up to 2023", 2024: "Group2"}
+    made = {
+        "Client2": Made("Client", ["Friends of Odile", "Group2"], clients.get, '<discretePr count="4"><x v="0"/><x v="1"/><x v="1"/><x v="0"/></discretePr>'),
+        "Year2": Made("Year", ["Up to 2023", "Group2"], years.get, '<discretePr count="2"><x v="0"/><x v="1"/></discretePr>'),  # over numbers, which go
+    }
+    path = make(tmp_path / "in.xlsx", GROUPED_TABLE, Pivot(["Client2", "Year2"], [("Sales", "sum")], made=made))
+    result = anonymize(path, tmp_path / "out.xlsx", numbers=mode, known_names=["person: Odile"], find_names=False, ocr=False)
+    held = parts(result.output)
+    cache, table = ET.fromstring(held["xl/pivotCache/pivotCacheDefinition1.xml"]), ET.fromstring(held["xl/pivotTables/pivotTable1.xml"])
+    fields = list(cache.iter(f"{{{MAIN}}}cacheField"))
+    for number, field in enumerate(fields):
+        groups, shared = field.find(f".//{{{MAIN}}}groupItems"), field.find(f"{{{MAIN}}}sharedItems")
+        listed = len(groups) if groups is not None else len(shared) if shared is not None else 0
+        chosen = field.find(f".//{{{MAIN}}}discretePr")
+        if chosen is not None:  # one group for each item that the base field still has, and only groups that are there
+            base = fields[int(field.find(f"{{{MAIN}}}fieldGroup").get("base"))].find(f"{{{MAIN}}}sharedItems")
+            assert int(chosen.get("count")) == len(chosen) == len(base)
+            assert all(int(x.get("v")) < listed for x in chosen)
+        for item in list(table.iter(f"{{{MAIN}}}pivotField"))[number].iter(f"{{{MAIN}}}item"):
+            assert item.get("x") is None or int(item.get("x")) < listed
+        if groups is not None:
+            assert not any("Odile" in group.get("v") or "2023" in group.get("v") for group in groups)
+    assert "Odile" not in cache.get("refreshedBy", "")
+    if mode == "scale" and shutil.which("soffice"):
+        again = tmp_path / "again"
+        subprocess.run(["soffice", f"-env:UserInstallation={(tmp_path / 'profile').as_uri()}", "--headless", "--convert-to", "xlsx:Calc MS Excel 2007 XML", "--outdir", str(again), str(result.output)], check=True, capture_output=True, timeout=600)
+        assert openpyxl.load_workbook(again / result.output.name)["Report"]
+
+
+def _wrapped(held):
+    """Two filters, each in a group of its own beside the other, with a column between."""
+    name = "xl/pivotTables/pivotTable1.xml"
+    held[name] = held[name].replace(b'rowPageCount="1" colPageCount="1"', b'rowPageCount="1" colPageCount="2"').replace(b"<pivotTableDefinition ", b'<pivotTableDefinition pageWrap="1" ')
+
+
+@pytest.mark.parametrize("case", ["beside the filters", "beside a table of one column", "filters in two groups"])
+def test_numbers_beside_a_pivot_table(tmp_path, case):
+    """The table and its filters were taken as one rectangle: numbers of the sheet beside them went, and a filter in a second group stayed."""
+    if case == "beside the filters":
+        pivot = Pivot(["Client"], [("Sales", "sum"), ("Sales", "max", "Most")], pages={"Year": 2024}, at=(4, 0))  # a table of three columns, A5:C8
+        beside, gone, kept = {"C3": 777, "C4": 888}, ["B3", "B7", "C7"], {"C3": 777, "C4": 888}
+    elif case == "beside a table of one column":
+        pivot, beside, gone, kept = Pivot(["Client"], [], pages={"Year": 2024}, at=(4, 0)), {"B6": 777, "B7": 888}, ["B3"], {"B6": 777, "B7": 888}
+    else:
+        pivot, beside, gone, kept = Pivot(["Client"], [("Sales", "sum")], pages={"Year": 2024}, at=(4, 0)), {"D3": "Region", "E3": 2023, "G3": 555}, ["B3", "E3"], {"G3": 555}
+    path = make(tmp_path / "in.xlsx", GROUPED_TABLE, pivot, beside=beside, change=_wrapped if case == "filters in two groups" else None)
+    result = anonymize(path, tmp_path / "out.xlsx", numbers="scale", find_names=False, ocr=False)
+    sheet = openpyxl.load_workbook(result.output)["Report"]
+    assert [sheet[place].value for place in gone] == [None] * len(gone)
+    assert {place: sheet[place].value for place in kept} == kept  # the sheet's own numbers are no part of the table

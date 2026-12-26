@@ -726,8 +726,8 @@ def _drop_dead_links(xml: str, dead: set[str]) -> str:
     return xml
 
 
-def _pivot_tables(zf: zipfile.ZipFile, members: list[str]) -> dict[str, tuple[str, tuple[int, int, int, int] | None, str | None, str]]:
-    """Each pivot table: the sheet that it stands on, the cells that it shows there with its filters, its cache, and its first cell."""
+def _pivot_tables(zf: zipfile.ZipFile, members: list[str]) -> dict[str, tuple[str, list[tuple[int, int, int, int]], str | None, str]]:
+    """Each pivot table: the sheet that it stands on, the cells that it shows there and those of its filters, its cache, and its first cell."""
     found = {}
     for member in members:
         for _, kind, table in _links(zf, member):
@@ -738,14 +738,16 @@ def _pivot_tables(zf: zipfile.ZipFile, members: list[str]) -> dict[str, tuple[st
             except KeyError:
                 continue
             where = tag and re.search(rb'\bref="\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?"', tag[0])
-            area = None
+            areas = []
             if where:
                 left, top = column_number(where[1].decode()), int(where[2])
-                # The filters stand above the table, a line apart, in pairs of a name and its choice.
+                areas.append((top, left, int(where[4] or top), column_number((where[3] or where[1]).decode())))
+                # The filters stand above the table, a line apart, in pairs of a name and its choice, with a column between groups.
                 rows, columns = (int(m[1]) if (m := re.search(rf'\b{key}="(\d+)"'.encode(), tag[0])) else 0 for key in ("rowPageCount", "colPageCount"))
-                area = (max(1, top - rows - 1) if rows else top, left, int(where[4] or top), max(column_number((where[3] or where[1]).decode()), left + 2 * columns - 1))
+                if rows:
+                    areas.append((max(1, top - rows - 1), left, max(1, top - 2), left + 3 * max(columns, 1) - 2))
             cache = next((target for _, kind, target in _links(zf, table) if kind.endswith("/pivotCacheDefinition")), None)
-            found[table] = (member, area, cache, f"{where[1].decode()}{where[2].decode()}" if where else "")
+            found[table] = (member, areas, cache, f"{where[1].decode()}{where[2].decode()}" if where else "")
     return found
 
 
@@ -758,6 +760,7 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
     Also gives, for each field, where each item that stays has moved, and whether the source is inside the workbook."""
     root = parse(raw_xml)
     root.attrib.pop(f"{{{R}}}id", None)  # its records
+    root.attrib.pop("refreshedBy", None)  # who refreshed it last
     root.set("saveData", "0")
     root.set("refreshOnLoad", "1")
     source = root.find(f"{{{S}}}cacheSource/{{{S}}}worksheetSource")
@@ -766,8 +769,9 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
         source.set("sheet", sheet_names.name(source.get("sheet")))
     for olap in root.iter(f"{{{S}}}tupleCache"):
         drop(olap)
-    moved = []
-    for field in root.iter(f"{{{S}}}cacheField"):
+    moved, shared_kept = [], []
+    fields = list(root.iter(f"{{{S}}}cacheField"))
+    for field in fields:
         name = field.get("name", "")
         role = header_classifier.classify_header(name)
         kind = "REFERENCE" if role == ColumnRole.PSEUDONYM_ID else header_classifier.pii_kind(name)
@@ -776,20 +780,27 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
             if field.get(key):
                 field.set(key, adapter.anonymize(field.get(key)))
         shared, groups = field.find(f"{{{S}}}sharedItems"), field.find(f"{{{S}}}fieldGroup/{{{S}}}groupItems")
+        ranged = field.find(f"{{{S}}}fieldGroup/{{{S}}}rangePr") is not None
         places: dict[int, int] = {}
+        shared_kept.append(set())
         for holder in (shared, groups):
             if holder is None:
                 continue
             kept = 0
             for index, item in enumerate(list(holder)):
                 # A group of numbers or dates is named after them: "1-100", "<1/1/2024".
-                if local(item) in ("n", "d") or (holder is groups and local(item) == "s" and re.search(r"\d", item.get("v", ""))):
+                if local(item) in ("n", "d") or (holder is groups and ranged and local(item) == "s" and re.search(r"\d", item.get("v", ""))):
                     holder.remove(item)
                     continue
                 if local(item) == "s":
-                    item.set("v", adapter.anonymize(item.get("v", ""), force_pii=force, kind=kind))
+                    text = item.get("v", "")
+                    if holder is groups and re.search(r"\d", text) and not re.fullmatch(r"Group\d+", text):
+                        text = f"Group{index + 1}"  # a name that a person gave to a group can hold a number of the cells
+                    item.set("v", adapter.anonymize(text, force_pii=force, kind=kind))
                 if holder is (groups if groups is not None else shared):
                     places[index] = kept
+                if holder is shared:
+                    shared_kept[-1].add(index)
                 kept += 1
             for key in ("minValue", "maxValue", "minDate", "maxDate"):
                 holder.attrib.pop(key, None)
@@ -799,6 +810,14 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
             for key in _NUMBERS_IN_GROUPS:
                 limits.attrib.pop(key, None)
         moved.append(places)
+    for field in fields:
+        group, chosen = field.find(f"{{{S}}}fieldGroup"), field.find(f"{{{S}}}fieldGroup/{{{S}}}discretePr")
+        if chosen is None or not 0 <= int(group.get("base", "-1")) < len(fields):
+            continue
+        for index, x in enumerate(list(chosen)):  # the group of each item of the base field, in its order
+            if index not in shared_kept[int(group.get("base"))]:
+                chosen.remove(x)
+        chosen.set("count", str(len(chosen)))
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True), moved, inside
 
 
@@ -1128,9 +1147,8 @@ def run(
         }
         pivot_tables = {n: found for n, found in _pivot_tables(zf_in, list(sheet_meta)).items() if n not in dropped_parts}
         pivot_areas: dict[str, list[tuple[int, int, int, int]]] = {}
-        for member, area, _, _ in pivot_tables.values():
-            if area:
-                pivot_areas.setdefault(member, []).append(area)
+        for member, areas, _, _ in pivot_tables.values():
+            pivot_areas.setdefault(member, []).extend(areas)
 
         # 7. Stream-write sanitized ZIP archive.
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf_out:
