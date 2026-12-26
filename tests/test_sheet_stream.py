@@ -442,6 +442,31 @@ def test_cli_numbers_flag(tmp_path: Path) -> None:
         assert e2 + e3 == pytest.approx(0.0, abs=1e-5)
 
 
+@pytest.mark.parametrize("heading,format_kind,value,moves", [
+    ("Prior Year Revenue", "GENERAL", 1234.5, True),
+    ("Current Period Cost", "GENERAL", 99.5, True),
+    ("Month Sales", "GENERAL", 5100, True),
+    ("Quarter Revenue", "GENERAL", 5100, True),
+    ("Fiscal Year Budget", "GENERAL", 5100, True),
+    ("Period 1", "FINANCIAL_FMT", 5100, True),
+    ("Month 3", "FINANCIAL_FMT", 5100, True),
+    ("Year 2023", "FINANCIAL_FMT", 5100, True),
+    ("Year", "GENERAL", 2023, False),
+    ("Fiscal Year", "GENERAL", 2024, False),
+    ("Period", "GENERAL", 7, False),
+    ("Posting Date", "DATE", 45300, False),
+    ("Units", "FINANCIAL_FMT", 12, False),
+    ("Sales count", "GENERAL", 12, False),
+    ("Tax rate", "GENERAL", 0.15, False),
+    ("Phone", "GENERAL", 5145550199, False),
+])
+def test_a_word_of_time_says_which_amount(heading: str, format_kind: str, value: float, moves: bool) -> None:
+    """A year, a period or a month in a heading says which amount it is. Only alone does it head the years and periods themselves."""
+    from anonymizit.engines.sheet_classify import HeaderClassifier, NumberFormatKind, should_scale_number
+
+    assert should_scale_number(value, NumberFormatKind[format_kind], HeaderClassifier().classify_header(heading)) is moves
+
+
 def test_header_classifier_word_boundaries() -> None:
     """Short tokens like 'sin' and 'pin' must not misclassify Closing Balance or Shipping Cost."""
     from anonymizit.engines.sheet_classify import ColumnRole, HeaderClassifier

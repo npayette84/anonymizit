@@ -27,6 +27,7 @@ class ColumnRole(str, Enum):
     FINANCIAL = "financial"
     PSEUDONYM_ID = "pseudonym_id"
     NON_FINANCIAL = "non_financial"
+    QUALIFIER = "qualifier"  # a heading that only says when or which one: "Year", "Period", "Version"
     PII_TEXT = "pii_text"
     UNKNOWN = "unknown"
 
@@ -73,7 +74,6 @@ _EXACT_PSEUDONYM_ID_HEADERS = frozenset({"id", "gl", "g/l", "acct id", "account 
 _DEFAULT_NON_FINANCIAL_KEYWORDS = (
     "node#",
     "node #",
-    "level",
     "unique key",
     "cc+je",
     "je number",
@@ -88,16 +88,6 @@ _DEFAULT_NON_FINANCIAL_KEYWORDS = (
     "reference id",
     "ref id",
     "ref #",
-    "posting date",
-    "creation date",
-    "entry date",
-    "doc date",
-    "date",
-    "fiscal year",
-    "year",
-    "period",
-    "month",
-    "quarter",
     "total lines",
     "line count",
     "row count",
@@ -113,11 +103,26 @@ _DEFAULT_NON_FINANCIAL_KEYWORDS = (
     "%",
     "index",
     "rank",
-    "tier",
-    "version",
     "phone",
     "zip",
     "postal",
+)
+
+# Words that say when an amount was, or which one it is. Alone, they head the years and periods themselves.
+_DEFAULT_QUALIFIER_KEYWORDS = (
+    "posting date",
+    "creation date",
+    "entry date",
+    "doc date",
+    "date",
+    "fiscal year",
+    "year",
+    "period",
+    "month",
+    "quarter",
+    "version",
+    "level",
+    "tier",
 )
 
 _DEFAULT_FINANCIAL_KEYWORDS = (
@@ -328,6 +333,7 @@ class HeaderClassifier:
         self._non_financial = self._compile_keywords((*extra_non_financial, *_DEFAULT_NON_FINANCIAL_KEYWORDS))
         self._pseudonym_id = self._compile_keywords((*extra_id, *_DEFAULT_PSEUDONYM_ID_KEYWORDS))
         self._pii = self._compile_keywords((*extra_pii, *_DEFAULT_PII_KEYWORDS))
+        self._qualifier = self._compile_keywords(_DEFAULT_QUALIFIER_KEYWORDS)
 
     def classify_header(self, header_text: str) -> ColumnRole:
         """Determine the semantic role of a column header or PivotCache field name."""
@@ -360,6 +366,9 @@ class HeaderClassifier:
             if pat.search(norm):
                 return ColumnRole.FINANCIAL
 
+        # "Prior Year Revenue" is an amount, and so is "Period 1" over amounts: only a heading of nothing else holds no amount.
+        if any(pat.fullmatch(norm.strip(" :#.()")) for pat in self._qualifier):
+            return ColumnRole.QUALIFIER
         return ColumnRole.UNKNOWN
 
     def id_floor(self, header_text: str) -> int | None:
@@ -370,7 +379,7 @@ class HeaderClassifier:
         norm = " ".join((header_text or "").lower().split())
         if role == ColumnRole.PII_TEXT:
             # "Manager" over a number is somebody's number. "Department budget" is an amount, and "Contact count" counts.
-            counted = any(pat.search(norm) for pat in (*self._financial, *self._non_financial))
+            counted = any(pat.search(norm) for pat in (*self._financial, *self._non_financial, *self._qualifier))
             return None if counted and not names_a_number(norm) else 1
         return _LONG_ID if role != ColumnRole.FINANCIAL and names_a_number(norm) else None
 
@@ -414,6 +423,8 @@ def should_scale_number(value: float, fmt_kind: NumberFormatKind, col_role: Colu
         return False
     if col_role in (ColumnRole.NON_FINANCIAL, ColumnRole.PSEUDONYM_ID):
         return False
+    if col_role == ColumnRole.QUALIFIER:
+        return fmt_kind == NumberFormatKind.FINANCIAL_FMT
     if col_role == ColumnRole.FINANCIAL:
         return True
     if fmt_kind == NumberFormatKind.FINANCIAL_FMT:

@@ -654,7 +654,8 @@ def _patch_worksheet_stream(
                 counters["NUMBER_MOVED"] += 1
                 new_body = body[: vm.start(1)] + new_val + body[vm.end(1) :]
                 return f"<c{attrs}>{new_body}</c>"
-            if val and fmt_kind not in (NumberFormatKind.DATE, NumberFormatKind.PERCENT) and col_role != ColumnRole.NON_FINANCIAL:
+            said = col_role in (ColumnRole.NON_FINANCIAL, ColumnRole.QUALIFIER) and fmt_kind != NumberFormatKind.FINANCIAL_FMT
+            if val and fmt_kind not in (NumberFormatKind.DATE, NumberFormatKind.PERCENT) and not said:
                 kept_numbers[f"{safe_sheet_name}!{col}"] += 1
 
         return m.group(0)

@@ -1165,8 +1165,8 @@ def _as_inline(*places):
 
 @pytest.mark.parametrize("written", ["shared", "inline"])
 def test_names_of_groups_of_a_pivot_table_that_went(tmp_path, written):
-    """The names of its groups went from its cells, and with them every text with a digit in it: the same text in the cells of
-    its source, in another pivot table and anywhere else was emptied too, because Excel keeps each text once."""
+    """The names of the groups of a pivot table that went, and the totals named after them, go from its cells and nowhere else.
+    A text with a digit stays in the table when it names no group, and a shared text stays wherever a cell outside the table uses it."""
     caps = ["<1/9/2024", "2024", "2025", ">3/1/2025"]
     table = [["Day", "Shop 2", "Sales"], *([45300 + 40 * i, ["Store 12", "Store 7"][i % 2], 1000 + 137 * i] for i in range(10))]
     years = Made("Day", caps, lambda n: str(_day(n).year), '<rangePr groupBy="years" startDate="2024-01-09T00:00:00" endDate="2025-03-01T00:00:00"/>')
@@ -1183,3 +1183,27 @@ def test_names_of_groups_of_a_pivot_table_that_went(tmp_path, written):
     held = parts(out)
     texts = [html.unescape(m) for m in re.findall(r"<t[^>]*>([^<]*)</t>", held["xl/sharedStrings.xml"].decode())]
     assert "2025" not in texts and "2024 Total" not in texts  # nothing outside used them
+
+
+def test_a_year_in_a_heading_kept_the_real_amounts(tmp_path):
+    """"Year" in "Prior Year Revenue" said that the column held years, so its amounts stayed real beside scaled ones and gave the factor away."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    money = book.add_format({"num_format": "#,##0.00"})
+    sheet.write_row(0, 0, ["Year", "Prior Year Revenue", "Amount", "Units", "Period 1"])
+    rows = [(2023, 1234567.89, 5100.5, 12, 4), (2024, 2345678, 6200.25, 15, 7)]
+    for row, (year, prior, amount, units, period) in enumerate(rows, 1):
+        sheet.write(row, 0, year)
+        sheet.write(row, 1, prior, money)
+        sheet.write(row, 2, amount, money)
+        sheet.write(row, 3, units, money)  # a count, though written like an amount
+        sheet.write(row, 4, period)
+    book.close()
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", find_names=False, ocr=False)
+    cells = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output)["Data"].iter_rows(min_row=2)]
+    factor = cells[0][2] / 5100.5
+    assert factor != pytest.approx(1)
+    assert [row[1] for row in cells] == pytest.approx([1234567.89 * factor, 2345678 * factor], rel=1e-6)  # one factor, like the amounts
+    assert [row[0] for row in cells] == [2023, 2024] and [row[3] for row in cells] == [12, 15] and [row[4] for row in cells] == [4, 7]
+    [line] = [line for line in result.report.to_review if line.startswith("Numbers that are still the real ones")]
+    assert "Sheet1!D (2)" in line and "Sheet1!E (2)" in line and "Sheet1!A" not in line  # nothing that looks like an amount stays unsaid
