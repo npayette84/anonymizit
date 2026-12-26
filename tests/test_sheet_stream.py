@@ -333,13 +333,12 @@ def test_scale_mode_preserves_balance_formulas_and_security(tmp_path: Path) -> N
         assert cells["E6"].find(f"{{{NS_MAIN}}}f").text == 'SUMIF(B2:B3,"=PERSON_1",E2:E3)'
         assert cells["E7"].find(f"{{{NS_MAIN}}}f").text == "ROUND(E2,2)+50000"
 
-        # PivotCache sanitized in-place without forcing refreshOnLoad.
+        # The pivot cache keeps no records and no numbers, and Excel fills it in again when it opens the file.
         pdef = zf.read("xl/pivotCache/pivotCacheDefinition1.xml").decode()
-        prec = zf.read("xl/pivotCache/pivotCacheRecords1.xml").decode()
-        assert 'refreshOnLoad="1"' not in pdef
+        assert "xl/pivotCache/pivotCacheRecords1.xml" not in names
+        assert 'refreshOnLoad="1"' in pdef and 'saveData="0"' in pdef
         assert "Claire Tremblay" not in pdef
         assert "1500.5" not in pdef
-        assert "1500.5" not in prec
 
 
 def test_jitter_mode_scales_cells_independently(tmp_path: Path) -> None:
@@ -611,23 +610,6 @@ def test_social_insurance_numbers_go_also_when_details_stay(tmp_path: Path) -> N
     sin, social, phone, *_, amount = [cell.value for cell in openpyxl.load_workbook(out)["People"][2]][:8]
     assert sin != 123456782 and social != 234567897
     assert phone == 5145550199 and amount == 100
-
-
-def test_id_numbers_in_a_pivot_cache_are_replaced() -> None:
-    from collections import Counter
-
-    from anonymizit.engines.sheet_classify import HeaderClassifier, IDPseudonymizer
-    from anonymizit.finders.engine import Finder
-    from anonymizit.report import Report
-    from anonymizit.settings import Settings
-
-    settings = Settings(find_names=False)
-    ids = IDPseudonymizer("salt")
-    raw = b'<pivotCacheDefinition><cacheFields><cacheField name="SIN"><sharedItems minValue="123456782" maxValue="123456782"><n v="123456782"/></sharedItems></cacheField></cacheFields></pivotCacheDefinition>'
-    numbers = sheet_stream._PivotNumbers(ids, settings, sheet_stream.random.Random(1), 1.5, Counter(), Counter(), Counter())
-    new, _ = sheet_stream._patch_pivot_cache_definition(
-        raw, HeaderClassifier(), sheet_stream._FinderTextAdapter(Finder(settings), Report()), numbers, settings, None, "PivotCache1")
-    assert b"123456782" not in new and new.count(str(ids.pseudonymize_int(123456782)).encode()) == 3
 
 
 @pytest.mark.parametrize("title", ["Payroll 2024", "Phone list", "Company name list", "Invoice"])

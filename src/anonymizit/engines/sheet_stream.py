@@ -32,9 +32,9 @@ from ..pictures import ReviewSheet, picture_id
 from ..pipeline import stop_on_leaks
 from ..report import Report
 from ..settings import Settings
-from ..sheets.formula import NotReadable, Piece, column_letters, column_number, quote_sheet, rewrite, unquote_sheet
+from ..sheets.formula import NotReadable, Piece, column_number, quote_sheet, rewrite, unquote_sheet
 from .office import chart_strings, loose_words, paragraphs
-from .ooxml import ALLOWED_IN_WORKBOOKS, MACRO_WORKBOOK, MAX_UNPACKED, MAX_XML, UNKNOWN_PARTS, WORKBOOK, Package, parse, tell_gone
+from .ooxml import ALLOWED_IN_WORKBOOKS, MACRO_WORKBOOK, MAX_UNPACKED, MAX_XML, UNKNOWN_PARTS, WORKBOOK, Package, R, S, drop, local, parse, tell_gone
 from .sheet_charts import forget_cells
 from .sheet_classify import (
     NS_MAIN,
@@ -69,18 +69,11 @@ _FORMULA_TAG_RE = re.compile(r"(<f\b[^>]*>)(.*?)(</f>)|<f\b[^/>]*/>", re.DOTALL)
 _VALUE_TAG_RE = re.compile(r"<v>([^<]*)</v>")
 _INLINE_T_RE = re.compile(r"(<t\b[^>]*>)(.*?)(</t>)", re.DOTALL)
 _SI_RE = re.compile(r"<si\b[^>]*>(.*?)</si>", re.DOTALL)
-_PIVOT_RECORD_CHILD_RE = re.compile(r'<([a-zA-Z]+)\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)(?:/>|>(.*?)</\1>)', re.DOTALL)
-_PIVOT_N_TAG_RE = re.compile(r'<n\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)(/>|>.*?</n>)', re.DOTALL)
-_PIVOT_S_TAG_RE = re.compile(r'<s\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)(/>|>)', re.DOTALL)
-_ATTR_V_RE = re.compile(r'\bv="([^"]*)"')
-_ATTR_MIN_RE = re.compile(r'\bminValue="([^"]*)"')
-_ATTR_MAX_RE = re.compile(r'\bmaxValue="([^"]*)"')
 # Formulas outside the cells: rules, lists, named cells, columns of tables.
 _LOOSE_FORMULA_RE = re.compile(r"(<(?:\w+:)?(?:f|formula|formula1|formula2|definedName|calculatedColumnFormula|totalsRowFormula)\b[^>]*(?<!/)>)([^<]*)(?=</)")
 _HYPERLINK_RE = re.compile(r"<(?:\w+:)?hyperlink\b[^>]*>")
 _PAGE_HEADER_RE = re.compile(r"([^<>]*)(?=</(?:\w+:)?(?:odd|even|first)(?:Header|Footer)>)")
 # What a filter shows, and a typed list of what a cell may hold.
-_NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?")
 _LISTED_RE = re.compile(r'<(?:\w+:)?(?:customF|f)ilter\b[^>]*>|<(?:\w+:)?formula1>(?:"|&quot;)[^<]*')
 _NUMERIC_ONLY_RE = re.compile(r"^[\s\d.,+\-%$()]+$")
 
@@ -97,8 +90,8 @@ _BANNER_PII_LABELS = (
     "owner",
 )
 
-# The kinds of parts that open_clean keeps, and the records of pivot caches, which are cleaned here as they stream. All others go.
-_KEPT = ALLOWED_IN_WORKBOOKS | {MACRO_WORKBOOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml"}
+# The kinds of parts that open_clean keeps. All others go, the records of pivot caches too.
+_KEPT = ALLOWED_IN_WORKBOOKS | {MACRO_WORKBOOK}
 _DRAWINGS = ("chart+xml", "chartex+xml", "chartshapes+xml", "drawing+xml", "diagramData+xml", "diagramDrawing+xml")
 _DEAD_LINK_RE = re.compile(r'<((?:\w+:)?\w+)\b[^>]*?\sr:(?:id|embed|link|pict)="([^"]*)"[^>]*?(?:/>|>.*?</\1>)', re.DOTALL)
 # What is left empty once an element went, from the inside out: Package.tidy and drop do the same with the tree.
@@ -519,12 +512,11 @@ def _patch_worksheet_stream(
     kept_numbers: Counter,
     id_floors: dict[str, int],
     shared_strings: list[str],
-    cells: _SourceCells,
+    pivot_areas: list[tuple[int, int, int, int]],
     dead: set[str],
 ) -> None:
     changed_text_map = adapter.changed_mapping
     hide_details = settings.hide_details
-    member = zip_info.filename
     beside: tuple[str, str] = ("", "")  # the last text, and its row: "SIN:" in front of a number
 
     def _patch_cell(m: re.Match[str]) -> str:
@@ -550,9 +542,6 @@ def _patch_worksheet_stream(
                     new_body = new_body[: fm.start(2)] + _xml_escape(updated) + new_body[fm.end(2) :]
 
             if "<v>" in new_body:
-                vm, rm = _VALUE_TAG_RE.search(new_body), _ATTR_R_RE.search(attrs)
-                if vm and rm and _NUMBER_RE.fullmatch(vm.group(1)):
-                    cells.note(member, rm.group(1), rm.group(2), float(vm.group(1)), "formula")
                 new_body, n_sub = _VALUE_TAG_RE.subn("", new_body, count=1)
                 if n_sub:
                     counters["cached_stripped"] += 1
@@ -598,6 +587,9 @@ def _patch_worksheet_stream(
 
             rm = _ATTR_R_RE.search(attrs)
             col = rm.group(1) if rm else ""
+            if rm and any(top <= int(rm.group(2)) <= bottom and left <= column_number(col) <= right for top, left, bottom, right in pivot_areas):
+                counters["pivot_cells"] += 1
+                return f"<c{attrs}>{_VALUE_TAG_RE.sub('', body)}</c>"  # Excel shows the numbers again when it refreshes the table
             sm = _ATTR_S_RE.search(attrs)
             style_idx = int(sm.group(1)) if sm else None
             fmt_kind = style_classifier.get_kind(style_idx)
@@ -612,8 +604,6 @@ def _patch_worksheet_stream(
             if (hide_details or id_role == ColumnRole.PII_TEXT) and is_id_number(val, fmt_kind, id_role, floor):
                 new_id = str(id_pseudonymizer.pseudonymize_int(int(val)))
                 counters["REFERENCE"] += 1
-                if rm:
-                    cells.note(member, col, rm.group(2), val, "id")
                 new_body = body[: vm.start(1)] + new_id + body[vm.end(1) :]
                 return f"<c{attrs}>{new_body}</c>"
 
@@ -623,12 +613,8 @@ def _patch_worksheet_stream(
                 factor = uniform_factor if (mode == "scale" and uniform_factor is not None) else rng.uniform(_SCALE_MIN, _SCALE_MAX)
                 new_val = _format_scaled_number(val * factor)
                 counters["NUMBER_MOVED"] += 1
-                if rm:
-                    cells.note(member, col, rm.group(2), val, "scaled")
                 new_body = body[: vm.start(1)] + new_val + body[vm.end(1) :]
                 return f"<c{attrs}>{new_body}</c>"
-            if rm:
-                cells.note(member, col, rm.group(2), val, "kept")
             if val and fmt_kind not in (NumberFormatKind.DATE, NumberFormatKind.PERCENT) and col_role != ColumnRole.NON_FINANCIAL:
                 kept_numbers[f"{safe_sheet_name}!{col}"] += 1
 
@@ -675,259 +661,6 @@ def _patch_listed(xml: str, ids: IDPseudonymizer) -> str:
     return _LISTED_RE.sub(lambda m: re.sub(r"(?<![\w.])\d{4,18}(?![\w.])", lambda n: ids.known(n[0]), m[0]), xml)
 
 
-_Source = tuple[str, int, int, int, int]  # the part of the sheet, first column, first row, last column, last row
-_Done = dict[float, set[str]]  # what the sheet did with each number of a column
-_PivotField = tuple[ColumnRole, str, int | None, _Done | None]  # role, kind of name, smallest ID, what its column did
-_LEFT_OUT = ""  # a number that a pivot cache cannot keep in any way that agrees with the sheet
-
-
-class _SourceCells:
-    """What the sheets did with each number that a pivot cache copies: "scaled", "kept", "id", or "formula", which Excel works out anew."""
-
-    def __init__(self, sources: list[_Source | None]) -> None:
-        self._rows: dict[tuple[str, str], tuple[int, int]] = {}
-        self._done: dict[tuple[str, str], _Done] = {}
-        for member, first, top, last, bottom in filter(None, sources):
-            for column in range(first, last + 1):
-                low, high = self._rows.get((member, column_letters(column)), (top, bottom))
-                self._rows[(member, column_letters(column))] = (min(low, top), max(high, bottom))
-
-    def note(self, member: str, column: str, row: str, value: float, what: str) -> None:
-        rows = self._rows.get((member, column))
-        if rows and rows[0] < int(row) <= rows[1]:
-            self._done.setdefault((member, column), {}).setdefault(value, set()).add(what)
-
-    def columns(self, source: _Source | None) -> list[_Done] | None:
-        if source is None:
-            return None
-        member, first, _, last, _ = source
-        return [self._done.get((member, column_letters(column)), {}) for column in range(first, last + 1)]
-
-
-def _named_ranges(zf: zipfile.ZipFile, sheets: list[tuple[str, str, bool]], by_sheet: dict[str, str]) -> dict[str, tuple[str | None, str]]:
-    """The tables and the defined names of a workbook, which share one list of names: the part of their sheet and their cells."""
-    named: dict[str, tuple[str | None, str]] = {}
-    for name, text in re.findall(r'<(?:\w+:)?definedName\b[^>]*?\bname="([^"]*)"[^>]*>([^<]*)<', zf.read("xl/workbook.xml").decode("utf-8", "replace")):
-        sheet, _, ref = _xml_unescape(text).rpartition("!")
-        sheet = sheet[1:-1].replace("''", "'") if sheet.startswith("'") else sheet
-        named[_xml_unescape(name).casefold()] = (by_sheet.get(sheet.casefold()), ref)
-    for _, member, _ in sheets:
-        try:
-            rels = ET.fromstring(zf.read(Package.rels_name(member)))
-        except KeyError:
-            continue
-        for rel in rels:
-            if rel.attrib.get("Type", "").endswith("/table") and rel.attrib.get("TargetMode") != "External":
-                try:
-                    table = ET.fromstring(zf.read(Package.resolve(member, rel.attrib.get("Target", "")))).attrib
-                except KeyError:
-                    continue
-                for key in ("name", "displayName"):
-                    if key in table:
-                        named[table[key].casefold()] = (member, table.get("ref", ""))
-    return named
-
-
-def _pivot_source(raw_xml: bytes, by_sheet: dict[str, str], named: dict[str, tuple[str | None, str]]) -> _Source | None:
-    """The cells that a pivot cache copies: a range on a sheet, a table or a defined name. None for anything else."""
-    tag = re.search(rb"<(?:\w+:)?worksheetSource\b[^>]*>", raw_xml)
-    attrs = {key.decode(): _xml_unescape(value.decode("utf-8")) for key, value in re.findall(rb'\b([\w:]+)="([^"]*)"', tag[0])} if tag else {}
-    if "r:id" in attrs:  # another file
-        return None
-    member, ref = (by_sheet.get(attrs["sheet"].casefold()), attrs.get("ref", "")) if "sheet" in attrs else named.get(attrs.get("name", "").casefold(), (None, ""))
-    cells = re.fullmatch(r"\$?([A-Za-z]{1,3})\$?(\d+):\$?([A-Za-z]{1,3})\$?(\d+)", ref)
-    if not member or not cells:
-        return None
-    return member, column_number(cells[1]), int(cells[2]), column_number(cells[3]), int(cells[4])
-
-
-class _PivotNumbers:
-    """The numbers of a pivot cache. Each one is treated like the same number in the cells it copies, or left out."""
-
-    def __init__(self, ids: IDPseudonymizer, settings: Settings, rng: random.Random, uniform_factor: float | None, counters: Counter, kept: Counter, left_out: Counter) -> None:
-        self._ids, self._hide, self._rng, self._factor = ids, settings.hide_details, rng, uniform_factor
-        self._counters, self._kept, self._left_out = counters, kept, left_out
-
-    def new(self, raw: str, field: _PivotField, place: str | None) -> str | None:
-        """The new value of a number, None when it stays, or _LEFT_OUT. Only a number with a place is counted: a smallest or largest value is a copy."""
-        try:
-            value = float(raw)
-        except ValueError:
-            return None
-        role, _, floor, done = field
-        seen = done.get(value) if done is not None else None
-        if is_id_number(value, NumberFormatKind.GENERAL, role, floor) or seen == {"id"}:
-            self._counters["REFERENCE"] += place is not None
-            return str(self._ids.pseudonymize_int(int(value)))
-        if not math.isfinite(value) or not value or not self._hide:
-            return None
-        if seen == {"scaled"}:
-            self._counters["pivot_numbers"] += place is not None
-            factor = self._factor if self._factor is not None else self._rng.uniform(_SCALE_MIN, _SCALE_MAX)
-            return _format_scaled_number(value * factor)
-        if seen == {"kept"}:
-            if place is not None and role != ColumnRole.NON_FINANCIAL:
-                self._kept[place] += 1
-            return None
-        if place is not None:
-            self._left_out[place] += 1
-        return _LEFT_OUT
-
-
-def _patch_pivot_cache_definition(
-    raw_xml: bytes,
-    header_classifier: HeaderClassifier,
-    adapter: _FinderTextAdapter,
-    numbers: _PivotNumbers,
-    settings: Settings,
-    columns: list[_Done] | None,
-    place: str,
-) -> tuple[bytes, list[_PivotField]]:
-    text = raw_xml.decode("utf-8", errors="replace")
-    # Remove refreshOnLoad="1" so Excel does not refresh PivotTables BEFORE fullCalcOnLoad="1"
-    # recalculates formula columns whose cached <v> values were stripped.
-    text = re.sub(
-        r"<pivotCacheDefinition\b[^>]*>",
-        lambda m: re.sub(r'\s+refreshOnLoad="[^"]*"', "", m.group(0)),
-        text,
-        count=1,
-    )
-
-    field_meta: list[_PivotField] = []
-    cf_re = re.compile(r"(<cacheField\b[^>]*>)(.*?)(</cacheField>)", re.DOTALL)
-    name_re = re.compile(r'\bname="([^"]*)"')
-    hide_details = settings.hide_details
-
-    def _patch_field(m: re.Match[str]) -> str:
-        open_tag, inner, close_tag = m.group(1), m.group(2), m.group(3)
-        nm = name_re.search(open_tag)
-        fname = _xml_unescape(nm.group(1)) if nm else ""
-        role = header_classifier.classify_header(fname)
-        kind = "REFERENCE" if role == ColumnRole.PSEUDONYM_ID else header_classifier.pii_kind(fname)
-        floor = header_classifier.id_floor(fname) if hide_details or role == ColumnRole.PII_TEXT else None
-        index = len(field_meta)
-        field = (role, kind, floor, columns[index] if columns is not None and index < len(columns) else None)
-        field_meta.append(field)
-        where = f"{place} field {index + 1}"
-
-        def _n(nm_match: re.Match[str]) -> str:
-            attrs, close = nm_match.group(1), nm_match.group(2)
-            vm = _ATTR_V_RE.search(attrs)
-            new = numbers.new(vm.group(1), field, where) if vm else None
-            if new == _LEFT_OUT:
-                return "<m/>"
-            return nm_match.group(0) if new is None else f"<n{attrs[: vm.start(1)]}{new}{attrs[vm.end(1) :]}{close}"
-
-        def _limit(am: re.Match[str]) -> str:
-            new = numbers.new(am.group(1), field, None)
-            return am.group(0) if new is None else "" if new == _LEFT_OUT else f'{am.group(0).split("=")[0]}="{new}"'
-
-        patched = _PIVOT_N_TAG_RE.sub(_n, inner)
-        if patched.count("<m/>") > inner.count("<m/>"):
-            patched = re.sub(r"<sharedItems\b", '<sharedItems containsBlank="1"', re.sub(r'\s+containsBlank="[^"]*"', "", patched, count=1), count=1)
-        inner = _ATTR_MAX_RE.sub(_limit, _ATTR_MIN_RE.sub(_limit, patched))
-
-        # Always run string sharedItems through Finder (forced for PII/ID columns, pattern/known-name for others).
-        force = role == ColumnRole.PII_TEXT or (hide_details and role == ColumnRole.PSEUDONYM_ID)
-
-        def _patch_s(sm: re.Match[str]) -> str:
-            attrs, close = sm.group(1), sm.group(2)
-            vm = _ATTR_V_RE.search(attrs)
-            if not vm:
-                return sm.group(0)
-            anon = _xml_escape(adapter.anonymize(_xml_unescape(vm.group(1)), force_pii=force, kind=kind))
-            return f"<s{attrs[: vm.start(1)]}{anon}{attrs[vm.end(1) :]}{close}"
-
-        inner = _PIVOT_S_TAG_RE.sub(_patch_s, inner)
-        return open_tag + inner + close_tag
-
-    return cf_re.sub(_patch_field, text).encode("utf-8"), field_meta
-
-
-def _patch_pivot_cache_records_stream(
-    zf_in: zipfile.ZipFile,
-    zf_out: zipfile.ZipFile,
-    zip_info: zipfile.ZipInfo,
-    field_meta: list[_PivotField],
-    adapter: _FinderTextAdapter,
-    numbers: _PivotNumbers,
-    settings: Settings,
-    place: str,
-) -> None:
-    record_re = re.compile(r"<r>(.*?)</r>", re.DOTALL)
-    num_fields = len(field_meta)
-    hide_details = settings.hide_details
-    unknown_field: _PivotField = (ColumnRole.UNKNOWN, "NAME", None, None)
-
-    def _patch_record(rm: re.Match[str]) -> str:
-        inner = rm.group(1)
-        idx = -1
-
-        def _patch_child(cm: re.Match[str]) -> str:
-            nonlocal idx
-            idx += 1
-            tag, attrs, child_body = cm.group(1), cm.group(2), cm.group(3)
-            tail = "/>" if child_body is None else f">{child_body}</{tag}>"
-            field = field_meta[idx] if idx < num_fields else unknown_field
-            role, kind = field[0], field[1]
-
-            if tag == "n":
-                vm = _ATTR_V_RE.search(attrs)
-                new = numbers.new(vm.group(1), field, f"{place} field {idx + 1}") if vm else None
-                if new == _LEFT_OUT:
-                    return "<m/>"
-                return cm.group(0) if new is None else f"<n{attrs[: vm.start(1)]}{new}{attrs[vm.end(1) :]}{tail}"
-
-            if tag == "s":
-                vm = _ATTR_V_RE.search(attrs)
-                if vm:
-                    orig = _xml_unescape(vm.group(1))
-                    force = role == ColumnRole.PII_TEXT or (hide_details and role == ColumnRole.PSEUDONYM_ID)
-                    anon = adapter.anonymize(orig, force_pii=force, kind=kind)
-                    if anon != orig:
-                        return f"<s{attrs[: vm.start(1)]}{_xml_escape(anon)}{attrs[vm.end(1) :]}{tail}"
-
-            return cm.group(0)
-
-        return "<r>" + _PIVOT_RECORD_CHILD_RE.sub(_patch_child, inner) + "</r>"
-
-    out_info = zipfile.ZipInfo(zip_info.filename, date_time=_ZIP_EPOCH)
-    out_info.compress_type = zipfile.ZIP_DEFLATED
-    with zf_in.open(zip_info, "r") as fin, zf_out.open(out_info, "w") as fout:
-        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        buf = ""
-        while True:
-            chunk = fin.read(_STREAM_CHUNK_SIZE)
-            if not chunk:
-                buf += decoder.decode(b"", final=True)
-                break
-            buf += decoder.decode(chunk)
-            last_end = buf.rfind("</r>")
-            if last_end == -1:
-                continue
-            fout.write(record_re.sub(_patch_record, buf[: last_end + 4]).encode("utf-8"))
-            buf = buf[last_end + 4 :]
-        if buf:
-            fout.write(record_re.sub(_patch_record, buf).encode("utf-8"))
-
-
-def _map_pivot_def_to_records(zf: zipfile.ZipFile) -> dict[str, str]:
-    mapping: dict[str, str] = {}
-    names = set(zf.namelist())
-    for name in names:
-        if name.startswith("xl/pivotCache/pivotCacheDefinition") and name.endswith(".xml"):
-            base = posixpath.basename(name)
-            rels_path = f"xl/pivotCache/_rels/{base}.rels"
-            if rels_path in names:
-                rels = ET.fromstring(zf.read(rels_path))
-                for rel in rels:
-                    target = rel.attrib.get("Target", "")
-                    if "pivotCacheRecords" in target:
-                        rec_path = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join("xl/pivotCache", target))
-                        mapping[name] = rec_path
-    return mapping
-
-
 def _patch_drawing(raw_xml: bytes, finder: Finder, adapter: _FinderTextAdapter, sheet_names: _SheetNames, settings: Settings, report: Report) -> bytes:
     """A chart, or a sheet's layer of shapes: no copies of cells, new names of sheets, and clean texts."""
     root = parse(raw_xml)
@@ -964,18 +697,23 @@ def _part_types(content_types: bytes, names: set[str]) -> dict[str, str]:
     return {name: overrides.get(name.casefold(), defaults.get(name.rsplit("/", 1)[-1].rpartition(".")[2].lower(), "")) for name in names}
 
 
-def _dead_links(zf: zipfile.ZipFile, owner: str, dropped: set[str]) -> set[str]:
-    """The relationships of a part that point to a part that is gone."""
+def _links(zf: zipfile.ZipFile, owner: str) -> list[tuple[str, str, str]]:
+    """The relationships of a part to other parts: their id, their type and the part they point to."""
     try:
         rels = ET.fromstring(zf.read(Package.rels_name(owner)))
     except KeyError:
-        return set()
-    gone = {name.casefold() for name in dropped}
-    return {
-        rel.attrib.get("Id", "")
+        return []
+    return [
+        (rel.attrib.get("Id", ""), rel.attrib.get("Type", ""), Package.resolve(owner, rel.attrib.get("Target", "")))
         for rel in rels
-        if rel.attrib.get("TargetMode") != "External" and Package.resolve(owner, rel.attrib.get("Target", "")).casefold() in gone
-    }
+        if rel.attrib.get("TargetMode") != "External"
+    ]
+
+
+def _dead_links(zf: zipfile.ZipFile, owner: str, dropped: set[str]) -> set[str]:
+    """The relationships of a part that point to a part that is gone."""
+    gone = {name.casefold() for name in dropped}
+    return {rid for rid, _, target in _links(zf, owner) if target.casefold() in gone}
 
 
 def _drop_dead_links(xml: str, dead: set[str]) -> str:
@@ -988,14 +726,142 @@ def _drop_dead_links(xml: str, dead: set[str]) -> str:
     return xml
 
 
-def _patch_pivot_table(raw_xml: bytes, adapter: _FinderTextAdapter) -> bytes:
-    """A pivot table repeats the names of its fields, and can give its items and totals names of their own."""
+def _pivot_tables(zf: zipfile.ZipFile, members: list[str]) -> dict[str, tuple[str, tuple[int, int, int, int] | None, str | None, str]]:
+    """Each pivot table: the sheet that it stands on, the cells that it shows there with its filters, its cache, and its first cell."""
+    found = {}
+    for member in members:
+        for _, kind, table in _links(zf, member):
+            if not kind.endswith("/pivotTable"):
+                continue
+            try:
+                tag = re.search(rb"<(?:\w+:)?location\b[^>]*>", zf.read(table))
+            except KeyError:
+                continue
+            where = tag and re.search(rb'\bref="\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?"', tag[0])
+            area = None
+            if where:
+                left, top = column_number(where[1].decode()), int(where[2])
+                # The filters stand above the table, a line apart, in pairs of a name and its choice.
+                rows, columns = (int(m[1]) if (m := re.search(rf'\b{key}="(\d+)"'.encode(), tag[0])) else 0 for key in ("rowPageCount", "colPageCount"))
+                area = (max(1, top - rows - 1) if rows else top, left, int(where[4] or top), max(column_number((where[3] or where[1]).decode()), left + 2 * columns - 1))
+            cache = next((target for _, kind, target in _links(zf, table) if kind.endswith("/pivotCacheDefinition")), None)
+            found[table] = (member, area, cache, f"{where[1].decode()}{where[2].decode()}" if where else "")
+    return found
+
+
+_NUMBERS_IN_GROUPS = ("startNum", "endNum", "startDate", "endDate", "autoStart", "autoEnd")
+
+
+def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_classifier: HeaderClassifier, sheet_names: _SheetNames, settings: Settings) -> tuple[bytes, list[dict[int, int]], bool]:
+    """A pivot cache without its records and without any number or date. Excel fills it in from the cells when it refreshes.
+
+    Also gives, for each field, where each item that stays has moved, and whether the source is inside the workbook."""
+    root = parse(raw_xml)
+    root.attrib.pop(f"{{{R}}}id", None)  # its records
+    root.set("saveData", "0")
+    root.set("refreshOnLoad", "1")
+    source = root.find(f"{{{S}}}cacheSource/{{{S}}}worksheetSource")
+    inside = source is not None and f"{{{R}}}id" not in source.attrib
+    if source is not None and source.get("sheet"):
+        source.set("sheet", sheet_names.name(source.get("sheet")))
+    for olap in root.iter(f"{{{S}}}tupleCache"):
+        drop(olap)
+    moved = []
+    for field in root.iter(f"{{{S}}}cacheField"):
+        name = field.get("name", "")
+        role = header_classifier.classify_header(name)
+        kind = "REFERENCE" if role == ColumnRole.PSEUDONYM_ID else header_classifier.pii_kind(name)
+        force = role == ColumnRole.PII_TEXT or (settings.hide_details and role == ColumnRole.PSEUDONYM_ID)
+        for key in ("name", "caption"):
+            if field.get(key):
+                field.set(key, adapter.anonymize(field.get(key)))
+        shared, groups = field.find(f"{{{S}}}sharedItems"), field.find(f"{{{S}}}fieldGroup/{{{S}}}groupItems")
+        places: dict[int, int] = {}
+        for holder in (shared, groups):
+            if holder is None:
+                continue
+            kept = 0
+            for index, item in enumerate(list(holder)):
+                # A group of numbers or dates is named after them: "1-100", "<1/1/2024".
+                if local(item) in ("n", "d") or (holder is groups and local(item) == "s" and re.search(r"\d", item.get("v", ""))):
+                    holder.remove(item)
+                    continue
+                if local(item) == "s":
+                    item.set("v", adapter.anonymize(item.get("v", ""), force_pii=force, kind=kind))
+                if holder is (groups if groups is not None else shared):
+                    places[index] = kept
+                kept += 1
+            for key in ("minValue", "maxValue", "minDate", "maxDate"):
+                holder.attrib.pop(key, None)
+            if "count" in holder.attrib:
+                holder.set("count", str(kept))
+        for limits in field.iter(f"{{{S}}}rangePr"):
+            for key in _NUMBERS_IN_GROUPS:
+                limits.attrib.pop(key, None)
+        moved.append(places)
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True), moved, inside
+
+
+_FORMAT_LISTS = {"formats", "conditionalFormats", "chartFormats"}
+
+
+def _empty_pivot_table(raw_xml: bytes, adapter: _FinderTextAdapter, moved: list[dict[int, int]] | None) -> bytes:
+    """A pivot table that points only to the items its cache still has, and shows nothing until Excel refreshes it.
+
+    It repeats the names of its fields, and can give its items and totals names of their own."""
 
     def _text(m: re.Match[str]) -> str:
         old = _xml_unescape(m[2])
         return m[0] if _PIVOT_OWN_NAME_RE.fullmatch(old) else m[1] + _xml_escape(adapter.anonymize(old))
 
-    return _PIVOT_TEXT_RE.sub(_text, raw_xml.decode("utf-8", errors="replace")).encode("utf-8")
+    root = parse(_PIVOT_TEXT_RE.sub(_text, raw_xml.decode("utf-8", errors="replace")).encode("utf-8"))
+    positions: list[dict[int, int]] = []  # for each field, where each of its items has moved
+    for number, field in enumerate(root.iter(f"{{{S}}}pivotField")):
+        places = moved[number] if moved is not None and number < len(moved) else None
+        position: dict[int, int] = {}
+        items = field.find(f"{{{S}}}items")
+        if items is not None:
+            for index, item in enumerate(list(items)):
+                if item.get("x") is not None and places is not None:
+                    if int(item.get("x")) not in places:
+                        items.remove(item)
+                        continue
+                    item.set("x", str(places[int(item.get("x"))]))
+                position[index] = len(position)
+            items.set("count", str(len(items)))
+        positions.append(position)
+
+    def _moved(field: str | None, item: str | None) -> str | None:
+        if field is None or item is None or not 0 <= int(field) < len(positions) or int(item) >= 1_048_576:
+            return item
+        new = positions[int(field)].get(int(item))
+        return None if new is None else str(new)
+
+    for element in [e for e in root.iter() if local(e) in ("rowItems", "colItems", "filters")]:
+        drop(element)  # what it showed, and the filters by amount; Excel works them out again
+    for element in [*root.iter(f"{{{S}}}pageField"), *root.iter(f"{{{S}}}dataField")]:
+        key, field = ("item", element.get("fld")) if local(element) == "pageField" else ("baseItem", element.get("baseField"))
+        new = _moved(field, element.get(key))
+        if new is None:
+            element.attrib.pop(key, None)
+        else:
+            element.set(key, new)
+    for reference in list(root.iter(f"{{{S}}}reference")):
+        if all(_moved(reference.get("field"), x.get("v")) is not None for x in reference.iter(f"{{{S}}}x")):
+            for x in reference.iter(f"{{{S}}}x"):
+                x.set("v", _moved(reference.get("field"), x.get("v")))
+            continue
+        entry = reference
+        while entry.getparent() is not None and local(entry) != "autoSortScope" and local(entry.getparent()) not in _FORMAT_LISTS:
+            entry = entry.getparent()
+        if entry.getparent() is not None:
+            entry.getparent().remove(entry)
+    for listed in [e for e in root.iter() if local(e) in _FORMAT_LISTS]:
+        if len(listed):
+            listed.set("count", str(len(listed)))
+        else:
+            drop(listed)
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
 
 
 def _patch_workbook_xml(raw_xml: bytes, sheet_names: _SheetNames, dead: set[str]) -> bytes:
@@ -1213,7 +1079,6 @@ def run(
         hardcoded_places: list[str] = []
         kept_numbers: Counter = Counter()
         drawings = {n for n, kind in types.items() if kind.endswith(_DRAWINGS) and n not in dropped_parts}
-        left_out: Counter = Counter()
 
         # 4. Pre-scan headers & PII shared-string indices across all sheets (including hidden).
         shared_strings = _load_shared_strings(zf_in)
@@ -1255,20 +1120,23 @@ def run(
 
         sheet_names = _SheetNames([name for name, _, _ in sheets], adapter)
 
-        pivot_def_to_rec = {d: r for d, r in _map_pivot_def_to_records(zf_in).items() if d not in dropped_parts and r not in dropped_parts}
-        pivot_defs = sorted(n for n in names - dropped_parts if types[n].endswith("pivotCacheDefinition+xml"))
-        pivot_records = {n for n in names - dropped_parts if types[n].endswith("pivotCacheRecords+xml")}
-        pivot_numbers = _PivotNumbers(id_pseudonymizer, settings, rng, uniform_factor, counters, kept_numbers, left_out)
-        by_sheet = {name.casefold(): member for name, member, _ in sheets if member in sheet_meta}
-        named = _named_ranges(zf_in, sheets, by_sheet)
-        pivot_sources = {d: _pivot_source(zf_in.read(d), by_sheet, named) for d in pivot_defs}
-        source_cells = _SourceCells(list(pivot_sources.values()))
+        # 6. Pivot tables keep their layout and their labels, but no number, until Excel refreshes them from the cleaned cells.
+        pivot_caches = {
+            n: _empty_pivot_cache(zf_in.read(n), adapter, header_classifier, sheet_names, settings)
+            for n in sorted(names - dropped_parts)
+            if types[n].endswith("pivotCacheDefinition+xml")
+        }
+        pivot_tables = {n: found for n, found in _pivot_tables(zf_in, list(sheet_meta)).items() if n not in dropped_parts}
+        pivot_areas: dict[str, list[tuple[int, int, int, int]]] = {}
+        for member, area, _, _ in pivot_tables.values():
+            if area:
+                pivot_areas.setdefault(member, []).append(area)
 
-        # 6. Stream-write sanitized ZIP archive. Pivot caches come last, once the cells they copy have been decided.
+        # 7. Stream-write sanitized ZIP archive.
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf_out:
             for info in zf_in.infolist():
                 fname = info.filename
-                if fname in dropped_parts or fname in pivot_records or fname in pivot_defs:
+                if fname in dropped_parts:
                     continue
                 if fname == "[Content_Types].xml":
                     _write_entry(zf_out, fname, _clean_content_types(zf_in.read(fname), dropped_parts, rewrite_macro_ct))
@@ -1296,7 +1164,7 @@ def run(
                         zf_in, zf_out, info, sname, col_roles, col_headers, header_row_by_col,
                         style_classifier, header_classifier, adapter, id_pseudonymizer,
                         settings, mode, rng, uniform_factor, counters, hardcoded_places, sheet_names, kept_numbers, id_floors, shared_strings,
-                        source_cells, _dead_links(zf_in, fname, dropped_parts),
+                        pivot_areas.get(fname, []), _dead_links(zf_in, fname, dropped_parts),
                     )
                     continue
                 if types[fname].lower().startswith("image/"):
@@ -1308,38 +1176,22 @@ def run(
                         raw = _drop_dead_links(raw.decode("utf-8"), dead).encode("utf-8")
                     _write_entry(zf_out, fname, _patch_drawing(raw, finder, adapter, sheet_names, settings, report))
                     continue
+                if fname in pivot_caches:
+                    _write_entry(zf_out, fname, pivot_caches[fname][0])
+                    continue
                 if types[fname].endswith("pivotTable+xml"):
-                    _write_entry(zf_out, fname, _patch_pivot_table(zf_in.read(fname), adapter))
+                    cache = pivot_caches.get(pivot_tables[fname][2] or "") if fname in pivot_tables else None
+                    _write_entry(zf_out, fname, _empty_pivot_table(zf_in.read(fname), adapter, cache[1] if cache else None))
                     continue
                 if fname.startswith("xl/tables/"):
                     _write_entry(zf_out, fname, _patch_listed(sheet_names.loose_formulas(zf_in.read(fname).decode("utf-8")), id_pseudonymizer).encode("utf-8"))
                     continue
                 _write_entry(zf_out, fname, zf_in.read(fname))
 
-            pivot_rec_meta: dict[str, list[_PivotField]] = {}
-            places: dict[str, str] = {}
-            for number, def_path in enumerate(pivot_defs, 1):
-                raw = zf_in.read(def_path)
-                patched_def, meta = _patch_pivot_cache_definition(
-                    raw, header_classifier, adapter, pivot_numbers, settings, source_cells.columns(pivot_sources[def_path]), f"PivotCache{number}",
-                )
-                _write_entry(zf_out, def_path, re.sub(
-                    rb'(<(?:\w+:)?worksheetSource\b[^>]*?\bsheet=")([^"]*)(?=")',
-                    lambda m: m[1] + _xml_escape(sheet_names.name(_xml_unescape(m[2].decode("utf-8")))).encode("utf-8"),
-                    patched_def,
-                ))
-                if def_path in pivot_def_to_rec:
-                    pivot_rec_meta[pivot_def_to_rec[def_path]] = meta
-                    places[pivot_def_to_rec[def_path]] = f"PivotCache{number}"
-            for info in zf_in.infolist():
-                if info.filename in pivot_records:
-                    _patch_pivot_cache_records_stream(
-                        zf_in, zf_out, info, pivot_rec_meta.get(info.filename, []), adapter, pivot_numbers, settings, places.get(info.filename, "PivotCache"),
-                    )
 
     review.save()
 
-    # 7. Populate Report (zero original values).
+    # 8. Populate Report (zero original values).
     if counters["NUMBER_MOVED"]:
         report.replaced["NUMBER_MOVED"] += counters["NUMBER_MOVED"]
     if counters["REFERENCE"]:
@@ -1366,13 +1218,18 @@ def run(
         shown = ", ".join(f"{place} ({count})" for place, count in kept_numbers.most_common(8))
         extra = f" and {len(kept_numbers) - 8} more columns" if len(kept_numbers) > 8 else ""
         report.add(report.to_review, f"Numbers that are still the real ones, because neither their heading nor their format says they are amounts: {shown}{extra}. Check that none is an amount or points to a person.")
-    if left_out:
-        shown = ", ".join(f"{place} ({count})" for place, count in left_out.most_common(8))
-        extra = f" and {len(left_out) - 8} more fields" if len(left_out) > 8 else ""
-        report.add(report.to_review, f"Numbers left out of pivot caches, because their cells were worked out by a formula, were not all treated one way, or could not be found: {shown}{extra}. Excel fills them in again when the pivot table is refreshed.")
+    if pivot_tables:
+        def _place(member: str, corner: str) -> str:
+            return f"{sheet_meta[member][0]}!{corner}" if corner else sheet_meta[member][0]
+
+        shown = ", ".join(_place(member, corner) for member, _, _, corner in pivot_tables.values())
+        report.add(report.to_review, f"Pivot tables keep their layout and labels, but no numbers: {shown}. In Excel, use Data > Refresh All, and once more after Excel has calculated the formulas.")
+        outside = [_place(member, corner) for member, _, cache, corner in pivot_tables.values() if not (cache in pivot_caches and pivot_caches[cache][2])]
+        if outside:
+            report.add(report.to_review, f"These pivot tables read from outside the workbook, so they stay empty: {', '.join(outside)}.")
     if any(n.startswith("xl/charts/") for n in names):
         report.add(report.to_review, "Charts have no saved copy of their cells, so original amounts cannot leak; Excel draws them from the cells when it opens the file.")
 
-    # 8. Post-write leak verification.
+    # 9. Post-write leak verification.
     _check_stream(target, finder)
     report.checked.append("The result was opened again, and what was found is in none of its parts")

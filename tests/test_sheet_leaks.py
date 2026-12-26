@@ -3,6 +3,8 @@
 import datetime
 import random
 import re
+import shutil
+import subprocess
 import time
 import zipfile
 import xml.etree.ElementTree as ET
@@ -10,6 +12,7 @@ import xml.etree.ElementTree as ET
 import openpyxl
 import pytest
 import xlsxwriter
+from pivot_files import Pivot, make
 
 from anonymizit import Settings, anonymize
 from anonymizit.engines.sheet_read import spelled
@@ -904,44 +907,6 @@ def _add_parts(path, parts_to_add, types, sheet=None):
             z.writestr(name, data)
 
 
-@pytest.mark.parametrize("mode", ["scale", "jitter"])
-def test_a_pivot_cache_keeps_amounts_whose_heading_says_nothing(tmp_path, mode):
-    """Only the format says these are amounts. The cells moved, and the copies in the pivot cache were the real ones."""
-    path = tmp_path / "in.xlsx"
-    book = xlsxwriter.Workbook(path)
-    sheet = book.add_worksheet("Data")
-    money = book.add_format({"num_format": "#,##0"})
-    sheet.write_row(0, 0, ["Item", "Jan", "Net", "Widgets"])
-    for row, (item, jan, net, widgets) in enumerate([("a", 5100, 51.25, 4321), ("b", 6200, 62.75, 8765)], 1):
-        sheet.write(row, 0, item)
-        sheet.write(row, 1, jan, money)
-        sheet.write_row(row, 2, [net, widgets])
-    book.close()
-    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-    pivot = "application/vnd.openxmlformats-officedocument.spreadsheetml."
-    _add_parts(path, {
-        "xl/pivotCache/pivotCacheDefinition1.xml": f'''<pivotCacheDefinition xmlns="{main}" xmlns:r="{R_NS}" r:id="rId1"><cacheSource type="worksheet"><worksheetSource ref="A1:D3" sheet="Data"/></cacheSource><cacheFields count="4">
-<cacheField name="Item"><sharedItems><s v="a"/><s v="b"/></sharedItems></cacheField>
-<cacheField name="Jan"><sharedItems containsNumber="1" containsInteger="1" minValue="5100" maxValue="6200"><n v="5100"/><n v="6200"/></sharedItems></cacheField>
-<cacheField name="Net"><sharedItems containsNumber="1" minValue="51.25" maxValue="62.75"/></cacheField>
-<cacheField name="Widgets"><sharedItems containsNumber="1" containsInteger="1" minValue="4321" maxValue="8765"/></cacheField></cacheFields></pivotCacheDefinition>'''.encode(),
-        "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels": f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{R_NS}/pivotCacheRecords" Target="pivotCacheRecords1.xml"/></Relationships>'.encode(),
-        "xl/pivotCache/pivotCacheRecords1.xml": f'<pivotCacheRecords xmlns="{main}" count="2"><r><x v="0"/><x v="0"/><n v="51.25"/><n v="4321"/></r><r><x v="1"/><x v="1"/><n v="62.75"/><n v="8765"/></r></pivotCacheRecords>'.encode(),
-    }, {"xl/pivotCache/pivotCacheDefinition1.xml": pivot + "pivotCacheDefinition+xml", "xl/pivotCache/pivotCacheRecords1.xml": pivot + "pivotCacheRecords+xml"})
-    result = anonymize(path, tmp_path / "out.xlsx", numbers=mode, find_names=False, ocr=False)
-    held = parts(result.output)
-    cache = held["xl/pivotCache/pivotCacheDefinition1.xml"] + held["xl/pivotCache/pivotCacheRecords1.xml"]
-    assert not re.search(rb'"(?:5100|6200|51\.25|62\.75)"', cache)
-    assert re.findall(rb'"(?:4321|8765)"', cache)  # the cells of this column stay too
-    cells = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output)["Data"].iter_rows(min_row=2)]
-    if mode == "scale":  # one factor: the copies moved exactly like their cells
-        definition = held["xl/pivotCache/pivotCacheDefinition1.xml"]
-        assert [float(v) for v in re.findall(rb'<n v="([^"]+)"', definition)] == pytest.approx([cells[0][1], cells[1][1]])
-        assert float(re.findall(rb'maxValue="([^"]+)"', definition)[1]) == pytest.approx(cells[1][2])
-    [line] = [line for line in result.report.to_review if line.startswith("Numbers that are still the real ones")]
-    assert "PivotCache1 field 4" in line and "PivotCache1 field 2" not in line and "Widgets" not in line
-
-
 def test_parts_of_unknown_kinds_were_copied(tmp_path):
     """SmartArt, ink, printer settings and the names in a pivot table were written as they were."""
     path = tmp_path / "in.xlsx"
@@ -974,97 +939,7 @@ def test_parts_of_unknown_kinds_were_copied(tmp_path):
     openpyxl.load_workbook(result.output)
 
 
-MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-PIVOT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml."
-
-
-def _with_pivot_cache(path, source, fields, records):
-    """Add a pivot cache over the first sheet, the way Excel writes one, with a record of each row."""
-    cache_fields = "".join(f'<cacheField name="{name}"><sharedItems/></cacheField>' for name in fields)
-    rows = "".join("<r>" + "".join(f'<s v="{v}"/>' if isinstance(v, str) else f'<n v="{v}"/>' for v in row) + "</r>" for row in records)
-    _add_parts(path, {
-        "xl/pivotCache/pivotCacheDefinition1.xml": f'<pivotCacheDefinition xmlns="{MAIN_NS}" xmlns:r="{R_NS}" r:id="rId1"><cacheSource type="worksheet">{source}</cacheSource><cacheFields count="{len(fields)}">{cache_fields}</cacheFields></pivotCacheDefinition>'.encode(),
-        "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels": f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{R_NS}/pivotCacheRecords" Target="pivotCacheRecords1.xml"/></Relationships>'.encode(),
-        "xl/pivotCache/pivotCacheRecords1.xml": f'<pivotCacheRecords xmlns="{MAIN_NS}" count="{len(records)}">{rows}</pivotCacheRecords>'.encode(),
-    }, {"xl/pivotCache/pivotCacheDefinition1.xml": PIVOT_TYPE + "pivotCacheDefinition+xml", "xl/pivotCache/pivotCacheRecords1.xml": PIVOT_TYPE + "pivotCacheRecords+xml"})
-
-
-def _record_values(held, field):
-    """The numbers of one field in the records, None where a value is missing."""
-    rows = re.findall(rb"<r>(.*?)</r>", held["xl/pivotCache/pivotCacheRecords1.xml"])
-    values = [re.findall(rb'<(n|s|m)\b(?: v="([^"]*)")?/>', row)[field] for row in rows]
-    return [None if tag == b"m" else float(value) for tag, value in values]
-
-
-@pytest.mark.parametrize("mode", ["scale", "jitter"])
-def test_a_pivot_cache_over_a_column_of_formulas(tmp_path, mode):
-    """The cells of a formula column record nothing that moved, so their real totals stayed in the pivot cache."""
-    path = tmp_path / "in.xlsx"
-    book = xlsxwriter.Workbook(path)
-    sheet = book.add_worksheet("Data")
-    sheet.write_row(0, 0, ["Item", "Price", "Qty", "Total"])
-    for row, (item, price, qty) in enumerate([("a", 51.5, 3), ("b", 62.5, 4)], 1):
-        sheet.write_row(row, 0, [item, price, qty])
-        sheet.write_formula(row, 3, f"=B{row + 1}*C{row + 1}", None, price * qty)
-    book.close()
-    _with_pivot_cache(path, '<worksheetSource ref="A1:D3" sheet="Data"/>', ["Item", "Price", "Qty", "Total"], [["a", 51.5, 3, 154.5], ["b", 62.5, 4, 250]])
-    result = anonymize(path, tmp_path / "out.xlsx", numbers=mode, find_names=False, ocr=False)
-    held = parts(result.output)
-    assert _record_values(held, 3) == [None, None]  # Excel works the totals out from the moved prices; a guess could be wrong
-    assert _record_values(held, 2) == [3, 4] and None not in _record_values(held, 1)
-    assert not re.search(rb'"(?:51\.5|62\.5|154\.5|250)"', held["xl/pivotCache/pivotCacheRecords1.xml"])
-    [line] = [line for line in result.report.to_review if line.startswith("Numbers left out of pivot caches")]
-    assert "PivotCache1 field 4 (2)" in line and "Total" not in line
-
-
-@pytest.mark.parametrize("named", ["table", "defined name"])
-def test_a_pivot_cache_over_a_table_or_a_name(tmp_path, named):
-    """Only a range on a sheet was understood. Over a table or a name, a column the sheet kept was scaled in the cache."""
-    path = tmp_path / "in.xlsx"
-    book = xlsxwriter.Workbook(path)
-    sheet = book.add_worksheet("Data")
-    money = book.add_format({"num_format": "#,##0"})
-    sheet.write_row(0, 0, ["Item", "Jan", "Widgets"])
-    for row, (item, jan, widgets) in enumerate([("a", 5100, 4321), ("b", 6200, 8765)], 1):
-        sheet.write(row, 0, item)
-        sheet.write(row, 1, jan, money)
-        sheet.write(row, 2, widgets)
-    if named == "table":
-        sheet.add_table("A1:C3", {"name": "Sales", "columns": [{"header": h} for h in ("Item", "Jan", "Widgets")]})
-    else:
-        book.define_name("Sales", "=Data!$A$1:$C$3")
-    book.close()
-    _with_pivot_cache(path, '<worksheetSource name="Sales"/>', ["Item", "Jan", "Widgets"], [["a", 5100, 4321], ["b", 6200, 8765]])
-    result = anonymize(path, tmp_path / "out.xlsx", numbers="scale", find_names=False, ocr=False)
-    cells = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output)["Data"].iter_rows(min_row=2)]
-    held = parts(result.output)
-    assert _record_values(held, 2) == [4321, 8765] == [row[2] for row in cells]  # the sheet kept them, and so does the cache
-    assert _record_values(held, 1) == pytest.approx([row[1] for row in cells]) and cells[0][1] != 5100
-
-
-@pytest.mark.parametrize("mode", ["scale", "jitter"])
-def test_a_pivot_cache_over_a_column_moved_in_part(tmp_path, mode):
-    """The sheet decides for each cell: a whole number moves when its format says amount. One moved cell made the cache move them all."""
-    path = tmp_path / "in.xlsx"
-    book = xlsxwriter.Workbook(path)
-    sheet = book.add_worksheet("Data")
-    money = book.add_format({"num_format": "#,##0"})
-    sheet.write_row(0, 0, ["Item", "Jan"])
-    sheet.write_column(1, 0, ["a", "b", "c"])
-    sheet.write(1, 1, 5100, money)
-    sheet.write(2, 1, 7300)
-    sheet.write(3, 1, 6200, money)
-    sheet.write(4, 1, 6200)
-    sheet.write(4, 0, "d")
-    book.close()
-    _with_pivot_cache(path, '<worksheetSource ref="A1:B5" sheet="Data"/>', ["Item", "Jan"], [["a", 5100], ["b", 7300], ["c", 6200], ["d", 6200]])
-    result = anonymize(path, tmp_path / "out.xlsx", numbers=mode, find_names=False, ocr=False)
-    jan = [row[1].value for row in openpyxl.load_workbook(result.output)["Data"].iter_rows(min_row=2)]
-    moved, kept, *twice = _record_values(parts(result.output), 1)
-    assert jan[1] == kept == 7300 and moved != 5100  # what the sheet kept stays, what it moved moves
-    assert twice == [None, None]  # 6200 moved in one cell and stayed in another: either copy would give the factor away
-    if mode == "scale":
-        assert moved == pytest.approx(jan[0])
+SHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml."
 
 
 def test_links_to_parts_that_are_gone(tmp_path):
@@ -1087,7 +962,7 @@ def test_links_to_parts_that_are_gone(tmp_path):
         "xl/slicers/slicer1.xml": b"<slicers/>",
         "xl/worksheets/_rels/sheet1.xml.rels": rels.format('<Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2007/relationships/slicer" Target="../slicers/slicer1.xml"/>').encode(),
     }, {
-        "xl/externalLinks/externalLink1.xml": PIVOT_TYPE + "externalLink+xml",
+        "xl/externalLinks/externalLink1.xml": SHEET_TYPE + "externalLink+xml",
         "xl/slicerCaches/slicerCache1.xml": "application/vnd.ms-excel.slicerCache+xml",
         "xl/slicers/slicer1.xml": "application/vnd.ms-excel.slicer+xml",
     }, sheet=lambda xml: xml.replace(b"</worksheet>", f'<extLst><ext uri="{{A8765BA9-456A-4dab-B4F3-ACF838C121DE}}" {x14}><x14:slicerList><x14:slicer r:id="rId1"/></x14:slicerList></ext></extLst></worksheet>'.encode()))
@@ -1100,3 +975,51 @@ def test_links_to_parts_that_are_gone(tmp_path):
         assert all(value in ids for element in root.iter() for key, value in element.attrib.items() if key.startswith(f"{{{R_NS}}}")), part
         assert all(len(element) for element in root.iter() if element.tag.rsplit("}", 1)[-1] in {"externalReferences", "slicerCaches", "slicerList", "ext", "extLst"}), part
     openpyxl.load_workbook(out)
+
+
+@pytest.mark.parametrize("mode", ["scale", "jitter"])
+@pytest.mark.parametrize("source", ['ref="A1:E5" sheet="Data"', 'name="Sales"'])
+def test_a_pivot_table_gives_the_factor_away(tmp_path, mode, source):
+    """The cache kept numbers of the cells, real or moved otherwise than the cells, and the sums on the sheet moved by their heading
+    ("Sum of Widgets") over cells that stayed. One real number beside a moved one is the factor."""
+    clients = ["Zentrix", "Marlow", "Zentrix", "Marlow"]
+    table = [["Client", "Year", "Price", "Widgets", "Total"], *([c, 2023 + i % 2, 51.5 + 11 * i, 4321 + 1111 * i, (f"=C{i + 2}*2", (51.5 + 11 * i) * 2)] for i, c in enumerate(clients))]
+    more = (lambda book, data, front: data.add_table("A1:E5", {"name": "Sales", "columns": [{"header": h} for h in table[0]]})) if "name" in source else None
+    pivot = Pivot(["Client"], [("Widgets", "sum"), ("Total", "sum")], pages={"Year": 2024}, source=source)
+    path = make(tmp_path / "in.xlsx", table, pivot, more=more)
+    result = anonymize(path, tmp_path / "out.xlsx", numbers=mode, known_names=["Zentrix", "Marlow"], find_names=False, ocr=False)
+    held = parts(result.output)
+
+    rows = table[1:]
+    real = {v for row in rows for v in (row[1], row[2], row[3], row[4][1])}
+    for pick in (lambda row: True, lambda row: row[1] == 2024):  # the sums, with and without the filter
+        for client in (*clients, None):
+            chosen = [row for row in rows if pick(row) and client in (None, row[0])]
+            real |= {sum(row[3] for row in chosen), sum(row[4][1] for row in chosen)}
+    factor = openpyxl.load_workbook(result.output)["Data"]["C2"].value / 51.5
+    given_away = {round(v, 4) for v in real} | ({round(v * factor, 4) for v in real} if mode == "scale" else set())
+    pivots = {name: data for name, data in held.items() if "pivot" in name.lower()}
+    assert not any("Records" in name for name in pivots)
+    for name, data in pivots.items():
+        numbers = {round(float(n), 4) for n in re.findall(rb'="(-?\d+(?:\.\d+)?)"', data) if float(n) >= 15}
+        assert not numbers & given_away, name
+        assert not re.search(rb"<(?:n|d)\b|minValue|maxValue|minDate|maxDate", data), name
+    shown = [cell.value for row in openpyxl.load_workbook(result.output)["Report"].iter_rows() for cell in row if cell.value is not None]
+    assert shown and all(isinstance(value, str) for value in shown)  # labels stay, every number goes, totals and the filtered year too
+    assert not any(name in value for value in shown for name in clients)
+
+    cache = ET.fromstring(held["xl/pivotCache/pivotCacheDefinition1.xml"])
+    assert (cache.get("saveData"), cache.get("refreshOnLoad")) == ("0", "1")  # Excel fills it in again from the cells
+    items = [[item.tag.rsplit("}", 1)[-1] for item in field.find(f"{{{MAIN}}}sharedItems")] for field in cache.iter(f"{{{MAIN}}}cacheField")]
+    assert all(kinds.count("m") <= 1 for kinds in items)
+    table_part = ET.fromstring(held["xl/pivotTables/pivotTable1.xml"])
+    for number, field in enumerate(table_part.iter(f"{{{MAIN}}}pivotField")):
+        for item in field.iter(f"{{{MAIN}}}item"):
+            assert item.get("x") is None or int(item.get("x")) < len(items[number]), (number, item.attrib)
+    [line] = [line for line in result.report.to_review if line.startswith("Pivot tables keep their layout")]
+    assert "Sheet2!A4" in line and "Widgets" not in line and "Zentrix" not in line
+
+    if shutil.which("soffice") and mode == "scale":
+        again = tmp_path / "again"
+        subprocess.run(["soffice", f"-env:UserInstallation={(tmp_path / 'profile').as_uri()}", "--headless", "--convert-to", "xlsx:Calc MS Excel 2007 XML", "--outdir", str(again), str(result.output)], check=True, capture_output=True, timeout=600)
+        assert openpyxl.load_workbook(again / result.output.name)["Report"]

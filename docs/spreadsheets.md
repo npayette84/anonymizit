@@ -31,24 +31,25 @@ By default (`--numbers shift`), Anonymizit moves amounts by adding shifts so dif
 anonymizit control-report.xlsx -o out/control-report.xlsx --numbers scale
 ```
 
-- **`--numbers scale`:** multiplies every financial figure and PivotCache number by one workbook-wide random factor, keeping `Debits == Credits`, subtotals, and ratios exact while streaming worksheet and PivotCache XML in 4 MB chunks.
+- **`--numbers scale`:** multiplies every financial figure by one workbook-wide random factor, keeping `Debits == Credits`, subtotals, and ratios exact while streaming worksheet XML in 4 MB chunks.
 - **`--numbers jitter`:** multiplies each financial figure by its own independent random factor (prevents ratio inference, while keeping formulas syntactically intact).
 - **Automatic streaming fallback:** workbooks with more than 40 MB of XML are automatically cleaned in streaming mode with uniform scaling, and the report says so.
-- **Sensitive IDs:** GL account numbers, employee IDs (`PersNo.`, `PIN`), and 4-digit company codes (`Co Code`) are pseudonymized 1-to-1 to same-length integers across all sheets and PivotCaches so `VLOOKUP`/`INDEX-MATCH` joins stay intact.
+- **Sensitive IDs:** GL account numbers, employee IDs (`PersNo.`, `PIN`), and 4-digit company codes (`Co Code`) are pseudonymized 1-to-1 to same-length integers across all sheets so `VLOOKUP`/`INDEX-MATCH` joins stay intact.
 - **IDs typed as numbers:** a whole number under a heading such as "SIN", "Phone", "Employee #" or "Invoice number" gets another number of the same length, the same one everywhere. Under the last three kinds of heading, numbers below 10,000 stay. Social insurance numbers are replaced with `--keep-details` too. An ID typed inside a formula stays, and the report names the cell.
 - **Page headers and footers** are cleaned, and their page numbers, fonts and sizes stay.
-- **Cached formula values & PivotCaches:** streaming mode strips cached `<v>` results and `calcChain.xml` and sets `fullCalcOnLoad="1"` so Excel recalculates every formula on open without leaking original totals. PivotCaches are sanitized in-place without forcing `refreshOnLoad="1"` (avoiding Excel refreshing pivots before `fullCalcOnLoad` runs).
+- **Cached formula values:** streaming mode strips cached `<v>` results and `calcChain.xml` and sets `fullCalcOnLoad="1"` so Excel recalculates every formula on open without leaking original totals.
+- **Pivot tables:** in this mode a pivot table keeps its layout and labels, but no numbers until it is refreshed: its hidden copy of the source is dropped, its cache keeps no number or date, and the numbers it shows on its sheet, totals and filters included, are taken out. Excel refreshes it when it opens the file, but a preview shows it empty, and Data > Refresh All may be needed a second time once Excel has calculated the formulas. A pivot table that reads from outside the workbook stays empty. The report lists them by place.
 - **Charts and text boxes:** streaming mode takes out their saved copies of cells. Excel reads the cells again when it opens the file. Until then, a preview or another program can show an empty chart.
 - **Sheet names:** a name in the name of a sheet is replaced, also in the formulas, links, rules, charts and pivot tables that point to the sheet.
 - **Numbers that stay:** streaming mode changes a whole number only when its heading or its format says it is an amount or an ID. The report lists the columns where numbers stayed for lack of either. Columns whose heading says date, count, rate or the like are not listed.
-- **Streaming limits:** streaming keeps the same kinds of parts as the other mode, so comments, external links, slicers, custom XML, ink and printer settings are stripped and unreviewed images are covered as usual. Each number in a pivot cache is treated like the same number in the cells it copies. A number the cells left to a formula, treated two ways, or that cannot be found in them is left out of the cache until the pivot table is refreshed. The report lists such fields, and those whose numbers stayed, by their place. The cells a pivot table shows on its sheet are cleaned like other cells. Embedded data models (`xl/model/`) are refused, and macros in streaming mode require `--macros remove`.
+- **Streaming limits:** streaming keeps the same kinds of parts as the other mode, so comments, external links, slicers, custom XML, ink and printer settings are stripped and unreviewed images are covered as usual. Embedded data models (`xl/model/`) are refused, and macros in streaming mode require `--macros remove`.
 
 > [!WARNING]
 > The differences that stay exact are real numbers. Someone who knows one real amount in a table can use them to work out the others. When a difference is the same share of every amount, such as a 3% raise for everyone, the difference alone gives the amounts away. The report warns you about this. Uniform scaling (`--numbers scale`) has the same ratio tradeoff: knowing one real figure reveals the workbook scale factor.
 
 ## Pivot tables
 
-Pivot tables keep working. Excel stores a hidden copy of the source data inside each one, including rows that were deleted long ago. That copy is dropped, and a new pivot table is built from the anonymized cells with the same rows, columns and filters. Formulas that read from it, including `GETPIVOTDATA`, are updated too.
+With `--numbers shift`, pivot tables keep working. Excel stores a hidden copy of the source data inside each one, including rows that were deleted long ago. That copy is dropped, and a new pivot table is built from the anonymized cells with the same rows, columns and filters. Formulas that read from it, including `GETPIVOTDATA`, are updated too.
 
 This only works if the pivot table is up to date. If its numbers don't match its source exactly, it's removed and its cells become ordinary cells. The report says which one and why. To avoid that, refresh all pivot tables and save the file before you start.
 
