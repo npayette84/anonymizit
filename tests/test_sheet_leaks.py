@@ -1207,3 +1207,42 @@ def test_a_year_in_a_heading_kept_the_real_amounts(tmp_path):
     assert [row[0] for row in cells] == [2023, 2024] and [row[3] for row in cells] == [12, 15] and [row[4] for row in cells] == [4, 7]
     [line] = [line for line in result.report.to_review if line.startswith("Numbers that are still the real ones")]
     assert "Sheet1!D (2)" in line and "Sheet1!E (2)" in line and "Sheet1!A" not in line  # nothing that looks like an amount stays unsaid
+
+
+@pytest.mark.parametrize("heads,values,goes", [
+    ([["Month"], ["Revenue"]], [5100.5, 6200], "moves"),
+    ([["Fiscal Year"], [2024], ["Revenue"]], [5100.5, 6200], "moves"),
+    ([["Month"], [45292], ["Revenue"]], [5100.5, 6200], "moves"),
+    ([["Period"], ["Jan"], ["Cost"]], [5100.5, 6200], "moves"),
+    ([["Month"], ["Year"], ["Cost"]], [5100.5, 6200], "moves"),
+    ([["Fiscal Year"], ["Employee ID"]], [48213377, 48213378], "hidden"),
+    ([["Revenue"], ["Year"]], [5100.5, 6200], "moves"),
+    ([["Employee ID"], ["Period"]], [48213377, 48213378], "hidden"),
+    ([["Month"], ["Jan"]], [5100, 6200], "listed"),
+    ([["Month"]], [5100.5, 6200.5], "listed"),
+    ([["Period"]], [51000, 62000], "listed"),
+    ([["Fiscal Year"], ["Year"]], [2023, 2024], "stays"),
+    ([["Year"]], [2023, "Total revenue"], "stays"),
+    ([["Year"]], [2023, 2024, "Revenue", 2025], "stays"),
+])
+def test_a_heading_in_two_rows_kept_the_real_amounts(tmp_path, heads, values, goes):
+    """"Month" above "Revenue" settled the column, so its amounts stayed real beside scaled ones, and no line of the report said so."""
+    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
+    sheet = book.add_worksheet("Data")
+    for row, (head,) in enumerate(heads):
+        sheet.write_row(row, 0, ["Note" if isinstance(head, str) else 2023, head, "Amount" if row == len(heads) - 1 else "Group"])
+    for row, value in enumerate(values, len(heads)):
+        sheet.write_row(row, 0, ["x", value, 8000.25])
+    book.close()
+    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="scale", find_names=False, ocr=False)
+    rows = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output).active.iter_rows(min_row=len(heads) + 1)]
+    factor = rows[0][2] / 8000.25
+    assert factor != pytest.approx(1)
+    before, after = ([v for v in column if not isinstance(v, str)] for column in (values, [row[1] for row in rows]))
+    if goes == "moves":
+        assert after == pytest.approx([value * factor for value in before], rel=1e-6)
+    elif goes == "hidden":
+        assert not set(before) & set(after) and after != pytest.approx([value * factor for value in before], rel=1e-6)
+    else:
+        assert after == before
+    assert any("Sheet1!B" in line for line in result.report.to_review) is (goes == "listed")

@@ -329,6 +329,11 @@ def _parse_workbook_sheets(zf: zipfile.ZipFile) -> list[tuple[str, str, bool]]:
     return sheets
 
 
+def _heads_a_column(number: float) -> bool:
+    """Whether a number can stand in a row of headings: a year, or a day of this century the way Excel counts days."""
+    return number == math.trunc(number) and (1900 <= number <= 2100 or 36526 <= number <= 73050)
+
+
 def _scan_sheet_headers_and_pii_indices(
     zf: zipfile.ZipFile,
     member: str,
@@ -345,6 +350,8 @@ def _scan_sheet_headers_and_pii_indices(
     pii_ss_kinds: dict[int, str] = {}
     id_floors: dict[str, int] = {}
     titled: set[str] = set()
+    qualified: set[str] = set()  # columns where only a word like "Month" was found so far: the heading below it decides
+    data_row = 0  # the last row with numbers that are no headings
 
     with zf.open(member) as f:
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -370,6 +377,11 @@ def _scan_sheet_headers_and_pii_indices(
                     cell_type = tm.group(1) if tm else ""
                     text = ""
                     ss_idx: int | None = None
+                    if cell_type in ("", "n") and (vm := _VALUE_TAG_RE.search(body)):
+                        try:
+                            data_row = data_row if _heads_a_column(float(vm.group(1))) else row_num
+                        except (ValueError, OverflowError):
+                            pass
                     if cell_type == "s":
                         vm = _VALUE_TAG_RE.search(body)
                         if vm:
@@ -394,12 +406,18 @@ def _scan_sheet_headers_and_pii_indices(
 
                 in_a_row = len(row_cells) > 1
                 for col, row_num, text, _ in row_cells:
-                    if not text or (col in col_headers and not (in_a_row and col in titled)):
+                    below = in_a_row and col in qualified and data_row <= header_row_by_col[col]
+                    if not text or (col in col_headers and not below and not (in_a_row and col in titled)):
                         continue
                     role = header_classifier.classify_header(text)
                     floor = header_classifier.id_floor(text)
                     if role == ColumnRole.UNKNOWN and (floor is None or not in_a_row):
+                        if below:
+                            col_roles[col] = role  # "Jan" under "Month" holds no months, and may still hold amounts
                         continue
+                    if below and role == ColumnRole.QUALIFIER:
+                        continue
+                    (qualified.add if role == ColumnRole.QUALIFIER else qualified.discard)(col)
                     col_roles[col], col_headers[col], header_row_by_col[col] = role, text.strip(), row_num
                     id_floors.pop(col, None)
                     # A title stands alone in its row, and the heading below it says more about the column.
@@ -654,7 +672,8 @@ def _patch_worksheet_stream(
                 counters["NUMBER_MOVED"] += 1
                 new_body = body[: vm.start(1)] + new_val + body[vm.end(1) :]
                 return f"<c{attrs}>{new_body}</c>"
-            said = col_role in (ColumnRole.NON_FINANCIAL, ColumnRole.QUALIFIER) and fmt_kind != NumberFormatKind.FINANCIAL_FMT
+            said = col_role == ColumnRole.NON_FINANCIAL or (col_role == ColumnRole.QUALIFIER and val == math.trunc(val) and abs(val) <= 9999)
+            said = said and fmt_kind != NumberFormatKind.FINANCIAL_FMT
             if val and fmt_kind not in (NumberFormatKind.DATE, NumberFormatKind.PERCENT) and not said:
                 kept_numbers[f"{safe_sheet_name}!{col}"] += 1
 
