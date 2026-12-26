@@ -82,6 +82,11 @@ def _date(value: str) -> str:
     return text
 
 
+def _squashed(value: str) -> str:
+    """DRT 1234, DRT-1234 and DRT1234 are one course."""
+    return re.sub(r"[ -]", "", plain(value))
+
+
 @dataclass(frozen=True)
 class Known:
     kind: str
@@ -96,6 +101,11 @@ class Labels:
         self._labels: dict[tuple[str, str], str] = {}
         self._counts: dict[str, int] = {}
         self.originals: dict[str, Known] = {}
+        self._courses: dict[str, str | None] = {}  # squashed: the numbers and titles of courses, and their labels
+
+    def show_as_reference(self, value: str) -> None:
+        """What a model took for a name is a course. It stays a name for everything that looks for names, and only its label says REFERENCE."""
+        self._courses.setdefault(_squashed(value), None)
 
     def _key(self, kind: str, value: str) -> str:
         if kind == "COMPANY":
@@ -116,6 +126,12 @@ class Labels:
             # A model can call the same name a company here and a place there. It stays one name.
             other = plain(company_core(value))
             found = next((v for (k, x), v in self._labels.items() if k in NAME_KINDS and x == other), None)
+        if found is None and (course := _squashed(value)) in self._courses and kind in {*NAME_KINDS, "JOB_TITLE", "REFERENCE"}:
+            found = self._courses[course] or self._labels.get(("REFERENCE", self._key("REFERENCE", value)))
+            if found is None:
+                self._counts["REFERENCE"] = self._counts.get("REFERENCE", 0) + 1
+                found = f"REFERENCE_{self._counts['REFERENCE']}"
+            self._courses[course] = self._labels[(kind, key)] = found
         if found is None:
             self._counts[kind] = self._counts.get(kind, 0) + 1
             found = f"{kind}_{self._counts[kind]}"

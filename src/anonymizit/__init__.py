@@ -4,7 +4,7 @@ from .errors import LeakFound, NotBuiltYet, Unsupported, AnonymizitError
 from .pipeline import Result, anonymize
 from .settings import Settings
 
-__version__ = "0.10.0"
+__version__ = "0.10.1"
 __all__ = [
     "LeakFound",
     "NotBuiltYet",

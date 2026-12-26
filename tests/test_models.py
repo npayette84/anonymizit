@@ -1,6 +1,7 @@
 """What needs the language models or OCR. Skipped when they are not installed."""
 
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -74,6 +75,135 @@ def test_a_course_number_that_nothing_explains_gets_the_right_label():
     blocks = [Block("DRT1234 : Introduction au droit"), Block("Les étudiants remettent le travail en mars.")]
     finder.learn(blocks)
     assert finder.clean(blocks[0].text) == "REFERENCE_1 : Introduction au droit"
+
+
+REPORTED = "In a document, a university course number (DRT1234) was flagged as a Company name."
+
+
+@models
+@pytest.mark.parametrize("text, expected", [
+    (REPORTED, REPORTED.replace("DRT1234", "REFERENCE_1")),
+    # No word about teaching anywhere: the models go by the sentence, and called these companies, people, places and job titles.
+    ("DRT 1234", "REFERENCE_1"),
+    ("DRT1234 was a hard one.", "REFERENCE_1 was a hard one."),
+    ("I am taking DRT1234 this winter.", "I am taking REFERENCE_1 this winter."),
+    ("Je suis inscrit à DRT1234 cet hiver.", "Je suis inscrit à REFERENCE_1 cet hiver."),
+    ("CS 101 starts on Monday at nine.", "REFERENCE_1 starts on Monday at nine."),
+    ("We paid for ACC 510 out of the training budget.", "We paid for REFERENCE_1 out of the training budget."),
+    ("Crédits transférés : ECN 1000, STT 1700.", "Crédits transférés : REFERENCE_1, REFERENCE_2."),
+    ("CSC108H1 meets twice a week.", "REFERENCE_1 meets twice a week."),
+    ("LINFO1101 commence lundi.", "REFERENCE_1 commence lundi."),
+    ("Notes pour 420-KB1-LG et 201-NYA-05.", "Notes pour REFERENCE_1 et REFERENCE_2."),
+    ("MATH-101(a) is full.", "REFERENCE_1 is full."),
+    ("BIOL 101L lab report", "REFERENCE_1 lab report"),
+    ("HIST 2020 and HIST 3001 are full.", "REFERENCE_1 and REFERENCE_2 are full."),
+    ("PSYC2011_quiz.xlsx", "REFERENCE_1.xlsx"),
+    ("The DRT program offers DRT1234.", "The COMPANY_1 program offers REFERENCE_1."),
+    ("Thank you for the slides from LAW 6022.", "Thank you for the slides from REFERENCE_1."),
+])
+def test_a_course_number_is_a_reference_in_any_sentence(text, expected):
+    assert clean(text) == expected
+
+
+@models
+@pytest.mark.parametrize("text, name", [
+    ("RBC 1500 signed the lease.", "RBC"),
+    ("MTL514 Inc. a payé.", "MTL514"),
+    ("NKRT360 signed the contract.", "NKRT360"),
+    ("Studio KVB 101 hired two people.", "KVB"),
+])
+@pytest.mark.parametrize("details", [True, False])
+def test_a_company_that_looks_like_a_course_goes(text, name, details):
+    assert name not in clean(text, hide_details=details)
+
+
+@models
+def test_a_course_number_that_was_found_is_not_a_company_with_courses_kept():
+    assert clean(REPORTED, hide_details=False) == REPORTED
+    assert clean("CS 101 starts on Monday at nine.", hide_details=False) == "REFERENCE_1 starts on Monday at nine."
+
+
+@models
+@pytest.mark.parametrize("text, expected", [
+    ("Health Assessment (NURS 2090)", "REFERENCE_1 (REFERENCE_2)"),
+    ("She teaches Organic Chemistry II and Linear Algebra.", "She teaches Organic Chemistry II and REFERENCE_1."),
+])
+def test_the_title_of_a_course_is_no_company(text, expected):
+    assert clean(text) == expected
+
+
+@models
+@pytest.mark.parametrize("text", ["The students met Sarah Miller.", "The professor hired a manager.", "Our students rent rooms from Silver Lake Partners."])
+def test_names_and_jobs_beside_students_keep_their_label(text):
+    assert "REFERENCE" not in clean(text)
+    assert clean(text) != text
+
+
+def lines(*texts, **settings):
+    finder = Finder(Settings(**settings))
+    blocks = [Block(text) for text in texts]
+    finder.learn(blocks)
+    return [finder.clean(text) for text in texts]
+
+
+@models
+@pytest.mark.parametrize("details", [True, False])
+def test_the_short_name_of_a_company_goes_in_a_text_about_teaching(details):
+    now = lines("Our clients are colleges and universities.", "Green Leaf (“Leaf”) will supply the students.", "Leaf was late with the invoice.", hide_details=details)
+    assert "Leaf" not in " ".join(now)
+    now = lines("The university is near.", "Our students had lunch at First Light yesterday.", "Light was full.", hide_details=details)
+    assert "Light" not in " ".join(now)
+
+
+@models
+@pytest.mark.parametrize("details", [True, False])
+@pytest.mark.parametrize("first, then, names", [
+    ("The students met Aurore Marchand.", "see Aurore and Marchand", ["Aurore", "Marchand"]),
+    ("The professor invited Summer Rivers.", "file Rivers, page 3", ["Rivers"]),
+    ("The contract with PIONEER 200 ends in June.", "the PIONEER budget", ["PIONEER"]),
+    ("Les étudiants ont visité la Société Bonne Table.", "dossier Bonne Table", ["Bonne", "Table"]),
+])
+def test_only_the_label_changes_so_every_short_name_is_still_found(first, then, names, details):
+    now = " ".join(lines(first, then, hide_details=details))
+    assert not [name for name in names if name in now]
+
+
+@models
+@pytest.mark.parametrize("first, then", [("She works at the Department of History.", "The student passed HISTORY 3001."), ("Bio Lab Inc. sponsored the course.", "BIO 1153")])
+def test_a_subject_in_the_name_of_a_company_is_still_a_course(first, then):
+    now = lines(first, then)[1]
+    assert "REFERENCE_1" in now and "COMPANY" not in now and "NUMBER" not in now
+
+
+@models
+def test_a_known_name_in_capitals_before_a_number_keeps_its_label():
+    texts = ["Acme Inc. signed the lease.", "ACME 2500", "ACME 3100"]
+    assert lines(*texts)[1:] == ["COMPANY_1 NUMBER_1", "COMPANY_1 NUMBER_2"]
+    assert lines(*texts, hide_details=False)[1:] == ["COMPANY_1 2500", "COMPANY_1 3100"]
+    assert lines("ACME 2500", known_names=["Acme Inc"], hide_details=False) == ["COMPANY_1 2500"]
+
+
+@models
+def test_a_company_in_one_file_that_looked_like_a_course_goes_in_the_next():
+    finder = Finder(Settings())
+    finder.learn([Block("NKRT 1000 was sold.")])
+    finder.learn([Block("NKRT called.")])
+    assert "NKRT" not in finder.clean("NKRT called.")
+
+
+@models
+@pytest.mark.parametrize("text", ["The board passed RESOLUTION APPROVING ACQUISITION: Harvest Moon joins in June.", "Students failed ENVIRONMENTAL SUSTAINABILITY REQUIREMENTS: Green Valley, Blue Mountain."])
+def test_a_heading_in_capitals_is_read_quickly(text):
+    clean("Warm up.")
+    started = time.monotonic()
+    clean(text)
+    assert time.monotonic() - started < 10
+
+
+@models
+@pytest.mark.parametrize("text, stays", [("COGS 3000", "COGS"), ("KPI 100", "KPI"), ("AT 1500 HRS", "AT"), ("TOTAL 1500", "TOTAL")])
+def test_an_everyday_abbreviation_before_a_number_stays(text, stays):
+    assert stays in clean(text)
 
 
 @models

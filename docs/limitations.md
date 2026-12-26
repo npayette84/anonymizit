@@ -15,10 +15,13 @@ The final check makes sure that nothing that was *found* is still in the result.
 
 ### Course numbers
 
-Course numbers such as DRT1234 are treated as reference numbers. With `--keep courses` or `--keep-details`, one stays only if the document calls it a course, as in "cours DRT 1234" or "Prerequisites: DRT 1234". Otherwise it can be taken for a company and replaced, because "NKRT360" looks just the same.
+A course number, like DRT1234, "CS 101" or 420-KB1-LG, gets the label REFERENCE, whatever the sentence around it says. With `--keep courses` or `--keep-details`, one stays only if the document calls it a course, as in "cours DRT 1234", "course number (DRT1234)" or "Prerequisites: DRT 1234". Any other one that was found is still replaced, because a company called "NKRT360" looks just the same.
 
-- If you're anonymizing several files, put the course outline first. A number that was taken for a company in one file stays a company in the next ones.
-- "LOG 2010", with a space, can be replaced because the number looks like a year.
+- A company with such a name also gets the label REFERENCE, unless the document shows what it is, as in "NKRT360 Inc." or "our supplier NKRT360". It's hidden either way.
+- "LOG 2010", with a space, can be taken for LOG and the year 2010. Beside "LOG 3210" it's a course.
+- The title of a course is made of everyday words. It can stay, or go as a REFERENCE. In a sentence that says nothing about courses, a title like "Signals and Systems" can still be labelled as a company or a job title.
+- Short or unusual codes, like "SIS 3" or "M 408C", can keep their letters.
+- Letters that stand alone, like DRT in "the DRT program", can still be labelled as a company, also in front of a number.
 - In a list after "cours", only the numbers with the same letters as the first one stay.
 
 ## Logos, signatures and charts

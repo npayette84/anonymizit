@@ -209,6 +209,14 @@ def test_names_below_a_head_go_without_being_listed(workbook):
     assert [now[p].value for p in ("A1", "B1", "A2", "B2", "A3", "B3", "A4")] == ["Client", "Sales rep", "COMPANY_1", "PERSON_1", "COMPANY_2", "PERSON_1", "Total"]
 
 
+def test_the_titles_of_courses_are_nobodys_job(workbook):
+    result = run(workbook([["Code", "Title", "Credits"], ["PSY 100", "Social Psychology", 3], ["ANG1000", "Fundamentals of Grammar", 3]]))
+    now = cells(result.output)
+    assert not [now[p].value for p in ("A2", "B2", "A3", "B3") if not str(now[p].value).startswith("REFERENCE_")]
+    result = run(workbook([["Name", "Title", "Phone"], ["Marie Roy", "Night baker", "514 555 0101"]]))
+    assert cells(result.output)["B2"].value == "JOB_TITLE_1"
+
+
 def test_sums_by_name_and_lookups_still_find_their_rows(workbook):
     rows = [
         ["Client", "Paid", "Invoice no"], ["Zentrix Corp", 100, 440210], ["Quill Demo Ltd.", 250, 440377], ["Zentrix Corp", 40, 440519], [],

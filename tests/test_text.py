@@ -227,7 +227,7 @@ def test_a_name_from_an_earlier_file_does_not_become_a_course():
     texts = ["Dans DRT1234, sa première partie porte sur les contrats.", "Le cours NKRT360 et le cours DRT1234 sont offerts."]
     for text in texts:
         finder.learn([Block(text)])
-    assert finder.clean(texts[1]) == "Le cours COMPANY_1 et le cours COMPANY_2 sont offerts."
+    assert finder.clean(texts[1]) == "Le cours COMPANY_1 et le cours REFERENCE_1 sont offerts."
 
 
 def test_a_group_number_does_not_hide_the_course():
