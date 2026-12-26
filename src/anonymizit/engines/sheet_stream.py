@@ -13,6 +13,7 @@ import codecs
 import hashlib
 import html
 import io
+import itertools
 import math
 import posixpath
 import random
@@ -513,11 +514,16 @@ def _patch_worksheet_stream(
     id_floors: dict[str, int],
     shared_strings: list[str],
     pivot_areas: list[tuple[int, int, int, int]],
+    gone_areas: list[tuple[int, int, int, int]],
+    blanked: set[int],
     dead: set[str],
 ) -> None:
     changed_text_map = adapter.changed_mapping
     hide_details = settings.hide_details
     beside: tuple[str, str] = ("", "")  # the last text, and its row: "SIN:" in front of a number
+
+    def _inside(areas: list[tuple[int, int, int, int]], rm: re.Match[str] | None) -> bool:
+        return bool(rm) and any(top <= int(rm.group(2)) <= bottom and left <= column_number(rm.group(1)) <= right for top, left, bottom, right in areas)
 
     def _patch_cell(m: re.Match[str]) -> str:
         nonlocal beside
@@ -554,6 +560,10 @@ def _patch_worksheet_stream(
             vm, rm = _VALUE_TAG_RE.search(body), _ATTR_R_RE.search(attrs)
             if vm and rm and vm.group(1).isdigit() and int(vm.group(1)) < len(shared_strings):
                 beside = (rm.group(2), shared_strings[int(vm.group(1))])
+                # A pivot table that went names its groups after the numbers and dates of its cells: "1000-1999", "<1/1/2023".
+                if _inside(gone_areas, rm) and re.search(r"\d", beside[1]):
+                    blanked.add(int(vm.group(1)))
+                    return f"<c{_ATTR_T_RE.sub('', attrs)}></c>"
         if cell_type in ("s", "b", "e"):
             return m.group(0)
 
@@ -567,6 +577,8 @@ def _patch_worksheet_stream(
             is_pii = is_data_row and (crole == ColumnRole.PII_TEXT or (hide_details and crole == ColumnRole.PSEUDONYM_ID))
             kind = "REFERENCE" if crole == ColumnRole.PSEUDONYM_ID else header_classifier.pii_kind(col_headers.get(col, ""))
             full_text = "".join(_xml_unescape(im.group(2)) for im in _INLINE_T_RE.finditer(body))
+            if _inside(gone_areas, rm) and re.search(r"\d", full_text):
+                return f"<c{_ATTR_T_RE.sub('', attrs)}></c>"
             if full_text:
                 beside = (str(row_num), full_text)
                 anon = adapter.anonymize(full_text, force_pii=is_pii, kind=kind)
@@ -587,7 +599,7 @@ def _patch_worksheet_stream(
 
             rm = _ATTR_R_RE.search(attrs)
             col = rm.group(1) if rm else ""
-            if rm and any(top <= int(rm.group(2)) <= bottom and left <= column_number(col) <= right for top, left, bottom, right in pivot_areas):
+            if _inside(pivot_areas, rm):
                 counters["pivot_cells"] += 1
                 return f"<c{attrs}>{_VALUE_TAG_RE.sub('', body)}</c>"  # Excel shows the numbers again when it refreshes the table
             sm = _ATTR_S_RE.search(attrs)
@@ -751,15 +763,15 @@ def _pivot_tables(zf: zipfile.ZipFile, members: list[str]) -> dict[str, tuple[st
     return found
 
 
-_NUMBERS_IN_GROUPS = ("startNum", "endNum", "startDate", "endDate", "autoStart", "autoEnd")
-
-
 def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_classifier: HeaderClassifier, sheet_names: _SheetNames, settings: Settings) -> tuple[bytes, list[dict[int, int]], bool] | None:
     """A pivot cache without its records and without any number or date. Excel fills it in from the cells when it refreshes.
 
     Also gives, for each field, where each item that stays has moved, and whether the source is inside the workbook.
-    None when a group that somebody made is left with nothing in it, because its items were all numbers or dates."""
+    None when it groups by ranges of numbers or dates, whose limits and names are numbers of the cells, or when a group that
+    somebody made is left with nothing in it, because its items were all numbers or dates."""
     root = parse(raw_xml)
+    if root.find(f".//{{{S}}}rangePr") is not None:
+        return None
     root.attrib.pop(f"{{{R}}}id", None)  # its records
     root.attrib.pop("refreshedBy", None)  # who refreshed it last
     root.set("saveData", "0")
@@ -781,7 +793,6 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
             if field.get(key):
                 field.set(key, adapter.anonymize(field.get(key)))
         shared, groups = field.find(f"{{{S}}}sharedItems"), field.find(f"{{{S}}}fieldGroup/{{{S}}}groupItems")
-        ranged = field.find(f"{{{S}}}fieldGroup/{{{S}}}rangePr") is not None
         places: dict[int, int] = {}
         shared_kept.append(set())
         taken = {item.get("v", "").casefold() for item in groups} if groups is not None else set()
@@ -790,8 +801,7 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
                 continue
             kept = 0
             for index, item in enumerate(list(holder)):
-                # A group of numbers or dates is named after them: "1-100", "<1/1/2024".
-                if local(item) in ("n", "d") or (holder is groups and ranged and local(item) == "s" and re.search(r"\d", item.get("v", ""))):
+                if local(item) in ("n", "d"):
                     holder.remove(item)
                     continue
                 if local(item) == "s":
@@ -810,9 +820,6 @@ def _empty_pivot_cache(raw_xml: bytes, adapter: _FinderTextAdapter, header_class
                 holder.attrib.pop(key, None)
             if "count" in holder.attrib:
                 holder.set("count", str(kept))
-        for limits in field.iter(f"{{{S}}}rangePr"):
-            for key in _NUMBERS_IN_GROUPS:
-                limits.attrib.pop(key, None)
         moved.append(places)
     for field in fields:
         group, chosen = field.find(f"{{{S}}}fieldGroup"), field.find(f"{{{S}}}fieldGroup/{{{S}}}discretePr")
@@ -1161,6 +1168,10 @@ def run(
             dropped_parts |= {part, Package.rels_name(part)}
         pivot_caches = {n: cache for n, cache in pivot_caches.items() if cache is not None}
         pivot_tables = {n: found for n, found in pivot_tables.items() if n not in gone_tables}
+        gone_areas: dict[str, list[tuple[int, int, int, int]]] = {}
+        for member, areas, _, _ in gone_tables.values():
+            gone_areas.setdefault(member, []).extend(areas)
+        blanked: set[int] = set()
 
         # 7. Stream-write sanitized ZIP archive.
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf_out:
@@ -1178,8 +1189,7 @@ def run(
                     _write_entry(zf_out, fname, _patch_workbook_xml(zf_in.read(fname), sheet_names, _dead_links(zf_in, fname, dropped_parts)))
                     continue
                 if fname == "xl/sharedStrings.xml" and patched_shared_strings is not None:
-                    _write_entry(zf_out, fname, patched_shared_strings)
-                    continue
+                    continue  # last, once the sheets have said which texts go
                 if fname == "docProps/core.xml":
                     _write_entry(zf_out, fname, _EMPTY_CORE)
                     report.add(report.hidden_parts, "Document properties")
@@ -1194,7 +1204,7 @@ def run(
                         zf_in, zf_out, info, sname, col_roles, col_headers, header_row_by_col,
                         style_classifier, header_classifier, adapter, id_pseudonymizer,
                         settings, mode, rng, uniform_factor, counters, hardcoded_places, sheet_names, kept_numbers, id_floors, shared_strings,
-                        pivot_areas.get(fname, []), _dead_links(zf_in, fname, dropped_parts),
+                        pivot_areas.get(fname, []), gone_areas.get(fname, []), blanked, _dead_links(zf_in, fname, dropped_parts),
                     )
                     continue
                 if types[fname].lower().startswith("image/"):
@@ -1217,7 +1227,10 @@ def run(
                     _write_entry(zf_out, fname, _patch_listed(sheet_names.loose_formulas(zf_in.read(fname).decode("utf-8")), id_pseudonymizer).encode("utf-8"))
                     continue
                 _write_entry(zf_out, fname, zf_in.read(fname))
-
+            if patched_shared_strings is not None:
+                number = itertools.count()
+                texts = _SI_RE.sub(lambda m: "<si><t></t></si>" if next(number) in blanked else m[0], patched_shared_strings.decode("utf-8"))
+                _write_entry(zf_out, "xl/sharedStrings.xml", texts.encode("utf-8"))
 
     review.save()
 
@@ -1253,7 +1266,7 @@ def run(
 
     if gone_tables:
         shown = ", ".join(_place(member, corner) for member, _, _, corner in gone_tables.values())
-        report.add(report.to_review, f"These pivot tables are ordinary cells now, because their groups were made of numbers or dates, which cannot stay: {shown}. Their labels stay and their numbers are left out.")
+        report.add(report.to_review, f"These pivot tables are ordinary cells now, because they group numbers or dates, whose groups cannot stay: {shown}. Their labels stay without numbers, and Refresh All does not fill them in: build them again in Excel.")
     if pivot_tables:
         shown = ", ".join(_place(member, corner) for member, _, _, corner in pivot_tables.values())
         report.add(report.to_review, f"Pivot tables keep their layout and labels, but no numbers: {shown}. In Excel, use Data > Refresh All, and once more after Excel has calculated the formulas.")

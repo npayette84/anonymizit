@@ -1,6 +1,7 @@
 """Every way that was found once to read a name or a real number in the result of a workbook. All data is invented."""
 
 import datetime
+import html
 import random
 import re
 import shutil
@@ -1103,3 +1104,47 @@ def test_numbers_beside_a_pivot_table(tmp_path, case):
     sheet = openpyxl.load_workbook(result.output)["Report"]
     assert [sheet[place].value for place in gone] == [None] * len(gone)
     assert {place: sheet[place].value for place in kept} == kept  # the sheet's own numbers are no part of the table
+
+
+def _day(number):
+    return datetime.date(1899, 12, 30) + datetime.timedelta(days=number)
+
+
+MONTH_NAMES = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+BINS = ["<1000", "1000-1499", "1500-1999", ">2000"]
+RANGES = {
+    "years": ("Day", ["<1/9/2024", "2024", "2025", ">3/1/2025"], lambda n: str(_day(n).year), '<rangePr groupBy="years" startDate="2024-01-09T00:00:00" endDate="2025-03-01T00:00:00"/>'),
+    "months": ("Day", ["<1/9/2024", *MONTH_NAMES, ">3/1/2025"], lambda n: MONTH_NAMES[_day(n).month - 1], '<rangePr groupBy="months" startDate="2024-01-09T00:00:00" endDate="2025-03-01T00:00:00"/>'),
+    "bins": ("Sales", BINS, lambda n: BINS[min(3, max(0, (n - 500) // 500))], '<rangePr startNum="1000" endNum="1999" groupInterval="500"/>'),
+}
+
+
+@pytest.mark.parametrize("mode", ["scale", "jitter"])
+@pytest.mark.parametrize("grouped", list(RANGES))
+def test_a_pivot_table_grouped_by_ranges(tmp_path, mode, grouped):
+    """Groups by years, months or ranges of numbers are named after numbers of the cells, and their limits are numbers too.
+    The cache kept them, emptied: such a pivot table goes now with its cache, and the other one stays whole."""
+    base, captions, of, inside = RANGES[grouped]
+    table = [["Day", "Client", "Sales"], *([45300 + 23 * i, ["Zentrix", "Marlow"][i % 2], 1000 + 137 * i] for i in range(8))]
+    group = "Bins" if grouped == "bins" else "Group"
+    pivots = (Pivot([group], [("Sales", "sum")], made={group: Made(base, captions, of, inside)}), Pivot(["Client"], [("Sales", "sum")], at=(3, 12)))
+    result = anonymize(make(tmp_path / "in.xlsx", table, *pivots, looks={0: "yyyy-mm-dd"}), tmp_path / "out.xlsx", numbers=mode, known_names=["Zentrix", "Marlow"], find_names=False, ocr=False)
+    held = parts(result.output)
+
+    assert not [name for name in held if re.search(r"pivot(?:Table|CacheDefinition|CacheRecords)1\.xml", name)]
+    assert not any(re.search(rb"pivot(?:Table|CacheDefinition)1\.xml", data) for name, data in held.items() if name.endswith((".rels", "].xml")))
+    ids = {rel.get("Id") for rel in ET.fromstring(held["xl/_rels/workbook.xml.rels"])}
+    caches = list(ET.fromstring(held["xl/workbook.xml"]).iter(f"{{{MAIN}}}pivotCache"))
+    assert len(caches) == 1 and caches[0].get(f"{{{OFFICE}}}id") in ids
+    assert {"xl/pivotTables/pivotTable2.xml", "xl/pivotCache/pivotCacheDefinition2.xml"} <= set(held)  # the table without groups stays
+
+    for name, data in held.items():  # neither the limits nor the names of the groups are anywhere
+        assert not re.search(rb"startDate|endDate|startNum|endNum", data), name
+        text = html.unescape(data.decode("utf-8", "replace"))
+        assert not [c for c in captions if re.search(r"\d", c) and re.search(rf'[>"]{re.escape(c)}[<"]', text)], name
+    cells = ET.fromstring(held["xl/worksheets/sheet2.xml"]).iter(f"{{{MAIN}}}c")
+    assert not [cell.get("r") for cell in cells if cell.get("t") in (None, "n") and cell.find(f"{{{MAIN}}}v") is not None]
+    if grouped == "months":
+        assert "Jan" in openpyxl.load_workbook(result.output)["Report"]["A5"].value  # a name without a number stays
+    [line] = [line for line in result.report.to_review if line.startswith("These pivot tables are ordinary cells now")]
+    assert "Sheet2!A4" in line and "Sheet2!M4" not in line and "build them again" in line
