@@ -263,14 +263,15 @@ def test_places_from_any_system():
         assert [path.as_posix() for path in result_places(places[:3], Settings(anonymize_file_names=True))] == ["folder-1/folder-2/document-1-anonymized.txt", "document-2-anonymized.pdf", "folder-1/video-3-anonymized.mp4"]
 
 
-@pytest.mark.skipif(sys.platform == "darwin", reason="no such names there")
 def test_a_name_that_cannot_be_printed(tmp_path):
+    # A Mac takes no name that is no text. There it is a terminal that only knows plain letters.
+    odd, terminal = ("é.txt".encode(), "ascii:strict") if sys.platform == "darwin" else (b"\xff\xfe.txt", "utf-8:strict")
     source = os.fsencode(tmp_path / "source")
     os.mkdir(source)
-    for name in (b"\xff\xfe.txt", b"b.txt"):
+    for name in (odd, b"b.txt"):
         with open(os.path.join(source, name), "w", encoding="utf-8") as file:
             file.write(TEXT)
-    done = subprocess.run([sys.executable, "-m", "anonymizit.cli", tmp_path / "source", "-o", tmp_path / "out", "--no-models"], env=os.environ | {"PYTHONIOENCODING": "utf-8:strict"}, capture_output=True)
+    done = subprocess.run([sys.executable, "-m", "anonymizit.cli", tmp_path / "source", "-o", tmp_path / "out", "--no-models"], env=os.environ | {"PYTHONIOENCODING": terminal}, capture_output=True)
     assert done.returncode == 0 and len(list((tmp_path / "out").glob("*.txt"))) == 2
 
 
