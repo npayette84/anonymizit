@@ -100,7 +100,10 @@ def _sequence(book: Book, cell: Cell) -> bool:
 
 def is_code(cell: Cell, value: float, shape: str, labels: words.Labels) -> bool:
     """A number that names something, like an invoice number."""
-    return shape in {"plain", "text"} and value == int(value) and value >= 0 and words.is_code(labels.heading(cell) or labels.left(cell))
+    if value != int(value) or value < 0 or shape in {"date", "percent", "money"}:
+        return False
+    head = labels.heading(cell) or labels.left(cell)
+    return (shape in {"plain", "text"} and words.is_code(head)) or any(words.names_a_person(text, value) for text in (head, labels.beside(cell)))
 
 
 def why_left(book: Book, cell: Cell, shape: str, labels: words.Labels) -> str | None:

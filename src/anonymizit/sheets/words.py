@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 
-from ..finders.patterns import MONTHS
+from ..finders.patterns import MONTHS, SIN_WORDS
 from ..labels import plain
 from .book import Book, Cell
 
@@ -33,15 +33,22 @@ MONEY = _words(
 )
 # Columns whose numbers name something instead of counting it: "Invoice no", "Compte", "ID". Not "Contract value".
 _NUMBERED = (
-    r"account|acct|invoice|bill|po|purchase order|order|contract|gl|g l|gl account|g l account|g l s4|g l ecc|company|co|sku|item|product|part|serial|phone|telephone|tel|mobile|cell|fax|sin|ssn|employee|emp|user|client|customer|vendor|supplier|member|patient|student|card|claim|policy|file|case|ticket|project|job|cost cent(?:er|re)|unit|social insurance|social security|passport|health card|driver s? ?licen[cs]e"
+    r"account|acct|invoice|bill|po|purchase order|order|contract|gl|g l|gl account|g l account|g l s4|g l ecc|company|co|sku|item|product|part|serial|phone|telephone|tel|mobile|cell|fax|sin|ssn|employee|emp|staff|worker|personnel|payroll|user|client|customer|vendor|supplier|member|patient|student|card|claim|policy|file|case|ticket|project|job|cost cent(?:er|re)|unit|social insurance|social security|passport|health card|driver s? ?licen[cs]e"
     r"|compte|facture|commande|bon de commande|contrat|client|fournisseur|employe|membre|patient|etudiant|carte|reclamation|police|dossier|projet|piece|produit|article|cellulaire|telecopieur|nas|centre de couts|assurance sociale|assurance maladie|passeport|permis de conduire"
 )
 CODE = re.compile(
     rf"(?:id|ids|code|codes|no|nos|num|number|numero|nbr|matricule|persno|pin|co code|company code|g l acct|g l s4 acct|g l ecc acct|g l account|gl acct|gl account|s4 acct|ecc acct|reference|ref|postal code|zip|zip code|account|acct|invoice|po|gl|g l|sku|phone|telephone|tel|mobile|cell|fax|sin|ssn|serial|compte|facture|commande|cellulaire|telecopieur|nas|code postal|tracking)"
     rf"|(?:{_NUMBERED}) (?:id|ids|code|codes|no|nos|num|number|numbers|nbr|n|acct|account|ref|reference)|(?:id|no|n|num|numero|code|ref|reference|number) (?:(?:de|du|d|of|the|la|l) )*(?:{_NUMBERED})s?"
 )
+# "Employee ID", "Staff no", "Matricule": the number of one person, in whatever format it is written.
+_PERSON_CODE = re.compile(
+    r"matricule|persno|(?:employee|emp|staff|worker|personnel|payroll|employe) (?:id|code|no|num|number|numero|nbr|ref|reference)|(?:id|no|num|numero|number|code|matricule) (?:(?:de|du|d|of|the|la|l) )*(?:employee?|staff|worker|personnel)s?"
+)
+_PHONE = re.compile(r"(?:(?:home|work|office|cell|mobile) )?(?:phone|telephone|tel|mobile|cell|fax|cellulaire|telecopieur)(?: (?:no|number|numero))?")
+_CONTRIBUTION = _words(r"contributions?|premiums?|benefits?|deductions?|withh\w+|cotisations?|prestations?|retenues?")
 # Explicit ERP/accounting ID headings where 4-digit codes (like Company Code 2355) are also sensitive IDs.
 SHORT_CODE = _words(r"co code|company code|persno|pin|g l acct|g l s4 acct|g l ecc acct|g l account|gl acct|gl account|s4 acct|ecc acct")
+_NUMBER_SIGN = re.compile(r"(?<=\w)\s*#\s*:?\s*$")  # "Employee #". Not "# of employees", which counts them
 # "3/15/2024", "15 mars 2024" and "12%" inside a formula. The dates and rates in the cells stay, so these have to stay too.
 DAY = re.compile(rf"\d{{1,4}}[-/.]\d{{1,2}}[-/.]\d{{1,4}}(?:[ T]\d\d?:\d\d(?::\d\d)?)?|\d{{1,2}}[ -](?:{MONTHS})\.?[ -,]*(?:\d{{2,4}})?|(?:{MONTHS})\.? \d{{1,2}}(?:,? \d{{4}})?|(?:{MONTHS})\.?[ -]\d{{2,4}}|\d+(?:[.,]\d+)? ?%", re.I)
 BIRTH = _words(r"birth(?!s\b)\w*|dob|d o b|born", r"naissance|naiss|nee? (?:e )?le|ddn|anniversaire")
@@ -107,6 +114,11 @@ class Labels:
     def left(self, cell: Cell) -> str:
         return self._before(self._left[cell[0]].get(cell[1], []), cell[2])
 
+    def beside(self, cell: Cell) -> str:
+        """The text in the very next cell to the left."""
+        value = self._book.sheets[cell[0]].values.get((cell[1], cell[2] - 1))
+        return value if isinstance(value, str) else ""
+
     def heading(self, cell: Cell) -> str:
         """The nearest text above that stands in a row of heads. A title or the name of a section stands alone in its row."""
         items, left = self._above[cell[0]].get(cell[2], []), self._left[cell[0]]
@@ -117,7 +129,15 @@ class Labels:
 
 
 def is_code(text: str) -> bool:
-    return bool(CODE.fullmatch(plain(text)))
+    return bool(CODE.fullmatch(plain(_NUMBER_SIGN.sub(" no", text))))
+
+
+def names_a_person(text: str, value: float) -> bool:
+    """Whether a whole number under or behind this text is the insurance, employee or phone number of somebody. "SIN premiums" are an amount."""
+    head = plain(_NUMBER_SIGN.sub(" no", text))
+    if SIN_WORDS.search(head):
+        return 10**6 <= value < 10**9 and not (MONEY.search(head) or _CONTRIBUTION.search(head))
+    return bool(_PERSON_CODE.fullmatch(head) or (10**9 <= value < 10**11 and _PHONE.fullmatch(head)))
 
 
 def says(shape: re.Pattern, text: str) -> bool:

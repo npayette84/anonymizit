@@ -1474,14 +1474,73 @@ def test_a_table_after_a_list_of_clients_lists_no_clients(tmp_path, monkeypatch,
     assert out[3] == ["Item", "Amount"] and out[4][0] == "Widgets"
 
 
-def test_shift_still_ends_a_list_of_clients_at_an_empty_row(tmp_path):
-    """--numbers shift reads its workbooks another way, and this change leaves it as it was."""
-    book = xlsxwriter.Workbook(tmp_path / "in.xlsx")
-    sheet = book.add_worksheet("Data")
-    for number, row in enumerate(LISTS_WITH_A_GAP["gap"][0]):
-        sheet.write_row(number, 0, row)
-    book.close()
-    result = anonymize(tmp_path / "in.xlsx", tmp_path / "out.xlsx", numbers="shift", find_names=False, ocr=False)
-    out = [[cell.value for cell in row] for row in openpyxl.load_workbook(result.output).active.iter_rows()]
-    assert out[1][0].startswith("COMPANY_")
-    assert [row[0] for row in out[3:5]] == ["Brightwater Partners", "Zentrix Dynamics"]
+@pytest.mark.parametrize("hide_details", [True, False])
+@pytest.mark.parametrize("layout", [*LISTS_WITH_A_GAP, "alone", "ordinary", "formula"])
+def test_shift_ended_a_list_of_clients_at_an_empty_row(go, layout, hide_details):
+    """--numbers shift did too, and without the models the names after the gap stayed. Nothing in the report said so."""
+    rows, heads = {
+        "alone": ([["Client", "Amount"], ["Acme Holdings", 1200], [], ["Brightwater Partners"], ["Zentrix Dynamics", 900]], []),
+        "ordinary": ([["Client", "Amount"], ["Acme Holdings", 1200], [], ["Target"], ["Brightwater Partners", 800], ["Zentrix Dynamics", 900]], []),
+        "formula": ([["Client", "Amount"], ["Acme Holdings", 1200], [], ["Brightwater Partners", ("=B2*2", 2400)], ["Zentrix Dynamics", 900]], []),
+        **LISTS_WITH_A_GAP,
+    }[layout]
+    out = go(rows, hide_details=hide_details)
+    assert not re.search("Acme|Holdings|Brightwater|Zentrix", out.text)
+    grid = out.grid()
+    for number, row in enumerate(rows):
+        if number == 0 or number in heads:
+            assert grid[number] == row
+        elif row:
+            assert grid[number][0].startswith("COMPANY_")
+
+
+@pytest.mark.parametrize("table", [
+    [["Item", "Amount"], ["Widgets", 900]],
+    [["Item", "Amount"], ["Widgets", ("=B2*2", 2400)]],
+    [["Costs", 2024, 2025], ["Rent", 900, 950]],
+])
+def test_a_table_after_a_list_of_clients_stays_readable_in_shift(go, table):
+    grid = go([["Client", "Amount"], ["Acme Holdings", 1200], [], *table]).grid()
+    assert grid[1][0].startswith("COMPANY_")
+    assert [row[0] for row in grid[3:5]] == [row[0] for row in table]
+
+
+# --- numbers of one person, in filters and with --keep-details -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("hide_details", [True, False])
+@pytest.mark.parametrize("shown", ["E-61234", "61234 (old)", "No. 61234"])
+def test_an_account_number_with_words_around_it_in_a_filter(go, shown, hide_details):
+    """The cell got another number, and the filter still named the real one."""
+
+    def more(book, sheet):
+        sheet.autofilter("A1:B5")
+        sheet.filter_column_list("A", [shown])
+
+    assert "61234" not in go(ACCOUNTS, more, hide_details=hide_details).text
+
+
+@pytest.mark.parametrize("hide_details", [True, False])
+@pytest.mark.parametrize("look", ["General", "000-000-000", "000 000 000", "[<=999999999]000-000-000;@", "#,##0", "0.00"])
+@pytest.mark.parametrize("head", ["SIN", "NAS", "Employee SIN", "Employee #", "Employee ID", "Staff ID", "Matricule"])
+def test_the_number_of_a_person_stayed_with_keep_details(go, head, look, hide_details):
+    """Only some headings and some ways to write a number counted. The others were taken for an amount, which --keep-details leaves."""
+
+    def more(book, sheet):
+        sheet.write_number("A2", 946454286, book.add_format({"num_format": look}))
+
+    out = go([[head, "Amount"], [None, 5100]], more, hide_details=hide_details)
+    assert "946454286" not in out.text
+    new, amount = out.grid()[1]
+    assert len(str(new)) == 9 and (hide_details or amount == 5100)
+
+
+@pytest.mark.parametrize("name", ["SIN", "NAS :", "Employee #", "Employee ID", "Employee SIN"])
+def test_the_number_of_a_person_in_a_form(go, name):
+    """"Field" and "Value" stand above it, and what it is stands beside it."""
+    assert "946454286" not in go([["Field", "Value"], [name, 946454286]], hide_details=False).text
+
+
+@pytest.mark.parametrize("head", ["SIN premiums", "# of employees", "Employee benefits", "Employee cost"])
+def test_what_counts_people_or_money_stays_with_keep_details(go, head):
+    assert go([[head, "Amount"], [48213377, 5100]], hide_details=False).grid()[1] == [48213377, 5100]

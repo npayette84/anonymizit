@@ -43,7 +43,9 @@ def shape_of(number: int, code: str | None) -> str:
         return "money"
     if bare.strip() in {"", "@"}:
         return "text"
-    return "plain" if re.fullmatch(r"0+|General|#", bare.strip(), re.I) else "number"
+    if re.fullmatch(r"[0# ()@;-]+", bare) and (re.search(r"[0#]-[0#]", bare) or re.fullmatch(r"0[0 ]*(?:;@)?", bare.strip())):
+        return "plain"  # 000-000-000 and (###) ###-####, the way Excel writes insurance and phone numbers
+    return "plain" if re.fullmatch(r"General|#", bare.strip(), re.I) else "number"
 
 
 @dataclass

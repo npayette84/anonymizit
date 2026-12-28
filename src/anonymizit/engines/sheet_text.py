@@ -23,9 +23,11 @@ from ..sheets.words import DAY, NO_NAME, Labels, name_head
 from ..spelling import in_words
 from .office import Paragraph
 from .ooxml import XML_SPACE, Package
+from .sheet_classify import ColumnRole, HeaderClassifier
 from .sheet_hidden import XM
 from .sheet_read import MAIN, Workbook, decoded, is_sheet_part, local, reads_elsewhere, strings_part, take_out
 
+heads = HeaderClassifier()
 HEADER_CODES = re.compile(r"&(?:\"[^\"]*\"|\d{1,3}|K[0-9A-Fa-f]{6}|K\d\d[+-]\d{3}|[A-Za-z&])")
 # "#,##0.00" and "yyyy-mm-dd" say how a number looks. They stand in TEXT().
 _LOOK = re.compile(r"(?:[#0?.,%$€£ ()/:;_*+ymdhsYMDHS-]|AM/PM)+")
@@ -127,6 +129,18 @@ def _is_a_title(value: str) -> bool:
     return len(words) >= 2 and sum(word[:1].isupper() for word in words) >= 2 and words[1][:1].isupper()
 
 
+def _starts_a_table(here: dict[int, object], below: dict[int, object], lists: Iterable[int]) -> bool:
+    """Whether something else than the next names of a list stands after an empty row. In doubt the list goes on."""
+    texts = {column: value for column, value in here.items() if isinstance(value, str)}
+    numbers = {column: value for column, value in below.items() if isinstance(value, (int, float)) and not isinstance(value, bool)}
+    years = [column for column, value in here.items() if isinstance(value, (int, float)) and 1900 <= value <= 2100 and value == int(value)]
+    if len(texts) + len(years) < len(here) or len(here) < 2 or not numbers.keys() & here.keys():
+        return False
+    if years:  # "Costs", 2024, 2025 over amounts
+        return len(years) > 1 and not any(1900 <= numbers.get(column, 0) <= 2100 for column in years)
+    return any(column not in lists and heads.classify_header(text) != ColumnRole.UNKNOWN for column, text in texts.items())
+
+
 class Names:
     """Which cells hold a name, because of what stands above them or in front of them."""
 
@@ -140,10 +154,14 @@ class Names:
             by_row = Counter(row for row, _ in texts)
             tables = [t for t in workbook.book.tables.values() if t.sheet == number]
             current: dict[int, tuple[int, str]] = {}  # for each column: the row of its head, and what it lists
+            cells: dict[int, dict[int, object]] = defaultdict(dict)
+            for (row, column), value in [*((place, 0) for place in sheet.formulas), *sheet.values.items()]:
+                cells[row][column] = value
+            after = dict(zip(sorted(cells), sorted(cells)[1:]))
             last = 0
             for (row, column), value in sorted(texts.items()):
-                if row > last + 1 and any(not filled[r] for r in range(last + 1, row)) and not any(t.area[0] <= row <= t.area[2] for t in tables):
-                    current = {}  # an empty row ends a list
+                if current and row != last and row - 1 not in filled and not any(t.area[0] <= row <= t.area[2] for t in tables) and _starts_a_table(cells[row], cells.get(after.get(row), {}), current):
+                    current = {}  # an empty row alone does not end a list: the clients after it are clients too
                 last = row
                 kind = name_head(value)
                 if kind and by_row[row] >= 2 and not value.rstrip().endswith(":"):
@@ -396,6 +414,19 @@ class Texts:
         new = self.codes.get(float(found[2])) if found else None
         return None if new is None else found[1] + str(int(new)).zfill(len(found[2])) + found[3]
 
+    def _with_codes(self, text: str) -> str:
+        """A filter shows "E-48213377" where the cell holds 48213377, and the cell has another number now."""
+
+        def change(m: re.Match) -> str:
+            old = re.sub(r"\D", "", m[0])
+            new = self.codes.get(float(old)) if len(old) < 16 else None
+            if new is None:
+                return m[0]
+            digits = iter(str(int(new)).zfill(len(old)))
+            return re.sub(r"\d", lambda _: next(digits), m[0])
+
+        return re.sub(r"\d+(?:[ ,.-]\d+)*", change, text, flags=re.ASCII)
+
     def _name(self, text: str) -> str:
         """The name of a cell, of something inside LET or LAMBDA, or of a function that somebody made."""
         if text.casefold() in self.names:
@@ -501,6 +532,8 @@ class Texts:
             if spans:
                 self.report.replaced.update(Counter(s.kind for s in spans))
                 write(self.clean(text))
+            elif self.codes and not self.holds(text) and (new := self._with_codes(text)) != text:
+                write(new)
         for name, root in self.package.xml.items():
             if is_sheet_part(self.package, name) and local(root) == "styleSheet":
                 self._styles(root)
