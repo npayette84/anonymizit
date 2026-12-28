@@ -1502,8 +1502,10 @@ def test_shift_ended_a_list_of_clients_at_an_empty_row(go, layout, hide_details)
     [["Item", "Amount"], ["Widgets", ("=B2*2", 2400)]],
     [["Costs", 2024, 2025], ["Rent", 900, 950]],
 ])
-def test_a_table_after_a_list_of_clients_stays_readable_in_shift(go, table):
-    grid = go([["Client", "Amount"], ["Acme Holdings", 1200], [], *table]).grid()
+@pytest.mark.parametrize("second", [["Amount", 1200], ["Region", "North"]])
+def test_a_table_after_a_list_of_clients_stays_readable_in_shift(go, table, second):
+    """With "Client | Region" above, "Amount" stood in a column of places, and "Item", "Amount" and "Widgets" became clients and places."""
+    grid = go([["Client", second[0]], ["Acme Holdings", second[1]], [], *table]).grid()
     assert grid[1][0].startswith("COMPANY_")
     assert [row[0] for row in grid[3:5]] == [row[0] for row in table]
 

@@ -138,7 +138,8 @@ def _starts_a_table(here: dict[int, object], below: dict[int, object], lists: It
         return False
     if years:  # "Costs", 2024, 2025 over amounts
         return len(years) > 1 and not any(1900 <= numbers.get(column, 0) <= 2100 for column in years)
-    return any(column not in lists and heads.classify_header(text) != ColumnRole.UNKNOWN for column, text in texts.items())
+    # A list holds texts, so a known heading over a number in its own column starts a table too: "Client | Region", then "Item | Amount" over 900.
+    return any((column not in lists or column in numbers) and heads.classify_header(text) != ColumnRole.UNKNOWN for column, text in texts.items())
 
 
 def _block(here: dict[int, object], column: int) -> dict[int, object]:
