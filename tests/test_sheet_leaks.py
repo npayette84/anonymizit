@@ -1617,6 +1617,30 @@ def test_what_counts_people_or_money_stays_with_keep_details(go, head):
 
 
 @pytest.mark.parametrize("hide_details", [True, False])
+def test_an_amount_beside_social_security_was_taken_for_an_insurance_number(go, hide_details):
+    """1,250,000 for social security on a line of expenses got a random number of seven digits, and the total no longer added up."""
+
+    def more(book, sheet):
+        sheet.write_number("B3", 1250000, book.add_format({"num_format": "#,##0"}))
+
+    out = go([["Expense", "Amount"], ["Rent", 300000], ["Social security", None], ["Total", ("=SUM(B2:B3)", 1550000)]], more, hide_details=hide_details)
+    grid = out.grid()
+    assert "- reference:" not in out.report
+    assert hide_details or grid[2][1] == 1250000
+
+
+@pytest.mark.parametrize("hide_details", [True, False])
+@pytest.mark.parametrize("look,number,where", [
+    ("#,##0", 946454286, "under"), ("0.00", 946454286, "under"), ("#,##0", 946454286, "beside"), ("0.00", 946454286, "beside"), ("000-000-000", 46454286, "under"),
+])
+def test_an_insurance_number_written_like_an_amount(go, look, number, where, hide_details):
+    """Nine digits, or the layout of an insurance number, are still one, with --keep-details too."""
+    rows, cell = ([["SIN", "Amount"], [None, 5100]], "A2") if where == "under" else ([["Field", "Value"], ["Social security", None]], "B2")
+    out = go(rows, lambda book, sheet: sheet.write_number(cell, number, book.add_format({"num_format": look})), hide_details=hide_details)
+    assert str(number) not in out.text
+
+
+@pytest.mark.parametrize("hide_details", [True, False])
 @pytest.mark.parametrize("look", ["General", "#,##0"])
 @pytest.mark.parametrize("head", ["Number of employees", "No. of staff", "Number of workers", "Nombre d'employés"])
 def test_a_count_of_people_was_taken_for_their_numbers(go, head, look, hide_details):

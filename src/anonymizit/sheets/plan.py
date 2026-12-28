@@ -103,7 +103,7 @@ def is_code(cell: Cell, value: float, shape: str, labels: words.Labels) -> bool:
     if value != int(value) or value < 0 or shape in {"date", "percent", "money"}:
         return False
     head = labels.heading(cell) or labels.left(cell)
-    return (shape in {"plain", "text"} and words.is_code(head)) or any(words.names_a_person(text, value) for text in (head, labels.beside(cell)))
+    return (shape in {"plain", "text"} and words.is_code(head)) or any(words.names_a_person(text, value, shape) for text in (head, labels.beside(cell)))
 
 
 def why_left(book: Book, cell: Cell, shape: str, labels: words.Labels) -> str | None:

@@ -135,11 +135,12 @@ def is_code(text: str) -> bool:
     return bool(CODE.fullmatch(head)) and not _HEADCOUNT.fullmatch(head)
 
 
-def names_a_person(text: str, value: float) -> bool:
-    """Whether a whole number under or behind this text is the insurance, employee or phone number of somebody. "SIN premiums" are an amount."""
+def names_a_person(text: str, value: float, shape: str) -> bool:
+    """Whether a whole number under or behind this text is the insurance, employee or phone number of somebody. "SIN premiums" are an amount,
+    and so is "Social security" beside 1,250,000: written like an amount, only nine digits make an insurance number."""
     head = plain(_NUMBER_SIGN.sub(" no", text))
     if SIN_WORDS.search(head):
-        return 10**6 <= value < 10**9 and not (MONEY.search(head) or _CONTRIBUTION.search(head))
+        return (10**8 if shape == "number" else 10**6) <= value < 10**9 and not (MONEY.search(head) or _CONTRIBUTION.search(head))
     return bool(_PERSON_CODE.fullmatch(head) or (10**9 <= value < 10**11 and _PHONE.fullmatch(head)))
 
 

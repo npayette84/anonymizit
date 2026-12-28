@@ -19,7 +19,7 @@ The goal is a spreadsheet that still makes sense without showing the real number
 - **Differences stay exact.** If the spreadsheet compares budget with actual, or this year with last year, the difference between them is the same as in the original. Rules such as `=IF(D5>5000,"Over","OK")` give the same answer wherever possible.
 - **Everything else changes:** the amounts themselves, and with them the totals, profits, balances and percentages calculated from them.
 - **Some numbers aren't changed:** dates, years, percentages and rates that were typed in, and quantities or prices that amounts are multiplied by. The report lists where they are. Dates of birth are changed.
-- **Numbers that identify someone are always replaced,** with `--keep-details` too: a social insurance or employee number of 10,000 or more gets another number of the same length, however the cell is formatted. A filter that shows it is updated or taken out.
+- **Numbers that identify someone are always replaced,** with `--keep-details` too: a social insurance or employee number of 10,000 or more gets another number of the same length, however the cell is formatted. Written like an amount, with a thousands separator or decimals, an insurance number needs nine digits. A filter that shows it is updated or taken out.
 - **A list of clients continues after an empty row.** It ends where a new table with its own headings starts. If that isn't clear, the names are replaced, so a section title below such a list can become a label.
 - **Typed results are recalculated.** If someone typed a total, a difference, a commission or a bank balance instead of using a formula, Anonymizit recognizes it and updates it to match the new amounts.
 
