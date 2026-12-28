@@ -481,16 +481,26 @@ def _scan_sheet_headers_and_pii_indices(
             if not cells:
                 return
             if waiting:
-                # A row of headings, one of them known, over a number under one of them.
-                texts = {col: text for col, _, text, _, _ in waiting if text.strip()}
-                if len(texts) > 1 and len(texts) == len(waiting) and any(n is not None and col in texts for col, _, _, _, n in cells):
-                    top = waiting[0][1]
-                    for c in [c for c in lists if any(col != c and header_classifier.classify_header(t) != ColumnRole.UNKNOWN for col, t in texts.items())]:
-                        if name_head(texts.get(c, "")):
-                            breaks.setdefault(c, []).append((top, top))
-                        else:
-                            lists.discard(c)
-                            breaks.setdefault(c, []).append((top, math.inf))
+                # A row of headings around the column, one of them known, over a number under one of them. A table beside the list leaves it.
+                filled = {column_number(col): (col, text) for col, _, text, _, _ in waiting}
+                below = {column_number(col) for col, _, _, _, n in cells if n is not None}
+                top, listed = waiting[0][1], set(lists)
+                for c in listed:
+                    at = first = last = column_number(c)
+                    while first - 1 in filled:
+                        first -= 1
+                    while last + 1 in filled:
+                        last += 1
+                    block = dict(filled[i] for i in range(first, last + 1) if i in filled)
+                    if at not in filled or len(block) < 2 or not all(t.strip() for t in block.values()) or not below & set(range(first, last + 1)):
+                        continue
+                    if not any(col not in listed and header_classifier.classify_header(t) != ColumnRole.UNKNOWN for col, t in block.items()):
+                        continue
+                    if name_head(block[c]):
+                        breaks.setdefault(c, []).append((top, top))
+                    else:
+                        lists.discard(c)
+                        breaks.setdefault(c, []).append((top, math.inf))
                 _take(waiting)
                 waiting = []
             row_num = cells[0][1]

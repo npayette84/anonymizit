@@ -1423,6 +1423,9 @@ LISTS_WITH_A_GAP = {
     "amounts": ([["Client", "Amount"], ["Acme Holdings", 1234.56], [], ["Brightwater Partners", 987.65], ["Zentrix Dynamics", 500.25]], []),
     "tbd": ([["Client", "Amount"], ["Acme Holdings", 1234.56], [], ["Brightwater Partners", "TBD"], ["Zentrix Dynamics", 500.25]], []),
     "again": ([["Client", "Amount"], ["Acme Holdings", 1234.56], [], ["Client", "Amount"], ["Brightwater Partners", 987.65], ["Zentrix Dynamics", 500.25]], [3]),
+    # A table beside the list, which ended it too
+    "beside": ([["Client", "Region", None, None, None, None], ["Acme Holdings", "North", None, None, None, None], [], ["Brightwater Partners", "South", None, None, "Region", "Revenue"], ["Zentrix Dynamics", "East", None, None, None, 1200]], []),
+    "beside alone": ([["Client", "Region", None, None, None, None], ["Acme Holdings", "North", None, None, None, None], [], [None, None, None, None, "Region", "Revenue"], ["Brightwater Partners", "South", None, None, "West", 1200], ["Zentrix Dynamics", "East", None, None, None, None]], [3]),
 }
 
 

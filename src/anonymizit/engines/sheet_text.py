@@ -141,6 +141,18 @@ def _starts_a_table(here: dict[int, object], below: dict[int, object], lists: It
     return any(column not in lists and heads.classify_header(text) != ColumnRole.UNKNOWN for column, text in texts.items())
 
 
+def _block(here: dict[int, object], column: int) -> dict[int, object]:
+    """The cells next to each other around a text of the column, in one row."""
+    if not isinstance(here.get(column), str):
+        return {}
+    first = last = column
+    while first - 1 in here:
+        first -= 1
+    while last + 1 in here:
+        last += 1
+    return {c: here[c] for c in range(first, last + 1)}
+
+
 class Names:
     """Which cells hold a name, because of what stands above them or in front of them."""
 
@@ -160,8 +172,10 @@ class Names:
             after = dict(zip(sorted(cells), sorted(cells)[1:]))
             last = 0
             for (row, column), value in sorted(texts.items()):
-                if current and row != last and row - 1 not in filled and not any(t.area[0] <= row <= t.area[2] for t in tables) and _starts_a_table(cells[row], cells.get(after.get(row), {}), current):
-                    current = {}  # an empty row alone does not end a list: the clients after it are clients too
+                if current and row != last and row - 1 not in filled and not any(t.area[0] <= row <= t.area[2] for t in tables):
+                    # An empty row alone does not end a list: the clients after it are clients too. A table beside it does not either.
+                    for column_of_list in [c for c in current if _starts_a_table(_block(cells[row], c), cells.get(after.get(row), {}), current)]:
+                        del current[column_of_list]
                 last = row
                 kind = name_head(value)
                 if kind and by_row[row] >= 2 and not value.rstrip().endswith(":"):
