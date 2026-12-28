@@ -1522,7 +1522,7 @@ def test_an_account_number_with_words_around_it_in_a_filter(go, shown, hide_deta
 
 @pytest.mark.parametrize("hide_details", [True, False])
 @pytest.mark.parametrize("look", ["General", "000-000-000", "000 000 000", "[<=999999999]000-000-000;@", "#,##0", "0.00"])
-@pytest.mark.parametrize("head", ["SIN", "NAS", "Employee SIN", "Employee #", "Employee ID", "Staff ID", "Matricule"])
+@pytest.mark.parametrize("head", ["SIN", "NAS", "Employee SIN", "Employee #", "Employee ID", "Staff ID", "Matricule", "Employee number", "Staff no", "ID of employee", "Numéro d'employé", "No d'employé", "Matricule de l'employé"])
 def test_the_number_of_a_person_stayed_with_keep_details(go, head, look, hide_details):
     """Only some headings and some ways to write a number counted. The others were taken for an amount, which --keep-details leaves."""
 
@@ -1544,3 +1544,31 @@ def test_the_number_of_a_person_in_a_form(go, name):
 @pytest.mark.parametrize("head", ["SIN premiums", "# of employees", "Employee benefits", "Employee cost"])
 def test_what_counts_people_or_money_stays_with_keep_details(go, head):
     assert go([[head, "Amount"], [48213377, 5100]], hide_details=False).grid()[1] == [48213377, 5100]
+
+
+@pytest.mark.parametrize("hide_details", [True, False])
+@pytest.mark.parametrize("look", ["General", "#,##0"])
+@pytest.mark.parametrize("head", ["Number of employees", "No. of staff", "Number of workers", "Nombre d'employés"])
+def test_a_count_of_people_was_taken_for_their_numbers(go, head, look, hide_details):
+    """How many people there are is a count. It got new random numbers like an employee number, also with --keep-details."""
+
+    def more(book, sheet):
+        sheet.write_number("A2", 12500, book.add_format({"num_format": look}))
+        sheet.write_number("A3", 13750, book.add_format({"num_format": look}))
+
+    grid = go([[head, "Amount"], [None, 5100], [None, 4100]], more, hide_details=hide_details).grid()
+    if hide_details:
+        assert grid[2][0] - grid[1][0] == 1250  # moved like a number, so the difference stays
+    else:
+        assert [grid[1][0], grid[2][0]] == [12500, 13750]
+
+
+def test_a_company_code_changed_the_same_number_in_a_footer(go):
+    """Company code 2024 got a new number, and so did the year in a footer. Only filters show the cells."""
+
+    def more(book, sheet):
+        sheet.set_footer("&CBudget for 2024")
+
+    out = go([["Company Code", "Amount"], [2024, 1200], [1000, 3400]], more)
+    assert [row[0] for row in out.grid()[1:]] != [2024, 1000]
+    assert openpyxl.load_workbook(out.path).worksheets[0].oddFooter.center.text == "Budget for 2024"

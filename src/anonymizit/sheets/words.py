@@ -33,7 +33,7 @@ MONEY = _words(
 )
 # Columns whose numbers name something instead of counting it: "Invoice no", "Compte", "ID". Not "Contract value".
 _NUMBERED = (
-    r"account|acct|invoice|bill|po|purchase order|order|contract|gl|g l|gl account|g l account|g l s4|g l ecc|company|co|sku|item|product|part|serial|phone|telephone|tel|mobile|cell|fax|sin|ssn|employee|emp|staff|worker|personnel|payroll|user|client|customer|vendor|supplier|member|patient|student|card|claim|policy|file|case|ticket|project|job|cost cent(?:er|re)|unit|social insurance|social security|passport|health card|driver s? ?licen[cs]e"
+    r"account|acct|invoice|bill|po|purchase order|order|contract|gl|g l|gl account|g l account|g l s4|g l ecc|company|co|sku|item|product|part|serial|phone|telephone|tel|mobile|cell|fax|sin|ssn|employee|emp|user|client|customer|vendor|supplier|member|patient|student|card|claim|policy|file|case|ticket|project|job|cost cent(?:er|re)|unit|social insurance|social security|passport|health card|driver s? ?licen[cs]e"
     r"|compte|facture|commande|bon de commande|contrat|client|fournisseur|employe|membre|patient|etudiant|carte|reclamation|police|dossier|projet|piece|produit|article|cellulaire|telecopieur|nas|centre de couts|assurance sociale|assurance maladie|passeport|permis de conduire"
 )
 CODE = re.compile(
@@ -42,8 +42,10 @@ CODE = re.compile(
 )
 # "Employee ID", "Staff no", "Matricule": the number of one person, in whatever format it is written.
 _PERSON_CODE = re.compile(
-    r"matricule|persno|(?:employee|emp|staff|worker|personnel|payroll|employe) (?:id|code|no|num|number|numero|nbr|ref|reference)|(?:id|no|num|numero|number|code|matricule) (?:(?:de|du|d|of|the|la|l) )*(?:employee?|staff|worker|personnel)s?"
+    r"matricule|persno|(?:employee|emp|staff|worker|personnel|payroll|employe) (?:id|code|no|num|number|numero|nbr|ref|reference)|(?:id|numero|code|matricule) (?:(?:de|du|d|of|the|la|l) )*(?:employee?|staff|worker|personnel)s?|no (?:(?:de|du|d|la|l) )+employes?"
 )
+# "Number of employees", "No. of staff": how many there are.
+_HEADCOUNT = re.compile(r"(?:no|nos|num|number|nbr|n) of (?:the )?(?:employee|emp|staff|worker|personnel)s?")
 _PHONE = re.compile(r"(?:(?:home|work|office|cell|mobile) )?(?:phone|telephone|tel|mobile|cell|fax|cellulaire|telecopieur)(?: (?:no|number|numero))?")
 _CONTRIBUTION = _words(r"contributions?|premiums?|benefits?|deductions?|withh\w+|cotisations?|prestations?|retenues?")
 # Explicit ERP/accounting ID headings where 4-digit codes (like Company Code 2355) are also sensitive IDs.
@@ -129,7 +131,8 @@ class Labels:
 
 
 def is_code(text: str) -> bool:
-    return bool(CODE.fullmatch(plain(_NUMBER_SIGN.sub(" no", text))))
+    head = plain(_NUMBER_SIGN.sub(" no", text))
+    return bool(CODE.fullmatch(head)) and not _HEADCOUNT.fullmatch(head)
 
 
 def names_a_person(text: str, value: float) -> bool:

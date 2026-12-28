@@ -425,7 +425,7 @@ class Texts:
             digits = iter(str(int(new)).zfill(len(old)))
             return re.sub(r"\d", lambda _: next(digits), m[0])
 
-        return re.sub(r"\d+(?:[ ,.-]\d+)*", change, text, flags=re.ASCII)
+        return re.sub(r"(?<!\w)[0-9]+(?:[ ,.-][0-9]+)*(?!\w)", change, text)
 
     def _name(self, text: str) -> str:
         """The name of a cell, of something inside LET or LAMBDA, or of a function that somebody made."""
@@ -532,9 +532,11 @@ class Texts:
             if spans:
                 self.report.replaced.update(Counter(s.kind for s in spans))
                 write(self.clean(text))
-            elif self.codes and not self.holds(text) and (new := self._with_codes(text)) != text:
-                write(new)
         for name, root in self.package.xml.items():
+            for element in root.iter() if self.codes and is_sheet_part(self.package, name) else ():
+                text = element.get("val", "") if local(element) == "filter" else ""
+                if text and not self.holds(text) and (new := self._with_codes(text)) != text:
+                    element.set("val", new)
             if is_sheet_part(self.package, name) and local(root) == "styleSheet":
                 self._styles(root)
             for limit in root.iter(f"{MAIN}cfvo") if is_sheet_part(self.package, name) else ():
