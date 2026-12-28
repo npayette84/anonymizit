@@ -428,10 +428,9 @@ class Texts:
 
         return re.sub(r"(?<!\w)[0-9]+(?:[ ,.-][0-9]+)*(?!\w)", change, text)
 
-    def _filtered(self, name: str, element: etree._Element) -> set[float] | None:
-        """The codes in the column that a filter looks at. None where it is not clear which column that is."""
+    def _filtered(self, name: str, column: etree._Element | None) -> set[float] | None:
+        """The codes in the column that a filter looks at. None where it is not clear which column that is, or a formula shows what it holds."""
         sheets = {part.part: i for i, part in enumerate(self.workbook.parts)} | {part: table.sheet for part, table in self.workbook.tables}
-        column = next((e for e in element.iterancestors() if local(e) == "filterColumn"), None)
         auto = column.getparent() if column is not None else None
         if name not in sheets or auto is None or not column.get("colId", "").isdigit():
             return None
@@ -440,6 +439,9 @@ class Texts:
         except NotReadable:
             return None
         at = left + int(column.get("colId"))
+        areas = [formula.fills or (row, col, row, col) for (row, col), formula in self.workbook.book.sheets[sheets[name]].formulas.items()]
+        if any(c1 <= at <= c2 and r1 <= bottom and top <= r2 for r1, c1, r2, c2 in areas):
+            return None
         return {value for (sheet, row, col), value in self.coded.items() if sheet == sheets[name] and col == at and top <= row <= bottom}
 
     def _name(self, text: str) -> str:
@@ -547,10 +549,16 @@ class Texts:
             if spans:
                 self.report.replaced.update(Counter(s.kind for s in spans))
                 write(self.clean(text))
+        shown: dict[etree._Element | None, set[float] | None] = {}
         for name, root in self.package.xml.items():
             for element in root.iter() if self.codes and is_sheet_part(self.package, name) else ():
                 text = element.get("val", "") if local(element) == "filter" else ""
-                if text and not self.holds(text) and (new := self._with_codes(text, self._filtered(name, element))) != text:
+                if not text or self.holds(text):
+                    continue
+                column = next((e for e in element.iterancestors() if local(e) == "filterColumn"), None)
+                if column not in shown:
+                    shown[column] = self._filtered(name, column)
+                if (new := self._with_codes(text, shown[column])) != text:
                     element.set("val", new)
             if is_sheet_part(self.package, name) and local(root) == "styleSheet":
                 self._styles(root)

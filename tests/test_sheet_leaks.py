@@ -1568,6 +1568,25 @@ def test_an_account_number_in_the_filter_of_its_own_column(go, in_table):
     assert re.fullmatch(r"E-\d{5}", shown) and shown == f"E-{out.grid()[2][0]}" and "61234" not in out.text
 
 
+@pytest.mark.parametrize("saved", [True, False])
+def test_a_filter_over_a_column_of_formulas_that_show_an_account(go, saved):
+    """The column shows the accounts through =A2, so it holds none of them typed, and the filter kept the real one."""
+
+    def more(book, sheet):
+        look = book.add_format({"num_format": '"E-"0'})
+        for row, (account, _) in enumerate(ACCOUNTS[1:], 1):
+            sheet.write_formula(row, 2, f"=A{row + 1}", look, account)
+        sheet.autofilter("A1:C5")
+        sheet.filter_column_list("C", ["E-61234"])
+
+    def inject(held):
+        if not saved:
+            held["xl/worksheets/sheet1.xml"] = re.sub(rb"(</f>)<v>[^<]*</v>", rb"\1", held["xl/worksheets/sheet1.xml"])
+
+    out = go(ACCOUNTS, more, inject=inject, hide_details=False)
+    assert "61234" not in out.text
+
+
 @pytest.mark.parametrize("hide_details", [True, False])
 @pytest.mark.parametrize("look", ["General", "000-000-000", "000 000 000", "[<=999999999]000-000-000;@", "#,##0", "0.00"])
 @pytest.mark.parametrize("head", ["SIN", "NAS", "Employee SIN", "Employee #", "Employee ID", "Staff ID", "Matricule", "Employee number", "Staff no", "ID of employee", "Numéro d'employé", "No d'employé", "Matricule de l'employé"])
