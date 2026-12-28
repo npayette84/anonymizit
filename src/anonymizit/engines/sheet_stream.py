@@ -53,7 +53,7 @@ from .sheet_classify import (
     should_scale_number,
     sync_formula_string_literals,
 )
-from .sheet_text import header_texts, one_of_a_kind, put_header
+from .sheet_text import header_texts, one_of_a_kind, put_header, says_nothing
 
 NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _STREAM_CHUNK_SIZE = 4 * 1024 * 1024
@@ -247,7 +247,7 @@ class _SheetNames:
         self._new: dict[str, str] = {}
         taken: set[str] = set()
         for number, name in enumerate(names, 1):
-            clean = adapter.anonymize(name)
+            clean = name if says_nothing(name) else adapter.anonymize(name)  # "Sheet1", as in --numbers shift
             if clean != name:
                 clean = re.sub(r"[\[\]:*?/\\]", " ", clean).strip().strip("'")[:31] or f"Sheet {number}"
             clean = one_of_a_kind(clean, taken, 31, " ")
@@ -1270,7 +1270,7 @@ def run(
             for idx, kind in pii_kinds.items():
                 all_pii_ss_kinds.setdefault(idx, kind)
 
-        finder.learn(Block(name, cell=True) for name, _, _ in sheets)
+        finder.learn(Block(name, cell=True) for name, _, _ in sheets if not says_nothing(name))
         for name in sorted(drawings):
             finder.learn(Block(paragraph.text) for paragraph in paragraphs(parse(zf_in.read(name))))
 

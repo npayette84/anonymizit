@@ -548,6 +548,21 @@ def test_two_sheets_of_one_name_stay_apart(tmp_path: Path) -> None:
     assert book["Total"]["A1"].value.startswith(f"='{one}'!A1+'{two}'!A1")
 
 
+@pytest.mark.parametrize("mode", ["scale", "jitter"])
+def test_sheets_that_keep_the_name_excel_gave_them(tmp_path: Path, mode: str) -> None:
+    """"Sheet1" is no ID. Taken for one, it was found again in the name of the part, sheet1.xml, and nothing was written."""
+    src, dst = tmp_path / "in.xlsx", tmp_path / "out.xlsx"
+    book = xlsxwriter.Workbook(src)
+    book.add_worksheet().write_row("A1", ["Client", "Amount", "Zentrix", 1234.5])
+    book.add_worksheet().write_formula("A1", "=Sheet1!D1*2", None, 2469)
+    book.close()
+    anonymize(src, dst, numbers=mode, known_names=["Zentrix"], find_names=False, ocr=False)
+    book = openpyxl.load_workbook(dst)
+    assert book.sheetnames == ["Sheet1", "Sheet2"]
+    assert book["Sheet2"]["A1"].value == "=Sheet1!D1*2"
+    assert book["Sheet1"]["C1"].value != "Zentrix"
+
+
 def test_whole_numbers_that_stay_are_reported(tmp_path: Path) -> None:
     src = tmp_path / "in.xlsx"
     _build_charted_xlsx(src)
