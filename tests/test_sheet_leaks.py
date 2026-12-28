@@ -1520,6 +1520,54 @@ def test_an_account_number_with_words_around_it_in_a_filter(go, shown, hide_deta
     assert "61234" not in go(ACCOUNTS, more, hide_details=hide_details).text
 
 
+def _filter_on(column, shown):
+    """The filter of a table, which xlsxwriter does not write."""
+
+    def inject(held):
+        held["xl/tables/table1.xml"] = re.sub(rb'(<autoFilter ref="[^"]+")/>', rb'\1><filterColumn colId="%d"><filters><filter val="%s"/></filters></filterColumn></autoFilter>' % (column, shown.encode()), held["xl/tables/table1.xml"])
+
+    return inject
+
+
+def _filter_shown(out, in_table):
+    if in_table:
+        root = ET.fromstring(out.parts["xl/tables/table1.xml"])
+    else:
+        root = ET.fromstring(out.parts["xl/worksheets/sheet1.xml"])
+    return [e.get("val") for e in root.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}filter")]
+
+
+@pytest.mark.parametrize("in_table", [False, True])
+def test_a_filter_over_years_got_the_new_number_of_a_company_code(go, in_table):
+    """Company code 2024 got another number, and so did "Year 2024" in a filter over a column of years, which then showed no row."""
+    rows = [["Company Code", "Year", "Amount"], [2024, 2024, 1200], [1000, 2023, 3400]]
+
+    def more(book, sheet):
+        if in_table:
+            sheet.add_table("A1:C3", {"name": "Sales", "columns": [{"header": h} for h in rows[0]]})
+        else:
+            sheet.autofilter("A1:C3")
+            sheet.filter_column_list("B", ["Year 2024"])
+
+    out = go(rows, more, inject=_filter_on(1, "Year 2024") if in_table else None)
+    assert [row[0] for row in out.grid()[1:]] != [2024, 1000]
+    assert _filter_shown(out, in_table) == ["Year 2024"]
+
+
+@pytest.mark.parametrize("in_table", [False, True])
+def test_an_account_number_in_the_filter_of_its_own_column(go, in_table):
+    def more(book, sheet):
+        if in_table:
+            sheet.add_table("A1:B5", {"name": "Accounts", "columns": [{"header": h} for h in ACCOUNTS[0]]})
+        else:
+            sheet.autofilter("A1:B5")
+            sheet.filter_column_list("A", ["E-61234"])
+
+    out = go(ACCOUNTS, more, inject=_filter_on(0, "E-61234") if in_table else None, hide_details=False)
+    (shown,) = _filter_shown(out, in_table)
+    assert re.fullmatch(r"E-\d{5}", shown) and shown == f"E-{out.grid()[2][0]}" and "61234" not in out.text
+
+
 @pytest.mark.parametrize("hide_details", [True, False])
 @pytest.mark.parametrize("look", ["General", "000-000-000", "000 000 000", "[<=999999999]000-000-000;@", "#,##0", "0.00"])
 @pytest.mark.parametrize("head", ["SIN", "NAS", "Employee SIN", "Employee #", "Employee ID", "Staff ID", "Matricule", "Employee number", "Staff no", "ID of employee", "Numéro d'employé", "No d'employé", "Matricule de l'employé"])

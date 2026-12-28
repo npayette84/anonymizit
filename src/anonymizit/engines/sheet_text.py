@@ -17,7 +17,7 @@ from ..labels import NAME_KINDS, plain
 from ..report import Report
 from ..settings import Settings
 from ..sheets.book import Cell, Table, plain_column, table_column
-from ..sheets.formula import NotReadable, Piece, pieces, quote_sheet, rewrite, unquote_sheet
+from ..sheets.formula import NotReadable, Piece, pieces, quote_sheet, read_range, rewrite, unquote_sheet
 from ..sheets.functions import FUNCTIONS, LONGEST_CONDITION, wildcard
 from ..sheets.words import DAY, NO_NAME, Labels, name_head
 from ..spelling import in_words
@@ -192,6 +192,7 @@ class Texts:
         self.package: Package = workbook.package
         self.labels = Labels(workbook.book)
         self.codes: dict[float, float] = {}  # numbers that name something, and their replacements
+        self.coded: dict[Cell, float] = {}  # the cells that hold them
         self.named = Names(workbook, remembered, usual).kinds
         self.captions = captions - self.named.keys()  # what Excel calls the groups of a pivot table
         self._contexts: dict[str, set[str]] = defaultdict(set)
@@ -400,9 +401,9 @@ class Texts:
 
         return rewrite(text, change)
 
-    def renumber(self, codes: dict[float, float]) -> None:
+    def renumber(self, codes: dict[float, float], coded: dict[Cell, float]) -> None:
         """An account keeps one new number, also where it is typed as a text."""
-        self.codes = codes
+        self.codes, self.coded = codes, coded
         for text in self._typed:
             new = self._code(text)
             if new:
@@ -414,18 +415,32 @@ class Texts:
         new = self.codes.get(float(found[2])) if found else None
         return None if new is None else found[1] + str(int(new)).zfill(len(found[2])) + found[3]
 
-    def _with_codes(self, text: str) -> str:
+    def _with_codes(self, text: str, shown: Set[float] | None) -> str:
         """A filter shows "E-48213377" where the cell holds 48213377, and the cell has another number now."""
 
         def change(m: re.Match) -> str:
             old = re.sub(r"\D", "", m[0])
-            new = self.codes.get(float(old)) if len(old) < 16 else None
+            new = self.codes.get(float(old)) if len(old) < 16 and (shown is None or float(old) in shown) else None
             if new is None:
                 return m[0]
             digits = iter(str(int(new)).zfill(len(old)))
             return re.sub(r"\d", lambda _: next(digits), m[0])
 
         return re.sub(r"(?<!\w)[0-9]+(?:[ ,.-][0-9]+)*(?!\w)", change, text)
+
+    def _filtered(self, name: str, element: etree._Element) -> set[float] | None:
+        """The codes in the column that a filter looks at. None where it is not clear which column that is."""
+        sheets = {part.part: i for i, part in enumerate(self.workbook.parts)} | {part: table.sheet for part, table in self.workbook.tables}
+        column = next((e for e in element.iterancestors() if local(e) == "filterColumn"), None)
+        auto = column.getparent() if column is not None else None
+        if name not in sheets or auto is None or not column.get("colId", "").isdigit():
+            return None
+        try:
+            top, left, bottom, _ = read_range(auto.get("ref") or self.package.xml[name].get("ref", ""))
+        except NotReadable:
+            return None
+        at = left + int(column.get("colId"))
+        return {value for (sheet, row, col), value in self.coded.items() if sheet == sheets[name] and col == at and top <= row <= bottom}
 
     def _name(self, text: str) -> str:
         """The name of a cell, of something inside LET or LAMBDA, or of a function that somebody made."""
@@ -535,7 +550,7 @@ class Texts:
         for name, root in self.package.xml.items():
             for element in root.iter() if self.codes and is_sheet_part(self.package, name) else ():
                 text = element.get("val", "") if local(element) == "filter" else ""
-                if text and not self.holds(text) and (new := self._with_codes(text)) != text:
+                if text and not self.holds(text) and (new := self._with_codes(text, self._filtered(name, element))) != text:
                     element.set("val", new)
             if is_sheet_part(self.package, name) and local(root) == "styleSheet":
                 self._styles(root)
